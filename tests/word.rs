@@ -330,6 +330,27 @@ fn test_validate_docx_file_preserves_package_error_type() {
 }
 
 #[test]
+#[cfg(all(feature = "word", feature = "content-detection"))]
+fn content_detection_routes_word_files_with_conflicting_extensions() {
+    let scratch = Scratch::new("content-detection");
+    let docx = scratch.path().join("renamed.zip");
+    create_test_docx(&docx, "<w:p><w:r><w:t>Detected DOCX</w:t></w:r></w:p>");
+    let doc = scratch.path().join("legacy.docx");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/word-legacy/nested_tables.doc"),
+        &doc,
+    )
+    .unwrap();
+    let modern = toss(&[docx.as_os_str()]);
+    assert!(modern.status.success(), "{modern:?}");
+    assert!(String::from_utf8_lossy(&modern.stdout).contains("Detected DOCX"));
+    assert!(!scratch.path().join("renamed").exists());
+    let legacy = toss(&[doc.as_os_str()]);
+    assert!(legacy.status.success(), "{legacy:?}");
+    assert!(!legacy.stdout.is_empty());
+}
+
+#[test]
 #[cfg(feature = "word")]
 fn word_auto_mode_and_view_verb_redirected_stdout() {
     let scratch = Scratch::new("view");

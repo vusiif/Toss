@@ -4,14 +4,10 @@
 //!
 //! 1. **Directory first** — a directory is decided before any extension
 //!    logic runs, because extensions do not describe directories.
-//! 2. **Extension next** — for files the extension is the primary routing
-//!    hint, because Toss is deliberately a file-type-driven utility (§6.2).
-//! 3. **Bounded content sniffing as fallback** — when the extension says
-//!    nothing usable, read a small header and match magic bytes (§6.3).
-//!
-//! The sniffer is capped at [`SNIFF_LEN`] bytes, so classifying a 40 GB file
-//! costs the same as classifying a 1 KB one: never read a whole large file
-//! just to decide what it is (§35).
+//! 2. **Confirmed content** — the content-detection build checks supported
+//!    binary formats before using the extension as a routing hint.
+//! 3. **Fallback** — use the extension or a small header probe when content
+//!    detection has no conclusive answer.
 //!
 //! Classification never fails. An unrecognised file becomes [`Kind::Unknown`]
 //! rather than an error, because `toss <anything>` must keep defined
@@ -28,11 +24,15 @@ use crate::core::input::Input;
 pub enum Kind {
     Directory,
     Archive,
+    #[cfg(feature = "content-detection")]
+    CorruptArchive,
     Image,
     Media,
     Document,
+    LegacyDocument,
     Pdf,
     Spreadsheet,
+    Workbook,
     Unknown,
 }
 
@@ -45,11 +45,13 @@ impl Kind {
         match self {
             Self::Directory => Some("directory compression"),
             Self::Archive => Some("archive extraction"),
+            #[cfg(feature = "content-detection")]
+            Self::CorruptArchive => Some("archive extraction"),
             Self::Image => Some("image viewing"),
             Self::Media => Some("media playback"),
-            Self::Document => Some("document viewing"),
+            Self::Document | Self::LegacyDocument => Some("document viewing"),
             Self::Pdf => Some("PDF viewing"),
-            Self::Spreadsheet => Some("spreadsheet viewing"),
+            Self::Spreadsheet | Self::Workbook => Some("spreadsheet viewing"),
             Self::Unknown => None,
         }
     }
@@ -59,11 +61,13 @@ impl Kind {
         match self {
             Self::Directory => "directory",
             Self::Archive => "archive",
+            #[cfg(feature = "content-detection")]
+            Self::CorruptArchive => "archive",
             Self::Image => "image",
             Self::Media => "media",
-            Self::Document => "document",
+            Self::Document | Self::LegacyDocument => "document",
             Self::Pdf => "PDF",
-            Self::Spreadsheet => "spreadsheet",
+            Self::Spreadsheet | Self::Workbook => "spreadsheet",
             Self::Unknown => "unknown",
         }
     }
@@ -84,12 +88,59 @@ pub fn classify(input: &Input) -> Kind {
 }
 
 fn classify_file(path: &Path) -> Kind {
-    // Extension first (§6.2); sniffing is reached only when it says nothing.
-    if let Some(kind) = kind_from_extension(path) {
+    let hint = kind_from_extension(path);
+    #[cfg(feature = "content-detection")]
+    if let Some(kind) = probe(path, hint) {
         return kind;
     }
 
-    sniff(path).unwrap_or(Kind::Unknown)
+    hint.or_else(|| sniff(path)).unwrap_or(Kind::Unknown)
+}
+
+#[cfg(feature = "content-detection")]
+fn probe(path: &Path, hint: Option<Kind>) -> Option<Kind> {
+    use kindprobe::{DetectOptions, Identification, Inspection, Verification};
+
+    if !path.is_file() {
+        return Some(Kind::Unknown);
+    }
+    let result = kindprobe::detect_path_core(path, &DetectOptions::default()).ok()?;
+    if hint == Some(Kind::Archive)
+        && result
+            .warning
+            .is_some_and(|(code, _)| code == "zip.truncated_or_corrupted")
+    {
+        return Some(Kind::CorruptArchive);
+    }
+    if matches!(result.container_id, Some("zip" | "cfb"))
+        && (result.inspection != Inspection::Complete
+            || result.identification == Identification::ContainerOnly)
+    {
+        // A container signature cannot authorize extraction of an unconfirmed
+        // Office package. A named Word/workbook file can still report parser errors.
+        return Some(match hint {
+            Some(kind @ (Kind::Document | Kind::LegacyDocument | Kind::Workbook)) => kind,
+            _ => Kind::Unknown,
+        });
+    }
+    if result.identification != Identification::Format {
+        return None;
+    }
+    match result.format_id? {
+        // Do not turn an explicitly named read-only document into an extraction.
+        "zip" | "7z" | "rar" => Some(hint.unwrap_or(Kind::Archive)),
+        "docx" if result.verification == Verification::Structure => Some(Kind::Document),
+        "doc" if result.verification == Verification::Structure => Some(Kind::LegacyDocument),
+        "xlsx" | "xlsm" if result.verification == Verification::Structure => Some(Kind::Workbook),
+        "pdf" => Some(Kind::Pdf),
+        "jpeg" | "png" | "bmp" | "gif" => Some(Kind::Image),
+        "mp4" | "mov" | "mkv" | "webm" | "avi" | "mp3" | "flac" | "wav" => Some(Kind::Media),
+        // Do not route identified unsupported ZIP variants to automatic extraction.
+        _ if hint == Some(Kind::Archive) && result.container_id == Some("zip") => {
+            Some(Kind::Unknown)
+        }
+        _ => None,
+    }
 }
 
 fn kind_from_extension(path: &Path) -> Option<Kind> {
@@ -105,9 +156,11 @@ fn kind_from_extension(path: &Path) -> Option<Kind> {
         // v0.1 media (§18.4)
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "mp3" | "flac" | "wav" => Some(Kind::Media),
         // Word documents (WORD_VIEWER.md §4.C)
-        "docx" | "doc" => Some(Kind::Document),
+        "docx" => Some(Kind::Document),
+        "doc" => Some(Kind::LegacyDocument),
         "pdf" => Some(Kind::Pdf),
-        "xlsx" | "xlsm" | "csv" | "tsv" => Some(Kind::Spreadsheet),
+        "xlsx" | "xlsm" => Some(Kind::Workbook),
+        "csv" | "tsv" => Some(Kind::Spreadsheet),
         _ => None,
     }
 }
@@ -231,11 +284,11 @@ mod tests {
             ("a.flac", Kind::Media),
             ("a.wav", Kind::Media),
             ("a.docx", Kind::Document),
-            ("a.doc", Kind::Document),
-            ("a.DOC", Kind::Document),
+            ("a.doc", Kind::LegacyDocument),
+            ("a.DOC", Kind::LegacyDocument),
             ("a.PDF", Kind::Pdf),
-            ("a.XLSX", Kind::Spreadsheet),
-            ("a.xlsm", Kind::Spreadsheet),
+            ("a.XLSX", Kind::Workbook),
+            ("a.xlsm", Kind::Workbook),
             ("a.csv", Kind::Spreadsheet),
             ("a.TSV", Kind::Spreadsheet),
         ];

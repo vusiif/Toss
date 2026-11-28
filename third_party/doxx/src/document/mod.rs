@@ -20,4 +20,4 @@ pub use query::*;
 
 // Re-export main document loading function
 pub use anyhow::Error as DocumentError;
-pub use loader::{load_document, load_document_for_text};
+pub use loader::{load_classified_docx, load_document, load_document_for_text};

@@ -5,33 +5,25 @@ use crate::cli::SheetOptions;
 use crate::core::error::TossError;
 use std::path::Path;
 
-pub fn view(path: &Path) -> Result<(), TossError> {
-    view_with_options(path, SheetOptions::default())
+pub fn view(path: &Path, xlsx: bool) -> Result<(), TossError> {
+    view_with_options(path, xlsx, SheetOptions::default())
 }
-pub fn view_with_options(path: &Path, options: SheetOptions) -> Result<(), TossError> {
+pub fn view_with_options(path: &Path, xlsx: bool, options: SheetOptions) -> Result<(), TossError> {
     #[cfg(not(feature = "spreadsheet"))]
     {
-        let _ = options;
+        let _ = (xlsx, options);
         Err(TossError::UnsupportedFormat(path.to_path_buf()))
     }
     #[cfg(feature = "spreadsheet")]
     {
         use std::io::IsTerminal;
         use toss_sheet::{config::Config, workbook::Workbook};
-        if options.encoding.is_some()
-            && !path.extension().is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("csv") || ext.eq_ignore_ascii_case("tsv")
-            })
-        {
+        if xlsx && options.encoding.is_some() {
             return Err(TossError::invalid_arguments(
                 "an encoding applies only to CSV/TSV",
             ));
         }
-        if options.delimiter.is_some()
-            && !path.extension().is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("csv") || ext.eq_ignore_ascii_case("tsv")
-            })
-        {
+        if xlsx && options.delimiter.is_some() {
             return Err(TossError::invalid_arguments(
                 "a delimiter applies only to CSV/TSV",
             ));
@@ -41,12 +33,16 @@ pub fn view_with_options(path: &Path, options: SheetOptions) -> Result<(), TossE
         }
         let interactive = options.format == SheetFormat::Auto && std::io::stdout().is_terminal();
         let no_header = options.no_header || (interactive && !options.header);
-        let mut workbook = Workbook::open_with_encoding(
-            path,
-            no_header,
-            options.delimiter,
-            options.encoding.as_deref(),
-        )
+        let mut workbook = if xlsx {
+            Workbook::open_xlsx(path, no_header)
+        } else {
+            Workbook::open_with_encoding(
+                path,
+                no_header,
+                options.delimiter,
+                options.encoding.as_deref(),
+            )
+        }
         .map_err(|error| {
             if error
                 .downcast_ref::<std::io::Error>()

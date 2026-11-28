@@ -160,10 +160,13 @@ stdin or allocate a replacement console. Source files are opened read-only.
 
 ## Limits and file handling
 
-- Automatic classification currently uses recognised extensions first, then a
-  small file-header probe for unknown extensions. It is not comprehensive
-  content-based detection: a DOCX without its extension can be treated as ZIP,
-  and a misleading supported extension can select the wrong handler.
+- With `content-detection` (included in `full`), automatic classification uses
+  bounded KindProbe checks for supported binary formats. Confirmed Word and
+  Excel containers go to their readers even with a misleading extension.
+  A ZIP-like container with unresolved content is kept out of automatic
+  extraction. Unconfirmed inputs can still use the existing extension and
+  header fallback where appropriate, including extension-based CSV/TSV input.
+  Builds without the feature retain extension-first classification.
 - Word reading simplifies layout. Complex charts, drawings, floating objects,
   merged tables and legacy picture formats may be omitted or represented by
   placeholders. Terminal screen pages are not Word's physical paper pages.

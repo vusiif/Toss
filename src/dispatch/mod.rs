@@ -25,12 +25,17 @@ pub fn run(command: Command) -> Result<(), TossError> {
     match command {
         Command::Spreadsheet { path, options } => {
             let input = input::resolve(&path)?;
-            if detection::classify(&input) != Kind::Spreadsheet {
+            let kind = detection::classify(&input);
+            if !matches!(kind, Kind::Spreadsheet | Kind::Workbook) {
                 return Err(TossError::invalid_arguments(
                     "spreadsheet options require an XLSX, XLSM, CSV or TSV file",
                 ));
             }
-            crate::handlers::spreadsheet::view_with_options(input.path(), options)
+            crate::handlers::spreadsheet::view_with_options(
+                input.path(),
+                kind == Kind::Workbook,
+                options,
+            )
         }
         Command::Extract { paths, options } => {
             for input in resolve_inputs(&paths)? {
@@ -155,9 +160,13 @@ fn route(verb: Option<Verb>, input: &Input, kind: Kind) -> Result<(), TossError>
         // an image file" (2) — instead of the vaguer "unsupported format".
         Some(Verb::View) => match kind {
             Kind::Image | Kind::Directory => crate::handlers::image::view(input.path()),
-            Kind::Document => crate::handlers::word::view(input.path()),
+            Kind::Document | Kind::LegacyDocument => {
+                crate::handlers::word::view(input.path(), kind == Kind::LegacyDocument)
+            }
             Kind::Pdf => crate::handlers::pdf::view(input.path()),
-            Kind::Spreadsheet => crate::handlers::spreadsheet::view(input.path()),
+            Kind::Spreadsheet | Kind::Workbook => {
+                crate::handlers::spreadsheet::view(input.path(), kind == Kind::Workbook)
+            }
             _ => Err(TossError::UnsupportedFormat(input.path().to_path_buf())),
         },
 
@@ -176,6 +185,13 @@ fn route(verb: Option<Verb>, input: &Input, kind: Kind) -> Result<(), TossError>
             // `toss archive.7z` — the classifier already decided what this
             // is (§6), and dispatch exists to hand that decision onward (§9).
             Kind::Archive => crate::handlers::archive::extract(input.path()),
+            #[cfg(feature = "content-detection")]
+            Kind::CorruptArchive if cfg!(feature = "archive") => Err(TossError::CorruptInput {
+                path: input.path().to_path_buf(),
+                context: "the ZIP structure is truncated or corrupt".to_owned(),
+            }),
+            #[cfg(feature = "content-detection")]
+            Kind::CorruptArchive => crate::handlers::archive::extract(input.path()),
 
             // `toss folder/` — §18.2's default action for a directory.
             Kind::Directory => crate::handlers::directory::compress(input.path()),
@@ -191,9 +207,13 @@ fn route(verb: Option<Verb>, input: &Input, kind: Kind) -> Result<(), TossError>
             Kind::Image => crate::handlers::image::view(input.path()),
 
             // `toss report.docx` — §18.5's default action for a Word document.
-            Kind::Document => crate::handlers::word::view(input.path()),
+            Kind::Document | Kind::LegacyDocument => {
+                crate::handlers::word::view(input.path(), kind == Kind::LegacyDocument)
+            }
             Kind::Pdf => crate::handlers::pdf::view(input.path()),
-            Kind::Spreadsheet => crate::handlers::spreadsheet::view(input.path()),
+            Kind::Spreadsheet | Kind::Workbook => {
+                crate::handlers::spreadsheet::view(input.path(), kind == Kind::Workbook)
+            }
 
             // Everything else still has no handler: describe the input, then
             // say which default action is missing (§7, §5).

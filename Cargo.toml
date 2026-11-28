@@ -52,6 +52,7 @@ media = [
 ]
 inspect = []
 hash = []
+content-detection = ["dep:kindprobe"]
 spreadsheet = ["dep:toss-sheet"]
 # Enables Word document viewing via vendored doxx (WORD_VIEWER.md §3, §4.C).
 word = ["dep:doxx", "dep:rwml", "dep:cfb"]
@@ -73,9 +74,11 @@ full = [
     "pdf",
     "word-pdf",
     "spreadsheet",
+    "content-detection",
 ]
 
 [dependencies]
+kindprobe = { git = "https://github.com/vusiif/KindProbe.git", rev = "9c2d858929a62c6aacc0f1ae0a541396d53f6cb1", optional = true }
 toss-sheet = { path = "third_party/toss-sheet", optional = true }
 tempfile = { version = "3", optional = true }
 doxx = { path = "third_party/doxx", optional = true }

@@ -17,7 +17,7 @@ use crate::core::error::TossError;
 mod legacy;
 
 /// View `path` as a Word document, or report why it cannot be viewed.
-pub fn view(path: &Path) -> Result<(), TossError> {
+pub fn view(path: &Path, legacy_input: bool) -> Result<(), TossError> {
     if !path.exists() {
         return Err(TossError::InputNotFound(path.to_path_buf()));
     }
@@ -31,6 +31,7 @@ pub fn view(path: &Path) -> Result<(), TossError> {
 
     #[cfg(not(feature = "word"))]
     {
+        let _ = legacy_input;
         Err(TossError::UnsupportedFormat(path.to_path_buf()))
     }
 
@@ -45,20 +46,14 @@ pub fn view(path: &Path) -> Result<(), TossError> {
             ..doxx::document::ImageOptions::default()
         };
 
-        let document = if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("doc"))
-        {
+        let document = if legacy_input {
             if interactive {
                 legacy::load(path, image_options)?
             } else {
                 legacy::load_for_text(path, image_options)?
             }
-        } else if !interactive {
-            doxx::document::load_document_for_text(path)
-                .map_err(|err| translate_doxx_error(err, path))?
         } else {
-            doxx::document::load_document(path, image_options)
+            doxx::document::load_classified_docx(path, image_options, interactive)
                 .map_err(|err| translate_doxx_error(err, path))?
         };
 

@@ -111,6 +111,10 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 
 ### Rust crates (Cargo.toml / Cargo.lock)
 
+- KindProbe 0.2.1 (GPL-3.0-or-later) is linked when `content-detection` is
+  enabled. Source is pinned to commit `9c2d858929a62c6aacc0f1ae0a541396d53f6cb1`
+  from <https://github.com/vusiif/KindProbe>.
+
 | Crate | License | Role | GPL-3.0-or-later compatible |
 |---|---|---|---|
 | `windows` (+ its `windows-*` transitive crates) | MIT OR Apache-2.0 | Win32 bindings, behind the `image`/`media` features | YES |
