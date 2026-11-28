@@ -1013,9 +1013,14 @@ impl TuiState {
         let mut total_width = 0;
         let mut visible_end = self.horizontal_scroll_offset;
 
-        for i in self.horizontal_scroll_offset..self.column_widths.len() {
-            total_width += self.column_widths[i] + 1; // +1 for separator
-            visible_end = i + 1; // Always include current column
+        for (column, &width) in self
+            .column_widths
+            .iter()
+            .enumerate()
+            .skip(self.horizontal_scroll_offset)
+        {
+            total_width += width + 1; // +1 for separator
+            visible_end = column + 1; // Always include current column
             if total_width > viewport_width {
                 break; // Break after including partially-visible column
             }
@@ -1315,9 +1320,14 @@ impl TuiState {
             let mut total_width = 0;
             let mut end = self.horizontal_scroll_offset;
 
-            for i in self.horizontal_scroll_offset..self.column_widths.len() {
-                total_width += self.column_widths[i] + 1; // +1 for separator
-                end = i + 1; // Always include current column
+            for (column, &width) in self
+                .column_widths
+                .iter()
+                .enumerate()
+                .skip(self.horizontal_scroll_offset)
+            {
+                total_width += width + 1; // +1 for separator
+                end = column + 1; // Always include current column
                 if total_width > viewport_width {
                     break; // Break after including partially-visible column
                 }
