@@ -135,8 +135,17 @@ fn probe(path: &Path, hint: Option<Kind>) -> Option<Kind> {
         "pdf" => Some(Kind::Pdf),
         "jpeg" | "png" | "bmp" | "gif" => Some(Kind::Image),
         "mp4" | "mov" | "mkv" | "webm" | "avi" | "mp3" | "flac" | "wav" => Some(Kind::Media),
-        // Do not route identified unsupported ZIP variants to automatic extraction.
-        _ if hint == Some(Kind::Archive) && result.container_id == Some("zip") => {
+        // A confirmed ZIP package with an archive suffix can still be extracted.
+        // For example, an ordinary ZIP with a JAR manifest often has a .zip name.
+        _ if hint == Some(Kind::Archive)
+            && result.container_id == Some("zip")
+            && result.category == "package"
+            && result.verification == Verification::Structure =>
+        {
+            Some(Kind::Archive)
+        }
+        // Do not use the old ZIP magic fallback for unsupported Office containers.
+        _ if matches!(hint, None | Some(Kind::Archive)) && result.container_id == Some("zip") => {
             Some(Kind::Unknown)
         }
         _ => None,
