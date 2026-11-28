@@ -31,13 +31,13 @@ fn main() -> std::process::ExitCode {
 /// for the human and an exit code for the script; nothing here panics on
 /// input the user chose (§23, §24).
 fn run() -> Result<(), TossError> {
-    #[cfg(all(windows, feature = "word-pdf"))]
+    #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
     {
         let mut args = std::env::args_os().skip(1);
         if args.next().as_deref() == Some(std::ffi::OsStr::new("--internal-docx-pdf")) {
             let path = args
                 .next()
-                .ok_or_else(|| TossError::invalid_arguments("missing DOCX path"))?;
+                .ok_or_else(|| TossError::invalid_arguments("missing Word document path"))?;
             if args.next().is_some() {
                 return Err(TossError::invalid_arguments(
                     "unexpected converter arguments",

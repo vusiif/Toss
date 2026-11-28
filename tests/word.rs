@@ -600,7 +600,7 @@ fn pdf_preview_key_is_scoped_and_preserves_reading_state() {
     app.handle_key_event(key);
     assert!(!app.pdf_open_requested);
     let message = app.status_message.as_deref().unwrap();
-    assert!(message.contains("DOCX only") && message.contains("renaming is not enough"));
+    assert!(message.contains("PDF preview is unavailable") && message.contains("word-pdf"));
     app.pdf_available = true;
     app.page_line_offset = 3;
     app.handle_key_event(key);
@@ -616,6 +616,30 @@ fn pdf_preview_key_is_scoped_and_preserves_reading_state() {
     app.show_help = true;
     app.handle_key_event(key);
     assert!(!app.pdf_open_requested);
+}
+
+#[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
+#[test]
+fn preview_worker_converts_doc_and_docx_to_pdf() {
+    let scratch = Scratch::new("wordf-preview");
+    let docx = scratch.path().join("preview.docx");
+    create_test_docx(&docx, "<w:p><w:r><w:t>WorDF preview</w:t></w:r></w:p>");
+    let doc =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/word-legacy/nested_tables.doc");
+    for path in [&doc, &docx] {
+        let result = Command::new(env!("CARGO_BIN_EXE_toss"))
+            .arg("--internal-docx-pdf")
+            .arg(path)
+            .env("DOCXIDE_NO_FONT_CACHE", "1")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{path:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.stdout.starts_with(b"%PDF-"), "{path:?}");
+    }
 }
 
 #[cfg(feature = "word")]

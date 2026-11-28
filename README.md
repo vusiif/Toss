@@ -90,14 +90,14 @@ document's content, rather than reproducing Word's paper layout.
 | `n` / `p` | Next / previous search result |
 | `h` / F1 | Help |
 | `q` | Quit |
-| F5 | On Windows full builds, convert the entire DOCX for PDF preview |
+| F5 | On Windows and Linux builds with `word-pdf`, preview the entire DOC or DOCX as PDF |
 
 Close a picture or PDF window to return to terminal reading. F5 conversion is
 on demand, runs locally in a subprocess of the same executable, and requires
 no Office installation. It does not save a PDF beside your document.
 
-**Legacy DOC does not support F5 PDF preview.** Save it as DOCX using Word/WPS
-first if needed; simply changing the extension does not convert the file.
+WorDF converts both legacy DOC and DOCX. Legacy DOC preview may simplify
+the original layout.
 
 For plain text, redirect standard output:
 
@@ -170,7 +170,7 @@ stdin or allocate a replacement console. Source files are opened read-only.
 - Word reading simplifies layout. Complex charts, drawings, floating objects,
   merged tables and legacy picture formats may be omitted or represented by
   placeholders. Terminal screen pages are not Word's physical paper pages.
-- DOCX-to-PDF preview may simplify layout or omit chart details. It is a preview
+- Word-to-PDF preview may simplify layout or omit chart details. It is a preview
   aid, not a fidelity guarantee or a public PDF export command.
 - Picture decoding and document loading have format-specific byte/count/pixel
   budgets. PDF input is limited to 128 MiB, and each page to 8192 pixels per side

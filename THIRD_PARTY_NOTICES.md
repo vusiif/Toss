@@ -114,6 +114,12 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 - KindProbe 0.2.1 (GPL-3.0-or-later) is linked when `content-detection` is
   enabled. Source is pinned to commit `9c2d858929a62c6aacc0f1ae0a541396d53f6cb1`
   from <https://github.com/vusiif/KindProbe>.
+- WorDF 1.1.0 (GPL-3.0-or-later) provides DOC and DOCX preview when
+  `word-pdf` is enabled on Windows or Linux. The library and its patched
+  docxide-pdf renderer (Apache-2.0) are pinned to commit
+  `fe2a82e40d657b48ce91bfd9a26173110d6a0e36` from
+  <https://github.com/vusiif/WorDF>. Toss uses the system fonts and leaves
+  WorDF's optional bundled CJK font disabled.
 
 | Crate | License | Role | GPL-3.0-or-later compatible |
 |---|---|---|---|
