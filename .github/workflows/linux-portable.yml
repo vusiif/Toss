@@ -5,7 +5,7 @@ name: Linux portable
 # then run unchanged on a spread of distributions old and new.
 on:
   push:
-    branches: [platform-compat]
+    branches: [master, platform-compat]
   workflow_dispatch:
 
 concurrency:
