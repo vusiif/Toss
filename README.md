@@ -60,11 +60,13 @@ Explicit commands are available when you want to choose the action:
 .\toss.exe view report.docx
 .\toss.exe play music.flac
 .\toss.exe info unknown.bin
+.\toss.exe hash file.iso
 .\toss.exe --help
 ```
 
 Quote paths containing spaces. Use a path such as `.\-report.docx` for a filename
-beginning with a hyphen. The advertised `hash` verb is not implemented yet.
+beginning with a hyphen. In full builds, `hash` reads each regular file in chunks
+and writes one lowercase SHA-256 digest per line, in input order.
 
 When passing multiple paths without an explicit command, Toss processes them in
 order and continues after an individual error. Per-file results and a final

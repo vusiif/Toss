@@ -3466,6 +3466,7 @@ dependencies = [
  "ratatui-image",
  "rwml",
  "serde_json",
+ "sha2",
  "softbuffer",
  "tempfile",
  "toss-sheet",

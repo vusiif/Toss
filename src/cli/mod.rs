@@ -77,7 +77,7 @@ impl Verb {
             Self::Play => "play a video or audio file",
             Self::View => "open an image, document, PDF or spreadsheet",
             Self::Info => "inspect a file",
-            Self::Hash => "print a checksum",
+            Self::Hash => "print SHA-256 for each file",
         }
     }
 }
