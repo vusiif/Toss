@@ -3,7 +3,7 @@
 //! failure.
 
 /// Reuse or allocate a console for a terminal-driven file viewer.
-#[cfg(all(windows, feature = "spreadsheet"))]
+#[cfg(all(windows, any(feature = "spreadsheet", feature = "epub")))]
 pub fn ensure() {
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -26,7 +26,7 @@ pub fn ensure() {
         }
     }
 }
-#[cfg(all(not(windows), feature = "spreadsheet"))]
+#[cfg(all(not(windows), any(feature = "spreadsheet", feature = "epub")))]
 pub fn ensure() {}
 
 /// After a failure, wait for Enter if the console window belongs to Toss alone.

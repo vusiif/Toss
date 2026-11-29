@@ -30,6 +30,7 @@ pub enum Kind {
     Media,
     Document,
     LegacyDocument,
+    Epub,
     Pdf,
     Spreadsheet,
     Workbook,
@@ -50,6 +51,7 @@ impl Kind {
             Self::Image => Some("image viewing"),
             Self::Media => Some("media playback"),
             Self::Document | Self::LegacyDocument => Some("document viewing"),
+            Self::Epub => Some("EPUB reading"),
             Self::Pdf => Some("PDF viewing"),
             Self::Spreadsheet | Self::Workbook => Some("spreadsheet viewing"),
             Self::Unknown => None,
@@ -66,6 +68,7 @@ impl Kind {
             Self::Image => "image",
             Self::Media => "media",
             Self::Document | Self::LegacyDocument => "document",
+            Self::Epub => "EPUB",
             Self::Pdf => "PDF",
             Self::Spreadsheet | Self::Workbook => "spreadsheet",
             Self::Unknown => "unknown",
@@ -119,7 +122,9 @@ fn probe(path: &Path, hint: Option<Kind>) -> Option<Kind> {
         // A container signature cannot authorize extraction of an unconfirmed
         // Office package. A named Word/workbook file can still report parser errors.
         return Some(match hint {
-            Some(kind @ (Kind::Document | Kind::LegacyDocument | Kind::Workbook)) => kind,
+            Some(kind @ (Kind::Document | Kind::LegacyDocument | Kind::Workbook | Kind::Epub)) => {
+                kind
+            }
             _ => Kind::Unknown,
         });
     }
@@ -132,6 +137,7 @@ fn probe(path: &Path, hint: Option<Kind>) -> Option<Kind> {
         "docx" if result.verification == Verification::Structure => Some(Kind::Document),
         "doc" if result.verification == Verification::Structure => Some(Kind::LegacyDocument),
         "xlsx" | "xlsm" if result.verification == Verification::Structure => Some(Kind::Workbook),
+        "epub" if result.verification == Verification::Structure => Some(Kind::Epub),
         "pdf" => Some(Kind::Pdf),
         "jpeg" | "png" | "bmp" | "gif" => Some(Kind::Image),
         "mp4" | "mov" | "mkv" | "webm" | "avi" | "mp3" | "flac" | "wav" => Some(Kind::Media),
@@ -167,6 +173,7 @@ fn kind_from_extension(path: &Path) -> Option<Kind> {
         // Word documents (WORD_VIEWER.md §4.C)
         "docx" => Some(Kind::Document),
         "doc" => Some(Kind::LegacyDocument),
+        "epub" => Some(Kind::Epub),
         "pdf" => Some(Kind::Pdf),
         "xlsx" | "xlsm" => Some(Kind::Workbook),
         "csv" | "tsv" => Some(Kind::Spreadsheet),

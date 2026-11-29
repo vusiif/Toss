@@ -23,6 +23,7 @@ may support fewer features.
 | MP4, MKV, WebM, AVI, MOV, MP3, FLAC, WAV | Attempt playback through Windows Media Foundation |
 | DOCX | Read text, paragraphs and tables in the terminal, with supported picture previews |
 | Word 97–2003 DOC | Read supported text, tables and pictures in the terminal |
+| EPUB 2 and 3 | Read chapters, search text and view supported embedded images |
 | PDF | View rasterized pages in the native Windows window |
 | XLSX, XLSM, CSV, TSV | Read tables in the terminal; redirect output to first-sheet CSV |
 | Unrecognised input | Show basic file information |
@@ -89,6 +90,20 @@ up to 10,000 parts.
 .\toss.exe split file.iso 100000000 file-parts
 .\toss.exe join file-parts\manifest.json restored.iso
 ```
+
+## EPUB reading
+
+Drop an `.epub` file onto Toss or run `toss view book.epub`. Press `o` for
+the chapter outline in the book's reading order, `s` to search, and `q` to
+quit. Use `<` and `>` to select an embedded JPEG, PNG, GIF or BMP, then
+Enter to open it in builds with an image viewer. Redirect stdout to export
+plain text in reading order.
+
+This reader supports UTF-8 XHTML chapters and uses simplified paragraph layout.
+It ignores styles, scripts and remote resources. Encrypted or font-obfuscated
+packages and non-XHTML spine entries are unsupported. The EPUB size limit is
+128 MiB, with up to 1,024 spine entries, 16 MiB of expanded chapter markup and
+65,536 content blocks.
 
 ## Word terminal reading
 

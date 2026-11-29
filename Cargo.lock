@@ -827,6 +827,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "crossterm 0.28.1",
+ "crossterm_winapi",
  "docx-rs",
  "image",
  "quick-xml 0.36.2",
@@ -2540,6 +2541,7 @@ checksum = "cdcc8dd4e2f670d309a5f0e83fe36dfdc05af317008fea29144da1a2ac858e5e"
 dependencies = [
  "encoding_rs",
  "memchr",
+ "serde",
 ]
 
 [[package]]
@@ -3462,6 +3464,8 @@ dependencies = [
  "image",
  "kindprobe",
  "libc",
+ "percent-encoding",
+ "quick-xml 0.39.4",
  "ratatui",
  "ratatui-image",
  "rwml",

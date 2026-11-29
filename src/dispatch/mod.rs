@@ -176,6 +176,7 @@ fn route(
             kind @ (Kind::Document | Kind::LegacyDocument) => {
                 crate::handlers::word::view(input.path(), kind == Kind::LegacyDocument)
             }
+            Kind::Epub => crate::handlers::epub::view(input.path()),
             Kind::Pdf => crate::handlers::pdf::view(input.path()),
             kind @ (Kind::Spreadsheet | Kind::Workbook) => {
                 crate::handlers::spreadsheet::view(input.path(), kind == Kind::Workbook)
@@ -221,6 +222,7 @@ fn route(
             kind @ (Kind::Document | Kind::LegacyDocument) => {
                 crate::handlers::word::view(input.path(), kind == Kind::LegacyDocument)
             }
+            Kind::Epub => crate::handlers::epub::view(input.path()),
             Kind::Pdf => crate::handlers::pdf::view(input.path()),
             kind @ (Kind::Spreadsheet | Kind::Workbook) => {
                 crate::handlers::spreadsheet::view(input.path(), kind == Kind::Workbook)
