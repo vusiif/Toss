@@ -22,6 +22,7 @@ use crate::core::error::TossError;
 
 pub mod archive;
 pub mod directory;
+pub mod epub;
 pub mod file_parts;
 pub mod hash;
 pub mod image;

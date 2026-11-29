@@ -57,6 +57,7 @@ content-detection = ["dep:kindprobe"]
 spreadsheet = ["dep:toss-sheet"]
 # Enables Word document viewing via vendored doxx (WORD_VIEWER.md §3, §4.C).
 word = ["dep:doxx", "dep:rwml", "dep:cfb"]
+epub = ["dep:doxx", "dep:percent-encoding", "dep:quick-xml", "dep:serde", "dep:tempfile", "dep:zip"]
 # PDF pages share the native raster viewer; no external PDF application needed.
 pdf = ["dep:hayro", "image"]
 # Full-document DOC/DOCX conversion, sharing the existing PDF window.
@@ -73,6 +74,7 @@ full = [
     "hash",
     "file-parts",
     "word",
+    "epub",
     "pdf",
     "word-pdf",
     "spreadsheet",
@@ -91,6 +93,8 @@ rwml = { version = "=0.1.4", default-features = false, optional = true }
 cfb = { version = "0.10", optional = true }
 hayro = { version = "=0.8.0", optional = true }
 zip = { version = "=8.1.0", default-features = false, features = ["deflate"], optional = true }
+percent-encoding = { version = "2.3", optional = true }
+quick-xml = { version = "=0.39.4", features = ["serialize"], optional = true }
 
 # Target-gated rather than a plain dependency: `windows` does not compile on
 # non-Windows targets, so a `[dependencies]` entry here would break the Linux

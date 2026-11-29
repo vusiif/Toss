@@ -29,3 +29,6 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 ratatui-image = { version = "8.0", default-features = false, features = ["crossterm"] }
 zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
 tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+crossterm_winapi = "0.9"

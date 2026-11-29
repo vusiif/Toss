@@ -43,10 +43,12 @@ pub struct AppOptions {
     pub search: Option<String>,
     pub color: bool,
     pub images: bool,
+    pub epub: bool,
     pub image_budget: Option<crate::image_budget::ImageBudgetPolicy>,
 }
 
 pub struct App {
+    epub: bool,
     pub document: Document,
     pub current_view: ViewMode,
     pub scroll_offset: usize,
@@ -91,6 +93,7 @@ impl App {
         let policy = options.image_budget.unwrap_or_default();
 
         let mut app = Self {
+            epub: options.epub,
             document,
             current_view: initial_view,
             scroll_offset: initial_scroll,
@@ -527,7 +530,7 @@ impl App {
             )
         {
             match key.code {
-                KeyCode::F(5) => {
+                KeyCode::F(5) if !self.epub => {
                     if self.pdf_available {
                         self.pdf_open_requested = true;
                     } else {
@@ -667,33 +670,45 @@ fn save_app_state(app: &App) {
 /// RAII guard to safely manage terminal raw mode, alternate screen, and mouse capture.
 /// Guarantees restoration of the terminal on Drop even on errors, early exits, or panics.
 pub struct TerminalGuard {
-    active: bool,
+    #[cfg(windows)]
+    console: crossterm_winapi::ConsoleMode,
+    #[cfg(windows)]
+    input_mode: u32,
 }
 
 impl TerminalGuard {
     pub fn enter() -> io::Result<Self> {
+        #[cfg(windows)]
+        let console =
+            crossterm_winapi::ConsoleMode::from(crossterm_winapi::Handle::current_in_handle()?);
+        #[cfg(windows)]
+        let input_mode = console.mode()?;
         enable_raw_mode()?;
+        let guard = Self {
+            #[cfg(windows)]
+            console,
+            #[cfg(windows)]
+            input_mode,
+        };
         let mut stdout = io::stdout();
-        if let Err(e) = execute!(stdout, EnterAlternateScreen, EnableMouseCapture) {
-            let _ = disable_raw_mode();
-            return Err(e);
-        }
-        Ok(Self { active: true })
+        execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+        Ok(guard)
     }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        if self.active {
-            let _ = disable_raw_mode();
-            let mut stdout = io::stdout();
-            let _ = execute!(
-                stdout,
-                LeaveAlternateScreen,
-                DisableMouseCapture,
-                crossterm::cursor::Show
-            );
-        }
+        let mut stdout = io::stdout();
+        let _ = execute!(
+            stdout,
+            LeaveAlternateScreen,
+            DisableMouseCapture,
+            crossterm::cursor::Show
+        );
+        let _ = disable_raw_mode();
+        // Crossterm restores the Windows mode it saw after raw mode was enabled.
+        #[cfg(windows)]
+        let _ = self.console.set_mode(self.input_mode);
     }
 }
 
@@ -967,6 +982,17 @@ fn handle_action(app: &mut App, action: Action) -> bool {
             }
             ViewMode::Document => {}
         },
+        Action::ScrollUp | Action::ScrollDown if matches!(app.current_view, ViewMode::Outline) => {
+            let count = crate::document::generate_outline(&app.document).len();
+            if count != 0 {
+                let selected = match app.outline_state.selected() {
+                    Some(index) if action == Action::ScrollDown => (index + 1).min(count - 1),
+                    Some(index) => index.saturating_sub(1),
+                    None => 0,
+                };
+                app.outline_state.select(Some(selected));
+            }
+        }
         Action::ScrollUp => app.scroll_up(),
         Action::ScrollDown => app.scroll_down(),
         Action::PageUp => app.turn_page(false),
@@ -977,7 +1003,14 @@ fn handle_action(app: &mut App, action: Action) -> bool {
         Action::GotoEnd => {
             app.scroll_offset = app.document.elements.len().saturating_sub(1);
         }
-        Action::ToggleOutline => app.current_view = ViewMode::Outline,
+        Action::ToggleOutline => {
+            app.current_view = ViewMode::Outline;
+            if app.outline_state.selected().is_none()
+                && !crate::document::generate_outline(&app.document).is_empty()
+            {
+                app.outline_state.select(Some(0));
+            }
+        }
         Action::EnterSearch => app.current_view = ViewMode::Search,
         Action::ToggleHelp => app.show_help = !app.show_help,
         Action::ToggleSearchState => app.toggle_search_state(),
@@ -1025,7 +1058,7 @@ fn ui(f: &mut Frame, app: &mut App) {
         ViewMode::Document => render_document(f, chunks[0], app),
         ViewMode::Outline => render_outline(f, chunks[0], app),
         ViewMode::Search => render_search(f, chunks[0], app),
-        ViewMode::Help => render_help(f, chunks[0], &app.keymap, app.pdf_available),
+        ViewMode::Help => render_help(f, chunks[0], app),
     }
 
     // Status bar
@@ -1100,7 +1133,8 @@ fn load_cached_image(
 }
 
 pub fn render_document(f: &mut Frame, area: Rect, app: &mut App) {
-    let title = format!("📄 doxx - {}", app.document.title);
+    let reader = if app.epub { "EPUB" } else { "doxx" };
+    let title = format!("📄 {reader} - {}", app.document.title);
     let block = Block::default()
         .title(title)
         .borders(Borders::ALL)
@@ -1290,9 +1324,10 @@ fn render_search(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(results_list, chunks[1]);
 }
 
-fn render_help(f: &mut Frame, area: Rect, keymap: &Keymap, pdf_available: bool) {
+fn render_help(f: &mut Frame, area: Rect, app: &App) {
+    let keymap = &app.keymap;
     let mut lines: Vec<String> = vec![
-        "doxx - Help".to_string(),
+        if app.epub { "EPUB - Help" } else { "doxx - Help" }.to_string(),
         "".to_string(),
         "Navigation:".to_string(),
     ];
@@ -1334,9 +1369,9 @@ fn render_help(f: &mut Frame, area: Rect, keymap: &Keymap, pdf_available: bool) 
     lines.push("  ↔                Previous / next screen page".to_string());
     lines.push("  < >              Previous / next document image".to_string());
     lines.push("  Enter            Open original image (document view)".to_string());
-    if pdf_available {
+    if app.pdf_available {
         lines.push("  F5               Preview full document as PDF".to_string());
-    } else {
+    } else if !app.epub {
         lines.push("  F5               Explain why PDF preview is unavailable".to_string());
     }
     let other_actions: &[(Action, &str)] = &[
@@ -1375,7 +1410,7 @@ fn render_help(f: &mut Frame, area: Rect, keymap: &Keymap, pdf_available: bool) 
 fn render_help_overlay(f: &mut Frame, app: &App) {
     let area = centered_rect(60, 70, f.area());
     f.render_widget(Clear, area);
-    render_help(f, area, &app.keymap, app.pdf_available);
+    render_help(f, area, app);
 }
 
 fn render_status_bar(f: &mut Frame, area: Rect, app: &App) {
@@ -1404,14 +1439,14 @@ fn render_status_bar(f: &mut Frame, area: Rect, app: &App) {
         status_msg.clone()
     } else {
         format!(
-            "{} • 📄 {} • {} pages • {} words • {}/{}{}",
+            "{} • 📄 {} • {} {} • {} words • {}/{}{}",
             view_indicator,
-            metadata
-                .file_path
-                .split('/')
-                .next_back()
+            std::path::Path::new(&metadata.file_path)
+                .file_name()
+                .and_then(|name| name.to_str())
                 .unwrap_or("Unknown"),
             metadata.page_count,
+            if app.epub { "chapters" } else { "pages" },
             metadata.word_count,
             app.scroll_offset + 1,
             app.document.elements.len(),
@@ -1437,7 +1472,9 @@ fn render_status_bar(f: &mut Frame, area: Rect, app: &App) {
 
     // Navigation help (keys pulled from active keymap)
     let km = &app.keymap;
-    let pdf_help = if app.pdf_available {
+    let pdf_help = if app.epub {
+        ""
+    } else if app.pdf_available {
         " [F5] PDF"
     } else {
         " [F5] PDF unavailable"

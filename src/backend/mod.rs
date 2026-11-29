@@ -28,6 +28,9 @@
 #[allow(dead_code)]
 pub mod archive;
 
+#[cfg(feature = "epub")]
+pub mod epub;
+
 #[cfg(feature = "pdf")]
 pub mod pdf;
 
