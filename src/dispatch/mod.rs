@@ -51,7 +51,7 @@ pub fn run(command: Command) -> Result<(), TossError> {
         Command::Explicit { verb, args } => {
             let inputs = resolve_inputs(&args)?;
             for input in &inputs {
-                route(Some(verb), input, detection::classify(input))?;
+                route(Some(verb), input, || detection::classify(input))?;
             }
             Ok(())
         }
@@ -65,13 +65,13 @@ fn run_automatic(paths: &[PathBuf]) -> Result<(), TossError> {
     // Single-file errors and output remain the original, specific contract.
     if paths.len() == 1 {
         let input = input::resolve(&paths[0])?;
-        return route(None, &input, detection::classify(&input));
+        return route(None, &input, || detection::classify(&input));
     }
     let (mut succeeded, mut failed, mut skipped) = (0, 0, 0);
     let mut first = None;
     for path in paths {
-        let result =
-            input::resolve(path).and_then(|input| route(None, &input, detection::classify(&input)));
+        let result = input::resolve(path)
+            .and_then(|input| route(None, &input, || detection::classify(&input)));
         match result {
             Ok(()) => {
                 succeeded += 1;
@@ -134,7 +134,11 @@ fn resolve_inputs(paths: &[PathBuf]) -> Result<Vec<Input>, TossError> {
 /// stopped being plain functions (§42). Automatic mode routes on what the
 /// classifier decided; explicit mode routes on the verb the caller typed, and
 /// the handler decides whether the input can actually be worked on (§4.2).
-fn route(verb: Option<Verb>, input: &Input, kind: Kind) -> Result<(), TossError> {
+fn route(
+    verb: Option<Verb>,
+    input: &Input,
+    classify: impl FnOnce() -> Kind,
+) -> Result<(), TossError> {
     match verb {
         // `toss extract archive.7z` — the verb states the action outright
         // (§4.2), so it goes straight to the handler that performs it.
@@ -152,19 +156,19 @@ fn route(verb: Option<Verb>, input: &Input, kind: Kind) -> Result<(), TossError>
         // `toss view photo.jpg` — same again; the handler decides whether the
         // input is something a viewer can open (§4.2).
         //
-        // The classifier has already run (§6), so the *kind* question can be
-        // answered here rather than at the decoder: a file that is neither an
+        // The classifier answers the *kind* question here rather than at
+        // the decoder (§6): a file that is neither an
         // image nor a directory is something a viewer has no action for at
         // all, which §24 tables as 3. A directory keeps its route to the
         // handler, where the complaint names what the person typed — "is not
         // an image file" (2) — instead of the vaguer "unsupported format".
-        Some(Verb::View) => match kind {
+        Some(Verb::View) => match classify() {
             Kind::Image | Kind::Directory => crate::handlers::image::view(input.path()),
-            Kind::Document | Kind::LegacyDocument => {
+            kind @ (Kind::Document | Kind::LegacyDocument) => {
                 crate::handlers::word::view(input.path(), kind == Kind::LegacyDocument)
             }
             Kind::Pdf => crate::handlers::pdf::view(input.path()),
-            Kind::Spreadsheet | Kind::Workbook => {
+            kind @ (Kind::Spreadsheet | Kind::Workbook) => {
                 crate::handlers::spreadsheet::view(input.path(), kind == Kind::Workbook)
             }
             _ => Err(TossError::UnsupportedFormat(input.path().to_path_buf())),
@@ -173,15 +177,13 @@ fn route(verb: Option<Verb>, input: &Input, kind: Kind) -> Result<(), TossError>
         // `toss info file.ext` — inspect a file using metadata facts without
         // launching GUI or extracting, fulfilling `--help`'s promise.
         Some(Verb::Info) => {
-            log::out(&info::gather(input.path()).render(kind.label()));
+            log::out(&info::gather(input.path()).render(classify().label()));
             Ok(())
         }
 
-        // The remaining verbs have no handler yet, so naming one is still
-        // the most useful reply (§4.2).
-        Some(verb) => Err(TossError::not_implemented(verb.as_str())),
+        Some(Verb::Hash) => crate::handlers::hash::print(input.path()),
 
-        None => match kind {
+        None => match classify() {
             // `toss archive.7z` — the classifier already decided what this
             // is (§6), and dispatch exists to hand that decision onward (§9).
             Kind::Archive => crate::handlers::archive::extract(input.path()),
@@ -207,11 +209,11 @@ fn route(verb: Option<Verb>, input: &Input, kind: Kind) -> Result<(), TossError>
             Kind::Image => crate::handlers::image::view(input.path()),
 
             // `toss report.docx` — §18.5's default action for a Word document.
-            Kind::Document | Kind::LegacyDocument => {
+            kind @ (Kind::Document | Kind::LegacyDocument) => {
                 crate::handlers::word::view(input.path(), kind == Kind::LegacyDocument)
             }
             Kind::Pdf => crate::handlers::pdf::view(input.path()),
-            Kind::Spreadsheet | Kind::Workbook => {
+            kind @ (Kind::Spreadsheet | Kind::Workbook) => {
                 crate::handlers::spreadsheet::view(input.path(), kind == Kind::Workbook)
             }
 
@@ -342,15 +344,14 @@ mod tests {
         assert!(res.is_ok(), "toss info must succeed on any valid file");
     }
 
+    #[cfg(not(feature = "hash"))]
     #[test]
-    fn a_verb_with_no_handler_still_names_what_is_missing() {
-        // `extract`, `pack` and `view` have handlers now; the verbs that do
-        // not still answer with the thing they are missing (§4.2).
+    fn a_build_without_hash_names_the_unavailable_verb() {
         let err = run(Command::Explicit {
             verb: Verb::Hash,
             args: vec![manifest("Cargo.toml")],
         })
-        .expect_err("there is no checksum printer yet");
+        .expect_err("the checksum feature is disabled");
 
         assert_eq!(err.exit_code(), ExitCode::UnsupportedFormat);
         assert!(err.to_string().contains("hash"));
@@ -412,7 +413,7 @@ mod tests {
         // message) depends on what MF makes of the bytes — while the point
         // here is the arm, not the backend. The image arm is covered the
         // same way below, for the same reason plus a window.
-        let err = route(None, &Input::Directory(manifest("src")), Kind::Media)
+        let err = route(None, &Input::Directory(manifest("src")), || Kind::Media)
             .expect_err("a folder is not a media file");
 
         assert_eq!(err.exit_code(), ExitCode::InvalidArguments);
@@ -429,7 +430,7 @@ mod tests {
         // logic runs (§6.1) — so pairing them here is deliberate: it drives
         // the same arm and lands on the handler's refusal rather than on a
         // window, on every platform and in both feature configurations.
-        let err = route(None, &Input::Directory(manifest("src")), Kind::Image)
+        let err = route(None, &Input::Directory(manifest("src")), || Kind::Image)
             .expect_err("a folder is not a picture");
 
         assert_eq!(err.exit_code(), ExitCode::InvalidArguments);
