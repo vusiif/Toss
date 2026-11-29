@@ -532,14 +532,7 @@ impl App {
                         self.pdf_open_requested = true;
                     } else {
                         self.status_message = Some(
-                            if std::path::Path::new(&self.document.metadata.file_path)
-                                .extension()
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("doc"))
-                            {
-                                "PDF preview supports DOCX only. Save this legacy .doc as .docx in Word/WPS first (renaming is not enough).".into()
-                            } else {
-                                "PDF preview is unavailable in this build; use a Windows build with word-pdf enabled.".into()
-                            },
+                            "PDF preview is unavailable in this build. Use a Windows or Linux build with word-pdf enabled.".into(),
                         );
                     }
                     return false;

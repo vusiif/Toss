@@ -17,7 +17,7 @@ use crate::core::error::TossError;
 mod legacy;
 
 /// View `path` as a Word document, or report why it cannot be viewed.
-pub fn view(path: &Path) -> Result<(), TossError> {
+pub fn view(path: &Path, legacy_input: bool) -> Result<(), TossError> {
     if !path.exists() {
         return Err(TossError::InputNotFound(path.to_path_buf()));
     }
@@ -31,6 +31,7 @@ pub fn view(path: &Path) -> Result<(), TossError> {
 
     #[cfg(not(feature = "word"))]
     {
+        let _ = legacy_input;
         Err(TossError::UnsupportedFormat(path.to_path_buf()))
     }
 
@@ -45,20 +46,14 @@ pub fn view(path: &Path) -> Result<(), TossError> {
             ..doxx::document::ImageOptions::default()
         };
 
-        let document = if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("doc"))
-        {
+        let document = if legacy_input {
             if interactive {
                 legacy::load(path, image_options)?
             } else {
                 legacy::load_for_text(path, image_options)?
             }
-        } else if !interactive {
-            doxx::document::load_document_for_text(path)
-                .map_err(|err| translate_doxx_error(err, path))?
         } else {
-            doxx::document::load_document(path, image_options)
+            doxx::document::load_classified_docx(path, image_options, interactive)
                 .map_err(|err| translate_doxx_error(err, path))?
         };
 
@@ -75,12 +70,12 @@ pub fn view(path: &Path) -> Result<(), TossError> {
             })
             .map_err(std::io::Error::other)
         };
-        #[cfg(all(windows, feature = "word-pdf"))]
+        #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
         let mut cached_pdf: Option<Vec<u8>> = None;
-        #[cfg(all(windows, feature = "word-pdf"))]
+        #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
         let source_metadata =
             std::fs::metadata(path).map_err(|err| TossError::from_io(path, err))?;
-        #[cfg(all(windows, feature = "word-pdf"))]
+        #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
         let mut open_pdf = || {
             let current = std::fs::metadata(path)?;
             if current.len() != source_metadata.len()
@@ -97,18 +92,10 @@ pub fn view(path: &Path) -> Result<(), TossError> {
             crate::platform::pdf::view_bytes(cached_pdf.as_ref().unwrap().clone(), path)
                 .map_err(std::io::Error::other)
         };
-        #[cfg(all(windows, feature = "word-pdf"))]
+        #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
         let pdf_callback: Option<&mut dyn FnMut() -> std::io::Result<()>> =
-            if crate::platform::pdf::AVAILABLE
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
-            {
-                Some(&mut open_pdf)
-            } else {
-                None
-            };
-        #[cfg(not(all(windows, feature = "word-pdf")))]
+            interactive.then_some(&mut open_pdf);
+        #[cfg(not(all(any(windows, target_os = "linux"), feature = "word-pdf")))]
         let pdf_callback = None;
         doxx::ui::run_toss_viewer_with_previews(document, &app_options, open_image, pdf_callback)
             .map_err(|err| TossError::from_io(path, err))

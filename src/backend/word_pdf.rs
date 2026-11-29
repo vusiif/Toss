@@ -1,4 +1,4 @@
-//! On-demand DOCX conversion. The same executable runs the converter in a child
+//! On-demand DOC and DOCX conversion. The same executable runs the converter in a child
 //! process so a timeout or converter panic does not terminate the Word reader.
 //! Byte budgets are not a hard bound on the renderer's internal memory usage.
 
@@ -15,29 +15,30 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Internal child entry point, not an export verb. No document output on disk.
 pub fn worker(path: &Path) -> Result<(), TossError> {
-    if !path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
-    {
-        return Err(TossError::other(
-            "PDF conversion currently supports DOCX only",
+    if !path.is_file() {
+        return Err(TossError::invalid_arguments(
+            "PDF preview requires a regular file",
         ));
     }
     let file = std::fs::File::open(path).map_err(|e| TossError::from_io(path, e))?;
-    if file
-        .metadata()
-        .map_err(|e| TossError::from_io(path, e))?
-        .len()
-        > MAX_INPUT
-    {
+    let metadata = file.metadata().map_err(|e| TossError::from_io(path, e))?;
+    if !metadata.is_file() {
+        return Err(TossError::invalid_arguments(
+            "PDF preview requires a regular file",
+        ));
+    }
+    if metadata.len() > MAX_INPUT {
         return Err(TossError::other(
-            "DOCX exceeds the 128 MiB conversion input limit",
+            "Document exceeds the 128 MiB conversion input limit",
         ));
     }
     let bytes = read_limited(file, MAX_INPUT).map_err(|e| TossError::from_io(path, e))?;
-    validate_package(&bytes)?;
-    let pdf = docxide_pdf::convert_docx_bytes_to_pdf_bytes(&bytes)
-        .map_err(|e| TossError::other(format!("DOCX conversion failed: {e}")))?;
+    if wordf::format::detect_format_magic(&bytes) == Some(wordf::InputFormat::Docx) {
+        validate_package(&bytes)?;
+    }
+    let pdf = wordf::convert(&bytes, &wordf::ConversionOptions::default())
+        .map_err(|e| TossError::other(format!("Word conversion failed: {e}")))?
+        .pdf;
     if pdf.len() as u64 > MAX_OUTPUT {
         return Err(TossError::other("Converted PDF exceeds the 128 MiB limit"));
     }
@@ -167,13 +168,13 @@ fn collect(
     let status = status?;
     if !status.success() {
         return Err(TossError::other(format!(
-            "DOCX conversion failed: {}",
+            "Word conversion failed: {}",
             String::from_utf8_lossy(&diagnostics).trim()
         )));
     }
     let bytes = bytes.map_err(|e| TossError::from_io(path, e))?;
     if !bytes.starts_with(b"%PDF-") {
-        return Err(TossError::other("DOCX converter returned no PDF"));
+        return Err(TossError::other("Word converter returned no PDF"));
     }
     Ok(bytes)
 }

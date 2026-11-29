@@ -42,7 +42,8 @@ use super::parsing::equation::{
 /// 7. Returns a fully parsed Document
 pub fn load_document(file_path: &Path, image_options: ImageOptions) -> Result<Document> {
     let materialize_images = image_options.enabled;
-    load_document_inner(file_path, image_options, materialize_images)
+    let package = validate_docx_file(file_path, materialize_images)?;
+    load_document_inner(file_path, image_options, materialize_images, package)
 }
 
 /// Preserve image markers and drawing metadata for text export without storing
@@ -55,17 +56,27 @@ pub fn load_document_for_text(file_path: &Path) -> Result<Document> {
             ..Default::default()
         },
         false,
+        validate_docx_file(file_path, false)?,
     )
+}
+
+/// Load an input already classified as DOCX, using the bounded package reader.
+pub fn load_classified_docx(
+    file_path: &Path,
+    image_options: ImageOptions,
+    interactive: bool,
+) -> Result<Document> {
+    let materialize_images = interactive && image_options.enabled;
+    let package = super::DocxPackage::open_for_document(file_path, materialize_images)?;
+    load_document_inner(file_path, image_options, materialize_images, package)
 }
 
 fn load_document_inner(
     file_path: &Path,
     image_options: ImageOptions,
     materialize_images: bool,
+    package: super::DocxPackage,
 ) -> Result<Document> {
-    // Validate file type before attempting to parse
-    let package = validate_docx_file(file_path, materialize_images)?;
-
     let file_size = std::fs::metadata(file_path).map(|m| m.len()).unwrap_or(0);
 
     // Parse DOCX XML directly from safe, bounded in-memory package parts

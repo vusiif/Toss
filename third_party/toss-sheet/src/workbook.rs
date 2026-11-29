@@ -67,12 +67,20 @@ impl Workbook {
         if encoding.is_some() {
             anyhow::bail!("an encoding applies only to CSV/TSV");
         }
+        let xlsx = ["xlsx", "xlsm", "xlam"]
+            .iter()
+            .any(|e| extension.eq_ignore_ascii_case(e));
+        Self::open_binary(path, no_header, xlsx)
+    }
+
+    pub fn open_xlsx(path: &Path, no_header: bool) -> Result<Self> {
+        Self::open_binary(path, no_header, true)
+    }
+
+    fn open_binary(path: &Path, no_header: bool, xlsx: bool) -> Result<Self> {
         let bytes = crate::admission::snapshot(path)?;
         let reader = Cursor::new(bytes.clone());
-        let sheets = if ["xlsx", "xlsm", "xlam"]
-            .iter()
-            .any(|e| extension.eq_ignore_ascii_case(e))
-        {
+        let sheets = if xlsx {
             // The auto reader discards individual parser errors while trying formats.
             Sheets::Xlsx(calamine::Xlsx::new(reader).context("Failed to open XLSX workbook")?)
         } else {

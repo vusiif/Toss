@@ -52,13 +52,14 @@ media = [
 ]
 inspect = []
 hash = []
+content-detection = ["dep:kindprobe"]
 spreadsheet = ["dep:toss-sheet"]
 # Enables Word document viewing via vendored doxx (WORD_VIEWER.md §3, §4.C).
 word = ["dep:doxx", "dep:rwml", "dep:cfb"]
 # PDF pages share the native raster viewer; no external PDF application needed.
 pdf = ["dep:hayro", "image"]
-# Full-document DOCX conversion, sharing the existing PDF window.
-word-pdf = ["word", "pdf", "dep:docxide-pdf", "dep:zip"]
+# Full-document DOC/DOCX conversion, sharing the existing PDF window.
+word-pdf = ["word", "pdf", "dep:wordf", "dep:zip"]
 
 native = []
 portable = []
@@ -73,9 +74,11 @@ full = [
     "pdf",
     "word-pdf",
     "spreadsheet",
+    "content-detection",
 ]
 
 [dependencies]
+kindprobe = { git = "https://github.com/vusiif/KindProbe.git", rev = "9c2d858929a62c6aacc0f1ae0a541396d53f6cb1", optional = true }
 toss-sheet = { path = "third_party/toss-sheet", optional = true }
 tempfile = { version = "3", optional = true }
 doxx = { path = "third_party/doxx", optional = true }
@@ -103,9 +106,6 @@ zip = { version = "=8.1.0", default-features = false, features = ["deflate"], op
 # emitted, without the types and features their declarations name, wherever
 # P7-A passes null for them.
 [target.'cfg(windows)'.dependencies]
-# Word-to-PDF: third-party, and only where it already shipped. Other
-# platforms wait for the project's own converter instead of wiring this.
-docxide-pdf = { version = "=0.19.0", default-features = false, optional = true }
 windows = { version = "0.62", optional = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -120,6 +120,9 @@ windows = { version = "0.62", optional = true, features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+wordf = { git = "https://github.com/vusiif/WorDF.git", rev = "fe2a82e40d657b48ce91bfd9a26173110d6a0e36", default-features = false, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
@@ -152,3 +155,6 @@ undocumented_unsafe_blocks = "warn"
 # Audited Word reader: retain QName validation, omit unused namespace snapshots.
 [patch.crates-io]
 xml-rs = { path = "third_party/xml-rs" }
+# Cargo applies patches from the root manifest. Use WorDF's own renderer
+# snapshot so DOC/DOCX conversion has the same layout fixes as WorDF itself.
+docxide-pdf = { git = "https://github.com/vusiif/WorDF.git", rev = "fe2a82e40d657b48ce91bfd9a26173110d6a0e36" }

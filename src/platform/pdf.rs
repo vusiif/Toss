@@ -27,9 +27,6 @@ pub(crate) fn initial_client_size(
 
 use std::path::Path;
 
-#[cfg(all(windows, feature = "word-pdf"))]
-pub const AVAILABLE: bool = cfg!(feature = "pdf");
-
 #[cfg(all(windows, feature = "pdf"))]
 pub fn view(path: &Path) -> Result<(), TossError> {
     let document = crate::backend::pdf::Document::open(path)?;
@@ -47,10 +44,17 @@ pub fn view(_path: &Path) -> Result<(), TossError> {
     Err(TossError::not_implemented("PDF viewing on this build"))
 }
 
-#[cfg(all(windows, feature = "word-pdf"))]
+#[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
 pub fn view_bytes(bytes: Vec<u8>, source: &Path) -> Result<(), TossError> {
     let document = crate::backend::pdf::Document::from_bytes(bytes, source)?;
-    super::windows::image::view_pdf(document)
+    #[cfg(windows)]
+    {
+        super::windows::image::view_pdf(document)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        super::portable::image::view_pdf(document)
+    }
 }
 
 #[cfg(test)]
