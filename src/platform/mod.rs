@@ -22,7 +22,7 @@ pub(crate) mod raster;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
-#[cfg(feature = "archive")]
+#[cfg(any(feature = "archive", feature = "file-parts"))]
 pub mod archive_fs;
 
 pub mod console;

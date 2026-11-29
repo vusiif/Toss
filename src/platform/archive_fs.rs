@@ -1,6 +1,7 @@
-//! Filesystem space and no-clobber commit primitives for archive extraction.
+//! Filesystem space and no-clobber commit primitives.
 use std::{io, path::Path};
 
+#[cfg(feature = "archive")]
 #[derive(Debug, Clone, Copy)]
 pub struct DiskSpace {
     pub available: u64,
@@ -13,13 +14,16 @@ mod native {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        #[cfg(feature = "archive")]
         fn GetDiskFreeSpaceExW(
             path: *const u16,
             available: *mut u64,
             total: *mut u64,
             free: *mut u64,
         ) -> i32;
+        #[cfg(feature = "archive")]
         fn GetVolumePathNameW(path: *const u16, root: *mut u16, length: u32) -> i32;
+        #[cfg(feature = "archive")]
         fn GetDiskFreeSpaceW(
             root: *const u16,
             sectors: *mut u32,
@@ -37,6 +41,7 @@ mod native {
         value.push(0);
         Ok(value)
     }
+    #[cfg(feature = "archive")]
     pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
         let path = wide(path)?;
         let mut available = 0;
@@ -98,6 +103,7 @@ mod native {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"))
     }
     // statvfs integer widths vary across Unix targets.
+    #[cfg(feature = "archive")]
     #[allow(clippy::unnecessary_cast)]
     pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
         let path = path_c(path)?;
@@ -161,9 +167,11 @@ mod native {
         }
     }
 }
+#[cfg(all(feature = "archive", any(windows, unix)))]
+pub use native::disk_space;
 #[cfg(any(windows, unix))]
-pub use native::{disk_space, rename_no_replace};
-#[cfg(not(any(windows, unix)))]
+pub use native::rename_no_replace;
+#[cfg(all(feature = "archive", not(any(windows, unix))))]
 pub fn disk_space(_: &Path) -> io::Result<DiskSpace> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -178,7 +186,7 @@ pub fn rename_no_replace(_: &Path, _: &Path) -> io::Result<()> {
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "archive"))]
 mod tests {
     use super::*;
     #[test]

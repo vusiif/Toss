@@ -43,6 +43,15 @@ pub fn run(command: Command) -> Result<(), TossError> {
             }
             Ok(())
         }
+        Command::Split {
+            source,
+            part_bytes,
+            destination,
+        } => crate::handlers::file_parts::split(&source, part_bytes, &destination),
+        Command::Join {
+            manifest,
+            destination,
+        } => crate::handlers::file_parts::join(&manifest, &destination),
         Command::Help => {
             log::out(&crate::cli::usage());
             Ok(())

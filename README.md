@@ -77,6 +77,19 @@ even if later files succeed. Existing output is never overwritten. Single-file
 behaviour and explicit commands such as `view`, `info` and `extract` retain their
 existing stop-on-error behaviour.
 
+## Split and rejoin files
+
+`split` takes the part size in decimal bytes and creates a new output directory
+with numbered parts and a `manifest.json` file. Keep the manifest and all parts
+together. `join` checks each part's size and SHA-256 before publishing the
+reconstructed file. Both commands refuse to replace existing output and handle
+up to 10,000 parts.
+
+```powershell
+.\toss.exe split file.iso 100000000 file-parts
+.\toss.exe join file-parts\manifest.json restored.iso
+```
+
 ## Word terminal reading
 
 Terminal reading remains a core feature. It provides a lightweight view of a
