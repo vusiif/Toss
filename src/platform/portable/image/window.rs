@@ -152,7 +152,14 @@ impl ApplicationHandler for App {
         self.window = Some(Shown { window, surface });
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if !self
+            .window
+            .as_ref()
+            .is_some_and(|shown| shown.window.id() == id)
+        {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => self.close(event_loop),
             WindowEvent::Resized(size) => {
