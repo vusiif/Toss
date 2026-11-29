@@ -95,6 +95,15 @@ pub enum Command {
         paths: Vec<PathBuf>,
         options: ExtractOptions,
     },
+    Split {
+        source: PathBuf,
+        part_bytes: u64,
+        destination: PathBuf,
+    },
+    Join {
+        manifest: PathBuf,
+        destination: PathBuf,
+    },
     /// `toss <path> ...` — Toss decides.
     Automatic { paths: Vec<PathBuf> },
     /// `toss <verb> <path> ...` — the caller decides.
@@ -152,6 +161,37 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
         return Err(TossError::invalid_arguments("no input given"));
     };
 
+    if leading == "split" {
+        let [source, size, destination] = &positionals[1..] else {
+            return Err(TossError::invalid_arguments(
+                "usage: toss split <input> <part-bytes> <output-directory>",
+            ));
+        };
+        let part_bytes = size
+            .to_str()
+            .and_then(|value| value.parse().ok())
+            .filter(|&bytes| bytes > 0)
+            .ok_or_else(|| {
+                TossError::invalid_arguments("part size must be positive decimal bytes")
+            })?;
+        return Ok(Command::Split {
+            source: PathBuf::from(source),
+            part_bytes,
+            destination: PathBuf::from(destination),
+        });
+    }
+    if leading == "join" {
+        let [manifest, destination] = &positionals[1..] else {
+            return Err(TossError::invalid_arguments(
+                "usage: toss join <manifest> <output-file>",
+            ));
+        };
+        return Ok(Command::Join {
+            manifest: PathBuf::from(manifest),
+            destination: PathBuf::from(destination),
+        });
+    }
+
     let Some(verb) = Verb::from_os_str(leading) else {
         return Ok(Command::Automatic {
             paths: to_paths(&positionals),
@@ -207,6 +247,10 @@ Extraction options (after extract; sizes are decimal bytes):
   --max-entries N       member cap including directories/skips (default 100000)
   --reserve-bytes N     additional free-space reserve (trial default 0)
   --accept-space-risk  accept uncertain/insufficient space estimates; caps remain
+
+File parts:
+  split <input> <part-bytes> <output-directory>  split into checksummed parts
+  join <manifest> <output-file>                  verify and join parts
 
 Spreadsheet options (after view; options require exactly one table file):
   --sheet NAME        select a worksheet by its exact name

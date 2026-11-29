@@ -52,6 +52,7 @@ media = [
 ]
 inspect = []
 hash = ["dep:sha2"]
+file-parts = ["hash", "dep:libc", "dep:serde", "dep:serde_json", "dep:tempfile"]
 content-detection = ["dep:kindprobe"]
 spreadsheet = ["dep:toss-sheet"]
 # Enables Word document viewing via vendored doxx (WORD_VIEWER.md §3, §4.C).
@@ -70,6 +71,7 @@ full = [
     "media",
     "inspect",
     "hash",
+    "file-parts",
     "word",
     "pdf",
     "word-pdf",
@@ -79,6 +81,8 @@ full = [
 
 [dependencies]
 sha2 = { version = "0.11", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
 kindprobe = { git = "https://github.com/vusiif/KindProbe.git", rev = "9c2d858929a62c6aacc0f1ae0a541396d53f6cb1", optional = true }
 toss-sheet = { path = "third_party/toss-sheet", optional = true }
 tempfile = { version = "3", optional = true }
