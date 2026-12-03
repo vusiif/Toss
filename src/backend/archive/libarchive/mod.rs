@@ -6,8 +6,12 @@
 //! [`super::ArchiveBackend`] promises. Nothing above this module sees a
 //! `*mut Archive` or an `ARCHIVE_OK` (§4).
 
+mod directory_walk;
 pub mod raw;
 pub mod reader;
+#[cfg(target_pointer_width = "64")]
+mod single_write;
+#[cfg(any(test, not(target_pointer_width = "64")))]
 pub mod writer;
 
 use super::ArchiveBackend;
@@ -16,6 +20,7 @@ use super::types::{
     CreateRequest, CreateResult, ExtractRequest, ExtractResult,
 };
 use reader::Reader;
+#[cfg(not(target_pointer_width = "64"))]
 use writer::Writer;
 
 /// The libarchive implementation of [`ArchiveBackend`].
@@ -62,6 +67,12 @@ impl ArchiveBackend for LibarchiveBackend {
         Reader::extract(request)
     }
 
+    #[cfg(target_pointer_width = "64")]
+    fn create(&self, request: &CreateRequest) -> Result<CreateResult, ArchiveError> {
+        single_write::create(request)
+    }
+
+    #[cfg(not(target_pointer_width = "64"))]
     fn create(&self, request: &CreateRequest) -> Result<CreateResult, ArchiveError> {
         let mut writer = Writer::seven_zip(request.output.clone())?;
 

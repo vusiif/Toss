@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::time::UNIX_EPOCH;
 
+use super::directory_walk::{io_failure, walk_tree};
 use super::raw;
 use crate::backend::archive::types::ArchiveError;
 
@@ -135,61 +136,16 @@ impl Writer {
     /// byte for byte — otherwise every run would differ by directory order
     /// alone and no diff of two outputs could be trusted.
     pub fn add_tree(&self, source: &Path) -> Result<(u64, u64), ArchiveError> {
-        let mut written = 0_u64;
-        let mut skipped = 0_u64;
-        self.walk(source, source, &mut written, &mut skipped)?;
-        Ok((written, skipped))
-    }
-
-    fn walk(
-        &self,
-        root: &Path,
-        directory: &Path,
-        written: &mut u64,
-        skipped: &mut u64,
-    ) -> Result<(), ArchiveError> {
-        let read = std::fs::read_dir(directory).map_err(|err| io_failure(directory, &err))?;
-
-        let mut children = collect_entries(directory, read)?;
-        children.sort_by_key(|entry| entry.file_name());
-
-        for child in children {
-            let path = child.path();
-            let Ok(relative) = path.strip_prefix(root) else {
-                continue;
-            };
-
-            // Not `metadata()`: that follows links, and a link is exactly the
-            // case this loop must decide about rather than fall through (§17).
-            let metadata = match std::fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(err) => return Err(io_failure(&path, &err)),
-            };
-
-            if metadata.is_symlink() || !metadata.is_dir() && !metadata.is_file() {
-                *skipped += 1;
-                continue;
-            }
-
-            // Taken from the file on disk here, because `relative` exists only
-            // inside the archive: `modified_of(relative)` would have been
-            // resolved against the current directory and silently left every
-            // timestamp unset.
-            let modified = modified_from(&metadata);
-
+        walk_tree(source, |path, relative, metadata| {
+            let modified = modified_from(metadata);
             if metadata.is_dir() {
-                self.add_directory(relative, modified)?;
-                self.walk(root, &path, written, skipped)?;
-                *written += 1;
-                continue;
+                self.add_directory(relative, modified)
+            } else {
+                let mut stream = std::fs::File::open(path).map_err(|err| io_failure(path, &err))?;
+                self.add_file(relative, &mut stream, metadata.len(), modified)
+                    .map(|_| ())
             }
-
-            let mut stream = std::fs::File::open(&path).map_err(|err| io_failure(&path, &err))?;
-            self.add_file(relative, &mut stream, metadata.len(), modified)?;
-            *written += 1;
-        }
-
-        Ok(())
+        })
     }
 
     fn add_member(
@@ -380,17 +336,6 @@ fn modified_from(metadata: &std::fs::Metadata) -> Option<(i64, c_long)> {
     ))
 }
 
-/// Read every directory entry, preserving mid-iteration errors and context.
-fn collect_entries<T>(
-    directory: &Path,
-    entries: impl IntoIterator<Item = std::io::Result<T>>,
-) -> Result<Vec<T>, ArchiveError> {
-    entries
-        .into_iter()
-        .collect::<std::io::Result<Vec<_>>>()
-        .map_err(|err| io_failure(directory, &err))
-}
-
 /// The header declares an exact length. Never let the backend silently truncate
 /// growing input or pad shrinking input; neither is a successful backup.
 fn stream_member(
@@ -434,18 +379,6 @@ fn stream_member(
     }
 }
 
-/// An IO failure during the walk, phrased as the archive error §23 asks for.
-///
-/// Permission problems get their own variant because §24 gives them their own
-/// exit code, and "you may not read that folder" is the one a user can act on.
-fn io_failure(path: &Path, err: &std::io::Error) -> ArchiveError {
-    if err.kind() == std::io::ErrorKind::PermissionDenied {
-        return ArchiveError::PermissionDenied(path.to_path_buf());
-    }
-
-    ArchiveError::BackendFailure(format!("{}: {err}", path.display()))
-}
-
 /// Borrow libarchive's own words while the writer is still alive (§31).
 ///
 /// # Safety
@@ -465,6 +398,7 @@ unsafe fn error_string(archive: *mut raw::Archive) -> String {
 
 #[cfg(test)]
 mod reliability_tests {
+    use super::super::directory_walk::collect_entries;
     use super::*;
     use std::io::{Cursor, Error, ErrorKind};
 

@@ -123,10 +123,12 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 
 | Crate | License | Role | GPL-3.0-or-later compatible |
 |---|---|---|---|
+| `sevenz-rust2` | Apache-2.0 | Seekable 7z creation on 64-bit targets behind the `archive` feature | YES |
+| `lzma-rust2` | Apache-2.0 | LZMA encoder used by `sevenz-rust2` | YES |
 | `windows` (+ its `windows-*` transitive crates) | MIT OR Apache-2.0 | Win32 bindings, behind the `image`/`media` features | YES |
 | `proc-macro2`, `quote`, `syn`, `unicode-ident` | MIT OR Apache-2.0 (`unicode-ident` **also** carries the Unicode License v3 for its derived identifier data) | build-time only (`windows` crate codegen) | YES |
 
-Without the optional `word` feature, no other runtime crates exist. The default dependency closure is deliberately 15 crates (`ARCHIVE_BACKEND.md` §55).
+The default dependency closure is deliberately 15 crates (`ARCHIVE_BACKEND.md` §55).
 
 ### Vendored Rust components (`third_party/doxx`, behind `word` feature)
 

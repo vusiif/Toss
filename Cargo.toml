@@ -21,7 +21,7 @@ strip = "debuginfo"
 [features]
 default = []
 
-archive = ["dep:tempfile", "dep:libc"]
+archive = ["dep:tempfile", "dep:libc", "dep:sevenz-rust2"]
 # Enables the image viewer. On Windows that is WIC + GDI through the
 # `windows` dependency; everywhere else it is the portable viewer — bundled
 # codecs and a winit/softbuffer window — whose dependencies are gated to
@@ -160,6 +160,10 @@ unsafe_op_in_unsafe_fn = "warn"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "warn"
+
+[target.'cfg(target_pointer_width = "64")'.dependencies]
+# Keep the existing writer on 32-bit targets. sevenz-rust2 uses usize for stream sizes.
+sevenz-rust2 = { version = "=0.20.2", default-features = false, features = ["compress"], optional = true }
 
 # Audited Word reader: retain QName validation, omit unused namespace snapshots.
 [patch.crates-io]
