@@ -12,7 +12,7 @@
 //! than to a code path (§31).
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 
 #[cfg(test)]
@@ -321,6 +321,8 @@ impl Reader {
         };
         let mut budget = super::super::budget::ExtractionBudget::new(request.limits);
         let mut entry = std::ptr::null_mut();
+        let mut previous_parent = PathBuf::new();
+        let mut buffer = vec![0_u8; 64 * 1024];
 
         loop {
             // SAFETY: `reader.inner` is live; `entry` is an out-parameter
@@ -345,7 +347,12 @@ impl Reader {
                 reader.make_dir(&destination)?;
                 reader.skip_member()?;
             } else if kind == raw::AE_IFREG {
-                result.bytes_written += reader.write_member(&destination, &mut budget)?;
+                result.bytes_written += reader.write_member(
+                    &destination,
+                    &mut budget,
+                    &mut previous_parent,
+                    &mut buffer,
+                )?;
             } else {
                 reader.skip_member()?;
                 result.skipped += 1;
@@ -377,27 +384,44 @@ impl Reader {
         &self,
         destination: &Path,
         budget: &mut super::super::budget::ExtractionBudget,
+        previous_parent: &mut PathBuf,
+        buffer: &mut [u8],
     ) -> Result<u64, ArchiveError> {
-        if let Some(parent) = destination.parent() {
+        let parent = destination.parent();
+        let cached_parent = parent.filter(|path| *path == previous_parent.as_path());
+        if let Some(parent) = parent
+            && cached_parent.is_none()
+        {
             self.make_dir(parent)?;
+            previous_parent.clear();
+            previous_parent.push(parent);
         }
 
         // `create_new` rather than an `exists()` check: an existing file is a
         // conflict (§22), and checking first would leave a gap between the
         // check and the write.
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(destination)
-            .map_err(|err| {
-                if err.kind() == std::io::ErrorKind::AlreadyExists {
-                    ArchiveError::OutputConflict(destination.to_path_buf())
-                } else {
-                    self.io_failure(destination, err)
-                }
-            })?;
+        let open = || {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(destination)
+        };
+        let mut file = match (open(), cached_parent) {
+            // A previously prepared parent can disappear between members.
+            (Err(err), Some(parent)) if err.kind() == std::io::ErrorKind::NotFound => {
+                self.make_dir(parent)?;
+                open()
+            }
+            (result, _) => result,
+        }
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::AlreadyExists {
+                ArchiveError::OutputConflict(destination.to_path_buf())
+            } else {
+                self.io_failure(destination, err)
+            }
+        })?;
 
-        let mut buffer = vec![0_u8; 64 * 1024];
         let mut written = 0_u64;
 
         loop {
@@ -890,6 +914,35 @@ mod tests {
         zip.extend_from_slice(&0_u16.to_le_bytes()); // comment length
 
         zip
+    }
+
+    #[test]
+    fn a_missing_cached_parent_is_prepared_again() {
+        let _serial = exclusive();
+        let scratch = Scratch::new("cached-parent");
+        let archive = scratch.path().join("fixture.zip");
+        std::fs::write(&archive, stored_zip(&["folder/deep/file.txt"])).unwrap();
+        let mut reader = Reader::new().unwrap();
+        reader.register(ArchiveFormat::Unknown);
+        reader.open(&archive).unwrap();
+        let mut entry = std::ptr::null_mut();
+        // SAFETY: The reader is live and libarchive owns the returned entry.
+        let status =
+            unsafe { super::raw::archive_read_next_header(reader.inner.as_ptr(), &mut entry) };
+        assert_eq!(status, super::raw::ARCHIVE_OK);
+
+        let mut previous_parent = scratch.path().join("folder/deep");
+        let destination = previous_parent.join("file.txt");
+        let mut budget = crate::backend::archive::budget::ExtractionBudget::new(Default::default());
+        budget.member().unwrap();
+        let mut buffer = [0; 16];
+        assert_eq!(
+            reader
+                .write_member(&destination, &mut budget, &mut previous_parent, &mut buffer)
+                .unwrap(),
+            0
+        );
+        assert!(destination.is_file());
     }
 
     #[test]
