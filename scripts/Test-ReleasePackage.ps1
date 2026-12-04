@@ -754,6 +754,57 @@ Invoke-Test 'packager_missing_crate_source_fails' {
     Assert ($res.Text -match 'toss-fixture-missing-crate') 'diagnostic names the missing crate'
 }
 
+Invoke-Test 'packager_vendors_locked_git_crate' {
+    $upstream = Join-Path $runRoot 'g'
+    New-FixtureRepo -Dir $upstream
+    New-FixtureFile -Base $upstream -Rel 'Cargo.toml' -Text "[package]`nname = 'fixture-git'`nversion = '0.1.0'`nlicense = 'MIT'`n"
+    New-FixtureFile -Base $upstream -Rel 'src/lib.rs' -Text "// locked git source`n"
+    $commitArgs = @('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid')
+    $upstreamCommit = Invoke-Capture -FilePath 'git' -WorkingDirectory $upstream -ArgumentList ($commitArgs + @('commit', '-qam', 'git dependency'))
+    Assert-Exit -Got $upstreamCommit.Exit -Want 0 -Text $upstreamCommit.Err -What 'commit git dependency'
+    $revision = (Invoke-Capture -FilePath 'git' -WorkingDirectory $upstream -ArgumentList @('rev-parse', 'HEAD')).Out.Trim()
+
+    $repo = Join-Path $runRoot 'git consumer'
+    New-FixtureRepo -Dir $repo
+    $url = [Uri]::new($upstream).AbsoluteUri
+    New-FixtureFile -Base $repo -Rel 'Cargo.toml' -Text @"
+[package]
+name = 'toss'
+version = '0.1.0'
+[dependencies]
+fixture-git = { git = '$url', rev = '$revision' }
+"@
+    $previousCargoHome = $env:CARGO_HOME
+    try {
+        $env:CARGO_HOME = Join-Path $runRoot 'c'
+        $lock = Invoke-Capture -FilePath 'cargo' -WorkingDirectory $repo -ArgumentList @('generate-lockfile')
+        Assert-Exit -Got $lock.Exit -Want 0 -Text $lock.Err -What 'lock local git dependency'
+        $consumerCommit = Invoke-Capture -FilePath 'git' -WorkingDirectory $repo -ArgumentList ($commitArgs + @('commit', '-qam', 'lock git dependency'))
+        Assert-Exit -Got $consumerCommit.Exit -Want 0 -Text $consumerCommit.Err -What 'commit consumer lockfile'
+        New-FixtureFile -Base $upstream -Rel 'src/lib.rs' -Text "// uncommitted upstream edit`n"
+
+        $exe = Join-Path $runRoot 'git exe\toss.exe'
+        New-FakeExe -Path $exe
+        $res = Invoke-Packager -PackArgs @('-RepoRoot', $repo, '-ExecutablePath', $exe, '-OutputName', 'git-package')
+    }
+    finally {
+        $env:CARGO_HOME = $previousCargoHome
+    }
+    Assert-Exit -Got $res.Exit -Want 0 -Text $res.Text -What 'package locked git dependency'
+    $package = Join-Path $repo 'docs/release-work/packages/git-package'
+    $provenance = Get-Content -LiteralPath (Join-Path $package 'PROVENANCE.json') -Raw | ConvertFrom-Json
+    Assert ($provenance.crates[0].source.EndsWith("#$revision")) 'provenance records the locked commit'
+    $zip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $package 'source/toss-0.1.0-crate-sources.zip'))
+    try {
+        $entry = $zip.GetEntry('crate-sources/fixture-git-0.1.0/src/lib.rs')
+        $reader = [System.IO.StreamReader]::new($entry.Open())
+        try { Assert ($reader.ReadToEnd().TrimEnd() -ceq '// locked git source') 'crate zip contains committed source' }
+        finally { $reader.Dispose() }
+    }
+    finally { $zip.Dispose() }
+    Assert (-not (Test-Path -LiteralPath (Join-Path $package 'cargo-vendor'))) 'vendor staging is cleaned up'
+}
+
 # T06: an existing output folder is never overwritten or deleted.
 Invoke-Test 'packager_refuses_overwrite' {
     $base = New-BasicPackage -Tag 'overwrite'

@@ -230,6 +230,41 @@ function Test-CredentialPath([string]$RelPath) {
     return $false
 }
 
+function Get-LockedCrateRecords {
+    param([object[]]$Packages, [string[]]$Roots)
+
+    $missing = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $records = foreach ($pkg in $Packages) {
+        $name = "$($pkg.Name)-$($pkg.Version)"
+        if (-not $seen.Add($name)) {
+            Fail -Code $script:EXIT_INPUT -Message "multiple locked sources share crate directory '$name'"
+        }
+        $dir = $Roots | ForEach-Object { Join-Path $_ $name } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1
+        if (-not $dir) {
+            [void]$missing.Add("$($pkg.Name)@$($pkg.Version)")
+            continue
+        }
+        $licenses = @(Get-ChildItem -LiteralPath $dir -File | Where-Object Name -Match '^(?i)(LICENSE|COPYING)' | ForEach-Object Name | Sort-Object)
+        if ($licenses.Count -eq 0) {
+            Fail -Code $script:EXIT_INPUT -Message "locked crate $($pkg.Name)@$($pkg.Version) carries no LICENSE/COPYING file"
+        }
+        [pscustomobject]@{
+            Name = $pkg.Name
+            Version = $pkg.Version
+            Source = $pkg.Source
+            Dir = $name
+            SourcePath = $dir
+            LicenseFiles = $licenses
+        }
+    }
+    if ($missing.Count -gt 0) {
+        Fail -Code $script:EXIT_INPUT -Message "locked crate sources missing ($($missing.Count)): $(($missing | Select-Object -First 20) -join ', ')"
+    }
+    return $records
+}
+
 function New-ZipFromEntries {
     param(
         [Parameter(Mandatory)][string]$ZipPath,
@@ -451,11 +486,12 @@ foreach ($lib in $vendoredLibs) {
     [void]$vendoredLicenseFiles.Add("third_party/$lib/$($hit[0])")
 }
 
-# --- Cargo.lock crate sources from the local registry cache ----------------
+# --- Cargo.lock crate sources from the local Cargo cache -------------------
 
 $lockText = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'Cargo.lock'))
-$registryPackages = [System.Collections.Generic.List[object]]::new()
+$lockedPackages = [System.Collections.Generic.List[object]]::new()
 $pathPackages = [System.Collections.Generic.List[string]]::new()
+$hasGitSources = $false
 foreach ($block in ($lockText -split '\[\[package\]\]')) {
     $nm = [regex]::Match($block, '(?m)^name = "([^"]+)"')
     $vm = [regex]::Match($block, '(?m)^version = "([^"]+)"')
@@ -465,49 +501,29 @@ foreach ($block in ($lockText -split '\[\[package\]\]')) {
     $version = $vm.Groups[1].Value
     if ($name -eq 'toss') { continue }
     if ($sm.Success) {
-        if ($sm.Groups[1].Value -like 'registry+*') {
-            [void]$registryPackages.Add([pscustomobject]@{ Name = $name; Version = $version })
+        $source = $sm.Groups[1].Value
+        if ($source -match '^git\+.+#(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$') {
+            $hasGitSources = $true
         }
-        else {
-            Fail -Code $script:EXIT_INPUT -Message "Cargo.lock package $name@$version has a non-registry source ($($sm.Groups[1].Value)); vendored/path dependency sources must be inventoried by hand, this tool does not guess"
+        elseif ($source -notlike 'registry+*') {
+            Fail -Code $script:EXIT_INPUT -Message "Cargo.lock package $name@$version has an unsupported or unpinned source ($source)"
         }
+        [void]$lockedPackages.Add([pscustomobject]@{ Name = $name; Version = $version; Source = $source })
     }
     else {
         [void]$pathPackages.Add("$name@$version")
     }
 }
 
-$regSrcRoot = Join-Path $HOME '.cargo\registry\src'
-$regRoots = @()
-if (Test-Path -LiteralPath $regSrcRoot) {
-    $regRoots = @(Get-ChildItem -LiteralPath $regSrcRoot -Directory | ForEach-Object { $_.FullName })
-}
-$crateRecords = [System.Collections.Generic.List[object]]::new()
-$missingCrates = [System.Collections.Generic.List[string]]::new()
-foreach ($pkg in $registryPackages) {
-    $dir = $null
-    foreach ($r in $regRoots) {
-        $cand = Join-Path $r ("{0}-{1}" -f $pkg.Name, $pkg.Version)
-        if (Test-Path -LiteralPath $cand -PathType Container) { $dir = $cand; break }
+$crateRecords = @()
+if (-not $hasGitSources) {
+    $cargoCache = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+    $regSrcRoot = Join-Path $cargoCache 'registry/src'
+    $regRoots = @()
+    if (Test-Path -LiteralPath $regSrcRoot) {
+        $regRoots = @(Get-ChildItem -LiteralPath $regSrcRoot -Directory | ForEach-Object FullName)
     }
-    if (-not $dir) {
-        [void]$missingCrates.Add("$($pkg.Name)@$($pkg.Version)")
-        continue
-    }
-    $licFiles = @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -match '^(?i)(LICENSE|COPYING)' } | ForEach-Object { $_.Name } | Sort-Object)
-    if ($licFiles.Count -eq 0) {
-        Fail -Code $script:EXIT_INPUT -Message "crate $($pkg.Name)@$($pkg.Version) in the local registry cache carries no LICENSE/COPYING file; notices cannot be claimed complete"
-    }
-    [void]$crateRecords.Add([pscustomobject]@{
-            Name          = $pkg.Name
-            Version       = $pkg.Version
-            Dir           = ("{0}-{1}" -f $pkg.Name, $pkg.Version)
-            RegistryPath  = $dir
-            LicenseFiles  = $licFiles
-        })
-}
-if ($missingCrates.Count -gt 0) {
-    Fail -Code $script:EXIT_INPUT -Message ("Cargo.lock crate sources missing from the local registry cache ({0}): {1}. Corresponding source cannot be claimed; populate the cache offline or adjust Cargo.lock." -f $missingCrates.Count, (($missingCrates | Select-Object -First 20) -join ', '))
+    $crateRecords = @(Get-LockedCrateRecords -Packages $lockedPackages.ToArray() -Roots $regRoots)
 }
 
 # --- executable: real locked offline build or explicit provided input ------
@@ -610,6 +626,17 @@ if (Test-Path -LiteralPath $partialDir) {
 [void](New-Item -ItemType Directory -Path $partialDir)
 
 try {
+    $vendorDir = $null
+    if ($hasGitSources) {
+        $vendorDir = Join-Path $partialDir 'cargo-vendor'
+        $vendorResult = Invoke-Capture -FilePath 'cargo' -WorkingDirectory $RepoRoot -ArgumentList @(
+            'vendor', '--locked', '--offline', '--versioned-dirs', $vendorDir
+        )
+        if ($vendorResult.Exit -ne 0) {
+            Fail -Code $script:EXIT_INPUT -Message "cargo vendor failed for locked sources: $($vendorResult.Err.Trim())"
+        }
+        $crateRecords = @(Get-LockedCrateRecords -Packages $lockedPackages.ToArray() -Roots @($vendorDir))
+    }
     $pkgFiles = [ordered]@{}
     $exeTargetName = if ($IsWindows) { 'toss.exe' } else { 'toss' }
     Copy-Item -LiteralPath $exeSource -Destination (Join-Path $partialDir $exeTargetName)
@@ -625,12 +652,12 @@ try {
         Copy-Item -LiteralPath (Join-Path $RepoRoot $rel) -Destination $dest
     }
     foreach ($cr in $crateRecords) {
-        if (Test-ReparseHierarchy -Path $cr.RegistryPath) {
+        if (Test-ReparseHierarchy -Path $cr.SourcePath) {
             Fail -Code $script:EXIT_INPUT -Message "crate directory is or contains a reparse point/symlink: $($cr.Dir)"
         }
         foreach ($lic in $cr.LicenseFiles) {
             $rel = "licenses/crates/$($cr.Dir)/$lic"
-            $licSrc = Join-Path $cr.RegistryPath $lic
+            $licSrc = Join-Path $cr.SourcePath $lic
             if (Test-ReparsePath $licSrc) {
                 Fail -Code $script:EXIT_INPUT -Message "crate license file is a reparse point/symlink: $rel"
             }
@@ -653,7 +680,7 @@ try {
     $crateZipPath = Join-Path $partialDir ($crateZipName -replace '/', '\')
     $crateEntries = [System.Collections.Generic.List[object]]::new()
     foreach ($cr in $crateRecords) {
-        $base = $cr.RegistryPath
+        $base = $cr.SourcePath
         $files = Get-ChildItem -LiteralPath $base -File -Recurse | Where-Object {
             $relPart = $_.FullName.Substring($base.Length).TrimStart('\')
             $relPart -notmatch '(?i)^(target|\.git)(\\|$)'
@@ -668,6 +695,16 @@ try {
     }
     Write-Output "crate sources: $($crateRecords.Count) crates; writing crate zip..."
     New-ZipFromEntries -ZipPath $crateZipPath -Entries $crateEntries.ToArray()
+    if ($vendorDir) {
+        $resolvedVendor = (Resolve-Path -LiteralPath $vendorDir).Path
+        $resolvedPartial = (Resolve-Path -LiteralPath $partialDir).Path
+        if ($resolvedVendor -ne (Join-Path $resolvedPartial 'cargo-vendor') -or
+            (Test-ReparseHierarchy -Path $resolvedVendor -StopAt $RepoRoot) -or
+            (Get-ChildItem -LiteralPath $resolvedVendor -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1)) {
+            throw "unexpected Cargo vendor directory or reparse point: $resolvedVendor"
+        }
+        Remove-Item -LiteralPath $resolvedVendor -Recurse -Force
+    }
 
     [System.IO.File]::WriteAllBytes((Join-Path $partialDir 'SOURCE_MANIFEST.sha256'), $sourceManifestBytes)
 
@@ -755,6 +792,7 @@ been uploaded, published or conveyed anywhere. Verify it with:
                 [ordered]@{
                     name         = $_.Name
                     version      = $_.Version
+                    source       = $_.Source
                     dir          = $_.Dir
                     license_files = @($_.LicenseFiles)
                 }

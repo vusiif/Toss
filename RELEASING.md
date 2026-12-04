@@ -93,12 +93,15 @@ The default run:
 4. copies the GPL `LICENSE`, `THIRD_PARTY_NOTICES.md`, the required upstream
    license files of each vendored tree (`third_party/*/COPYING|LICENSE*`),
    and the license files of every `Cargo.lock` crate read from the local
-   cargo registry cache (`~/.cargo/registry/src`);
+   Cargo cache. For Git dependencies, `cargo vendor --locked --offline`
+   collects the crate sources at the locked commits. Populate the cache with
+   `cargo fetch --locked` before offline packaging;
 5. builds `source/toss-0.1.0-source.zip` (all inventoried files) and
    `source/toss-0.1.0-crate-sources.zip` (exact locked crate versions);
 6. writes `PROVENANCE.json` (build command/exit/duration/tool versions, git
    commit and development state, executable size+SHA-256, source content
-   hash, crate list), a generated `LOCAL-DRAFT.md` banner, and finally
+   hash, crate sources and their locked revisions), a generated
+   `LOCAL-DRAFT.md` banner, and finally
    `MANIFEST.sha256` covering every packaged file except itself.
 
 Output always lands in a **new** folder under
@@ -114,7 +117,7 @@ never overwritten, merged or deleted; a failed run leaves its
 1  internal/unexpected failure (partial output left, clearly marked)
 2  invalid argument, or -OutputRoot outside the repository / traversing a junction or reparse point
 3  missing/invalid input: LICENSE, notices, source file, Cargo.lock crate
-   source absent from the local registry cache, missing/empty/non-MZ
+   source absent from the local Cargo cache, missing/empty/non-MZ
    executable, credential-like file that is tracked, or source/crate entry
    is a reparse point or symlink
 4  cargo build failed, or the executable is older than the newest
