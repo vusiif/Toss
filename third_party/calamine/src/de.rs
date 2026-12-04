@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Copyright 2016-2025, Johann Tuffe.
+// Copyright 2016-2026, Johann Tuffe.
 
 use serde::de::value::BorrowedStrDeserializer;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, SeqAccess, Visitor};
@@ -10,31 +10,38 @@ use std::{fmt, slice, str};
 
 use super::{CellErrorType, CellType, Data, Range, Rows};
 
-/// A cell deserialization specific error enum
+/// An enum for deserialization specific errors.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum DeError {
-    /// Cell out of range
+    /// Cell out of range.
     CellOutOfRange {
-        /// Position tried
+        /// The position tried.
         try_pos: (u32, u32),
-        /// Minimum position
+
+        /// The minimum position.
         min_pos: (u32, u32),
     },
-    /// The cell value is an error
+
+    /// The cell value is an error.
     CellError {
-        /// Cell value error
+        /// The cell error value.
         err: CellErrorType,
-        /// Cell position
+
+        /// The cell position.
         pos: (u32, u32),
     },
-    /// Unexpected end of row
+
+    /// Unexpected end of row.
     UnexpectedEndOfRow {
-        /// Cell position
+        /// The cell position.
         pos: (u32, u32),
     },
-    /// Required header not found
+
+    /// Required header not found.
     HeaderNotFound(String),
-    /// Serde specific error
+
+    /// Serde specific error.
     Custom(String),
 }
 
@@ -421,7 +428,18 @@ where
     }
 }
 
-struct RowDeserializer<'header, 'cell, T> {
+/// A deserializer for a single row of cells.
+///
+/// Construct the deserializer via [`RowDeserializer::new`] and pass it directly
+/// to a [`serde::de::DeserializeSeed`] implementation when you need
+/// runtime-driven deserialization (e.g. column names only known after reading
+/// the header row).
+///
+/// When `headers` is `Some`, calling `deserialize_struct` or `deserialize_map`
+/// drives `visit_map` and each key is the corresponding header string. When
+/// `headers` is `None`, all `deserialize_*` methods drive `visit_seq`.
+///
+pub struct RowDeserializer<'header, 'cell, T> {
     cells: &'cell [T],
     headers: Option<&'header [String]>,
     iter: slice::Iter<'header, usize>, // iterator over column indexes
@@ -433,7 +451,14 @@ impl<'header, 'cell, T> RowDeserializer<'header, 'cell, T>
 where
     T: 'cell + ToCellDeserializer<'cell>,
 {
-    fn new(
+    /// Construct a deserializer for a single row.
+    ///
+    /// - `column_indexes` – the column positions to expose, in order.
+    /// - `headers` – optional header names parallel to `column_indexes`. When
+    ///   present, the struct/map deserialization is driven by `visit_map`.
+    /// - `cells` – the full row slice (indexed by `column_indexes`).
+    /// - `pos` – `(row, col)` position used in error reporting.
+    pub fn new(
         column_indexes: &'header [usize],
         headers: Option<&'header [String]>,
         cells: &'cell [T],

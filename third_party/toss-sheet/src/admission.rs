@@ -92,7 +92,7 @@ fn preflight_mode(bytes: &[u8], strict_worksheets: bool) -> Result<()> {
     let mut names = HashSet::new();
     for i in 0..archive.len() {
         let file = archive.by_index(i)?;
-        if !names.insert(file.name().to_owned()) {
+        if !names.insert(file.name()?.into_owned()) {
             bail!("duplicate workbook ZIP member");
         }
         if file.size() > MAX_MEMBER {
@@ -111,7 +111,7 @@ fn preflight_mode(bytes: &[u8], strict_worksheets: bool) -> Result<()> {
     let mut targets = HashMap::new();
     for i in 0..archive.len() {
         let file = archive.by_index(i)?;
-        let name = file.name().to_owned();
+        let name = file.name()?.into_owned();
         let counted = Counted {
             reader: file,
             part: 0,
@@ -224,7 +224,7 @@ fn scan_xml(
                 }
                 let local = e.local_name();
                 let name = local.as_ref();
-                if name == b"worksheet" {
+                if name == "worksheet" {
                     sheet = true;
                 }
                 let mut coord = None;
@@ -234,40 +234,31 @@ fn scan_xml(
                     let attr = attr?;
                     let key = attr.key.local_name();
                     let key = key.as_ref();
-                    if part == "xl/workbook.xml" && name == b"sheet" && key == b"id" {
-                        sheets.insert(
-                            attr.decode_and_unescape_value(reader.decoder())?
-                                .into_owned(),
-                        );
+                    if part == "xl/workbook.xml" && name == "sheet" && key == "id" {
+                        sheets.insert(quick_xml::escape::unescape(&attr.value)?.into_owned());
                     }
-                    if part == "xl/_rels/workbook.xml.rels" && name == b"Relationship" {
-                        if key == b"Id" {
-                            id = Some(
-                                attr.decode_and_unescape_value(reader.decoder())?
-                                    .into_owned(),
-                            );
+                    if part == "xl/_rels/workbook.xml.rels" && name == "Relationship" {
+                        if key == "Id" {
+                            id = Some(quick_xml::escape::unescape(&attr.value)?.into_owned());
                         }
-                        if key == b"Target" {
-                            target = Some(
-                                attr.decode_and_unescape_value(reader.decoder())?
-                                    .into_owned(),
-                            );
+                        if key == "Target" {
+                            target = Some(quick_xml::escape::unescape(&attr.value)?.into_owned());
                         }
-                        if key == b"TargetMode" {
-                            external = attr.value.as_ref() == b"External";
+                        if key == "TargetMode" {
+                            external = attr.value.as_ref() == "External";
                         }
                     }
-                    if name == b"sst"
-                        && attr.key.local_name().as_ref() == b"uniqueCount"
-                        && u64::from(number(&attr.value)?) > MAX_CELLS
+                    if name == "sst"
+                        && attr.key.local_name().as_ref() == "uniqueCount"
+                        && u64::from(number(attr.value.as_bytes())?) > MAX_CELLS
                     {
                         bail!("shared-string count budget exceeded");
                     }
-                    if sheet && attr.key.local_name().as_ref() == b"r" {
-                        if name == b"c" {
-                            coord = Some(address(&attr.value)?);
-                        } else if name == b"row" {
-                            row_attr = Some(number(&attr.value)?);
+                    if sheet && attr.key.local_name().as_ref() == "r" {
+                        if name == "c" {
+                            coord = Some(address(attr.value.as_bytes())?);
+                        } else if name == "row" {
+                            row_attr = Some(number(attr.value.as_bytes())?);
                         }
                     }
                 }
@@ -276,7 +267,7 @@ fn scan_xml(
                 {
                     bail!("duplicate workbook relationship");
                 }
-                if name == b"si" {
+                if name == "si" {
                     strings += 1;
                     if strings > MAX_CELLS {
                         bail!("shared-string count budget exceeded");
@@ -284,7 +275,7 @@ fn scan_xml(
                     in_cell = !empty;
                     text = 0;
                 }
-                if sheet && name == b"row" {
+                if sheet && name == "row" {
                     row = match row_attr {
                         Some(v) => v.checked_sub(1).context("invalid row coordinate")?,
                         None => next_row,
@@ -295,7 +286,7 @@ fn scan_xml(
                     next_row = row + 1;
                     col = 0;
                 }
-                if sheet && name == b"c" {
+                if sheet && name == "c" {
                     let pos = coord.unwrap_or((row, col));
                     // Explicit cell coordinates are authoritative even when
                     // the enclosing row omits its optional r attribute.
@@ -317,7 +308,7 @@ fn scan_xml(
             }
             Event::End(e) => {
                 depth = depth.saturating_sub(1);
-                if matches!(e.local_name().as_ref(), b"c" | b"si") {
+                if matches!(e.local_name().as_ref(), "c" | "si") {
                     in_cell = false;
                 }
             }

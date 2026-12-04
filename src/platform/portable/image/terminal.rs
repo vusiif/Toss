@@ -61,7 +61,12 @@ impl Drop for Screen {
 pub(super) fn run(mut view: View) -> Result<(), TossError> {
     let failed = |err: io::Error| TossError::other(format!("terminal image viewer: {err}"));
     // Ask before taking over the screen: the query needs a cooked terminal.
-    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::from_fontsize((8, 16)));
+    #[expect(
+        deprecated,
+        reason = "Preserve environment-based protocols when terminal probing fails"
+    )]
+    let picker =
+        Picker::from_query_stdio().unwrap_or_else(|_| Picker::from_fontsize((8, 16).into()));
     let _screen = Screen::enter().map_err(failed)?;
     let mut terminal: Terminal<CrosstermBackend<Stdout>> =
         Terminal::new(CrosstermBackend::new(io::stdout())).map_err(failed)?;

@@ -5,6 +5,562 @@ This is the changelog/release notes for the `calamine` crate.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+
+## [0.39.0] - 2026-11-29
+
+This release contains a large number of fixes for panics, hangs and large
+allocations when reading malformed files. It also contains some breaking
+changes, listed below. This is the first in a series of releases that aim to
+harden `calamine`.
+
+These fixes and changes may result in regressions where `calamine` now rejects a
+file that it parsed previously, even if it was unintentional. If you encounter a
+case like that, please open a bug report and we will review it.
+
+### Changed
+
+- **Breaking:** `Range::from_sparse()` now returns a `Result` with a
+  `CellLimitExceeded` error when the range would hold more than `MAX_CELLS`
+  (100 million) cells. Previously a worksheet with cells far apart, such as
+  `A1` and `XFD1048576`, could abort the process while allocating the range.
+  [Issue #693] and [PR #697].
+
+  [Issue #693]: https://github.com/tafia/calamine/issues/693
+  [PR #697]: https://github.com/tafia/calamine/pull/697
+
+- **Breaking:** The public error enums `Error`, `XlsxError`, `XlsbError`,
+  `XlsError`, `OdsError`, `DeError` and `VbaError` are now `#[non_exhaustive]`
+  so that new error variants can be added without a breaking change. The
+  unused `XlsError::InvalidFormat`, `OdsError::AttrError` and
+  `OdsError::EncodingError` variants were removed.
+
+- **Breaking:** `CellErrorType` is now `#[non_exhaustive]` and has variants
+  for the newer Excel error values such as `#SPILL!` and `#CALC!`. In XLSX
+  files, error values that aren't recognized are returned as
+  `CellErrorType::Other` instead of failing the whole sheet. [Issue #754] and
+  [PR #793].
+
+  [Issue #754]: https://github.com/tafia/calamine/issues/754
+  [PR #793]: https://github.com/tafia/calamine/pull/793
+
+- **Breaking:** Replaced the built-in Compound File Binary (CFB) handling with
+  the `cfb` crate. This changes the `VbaProject::new()` method and drops the
+  `VbaProject::from_cfb()` method. It also raises the MSRV from 1.88 to 1.89.
+  [PR #551].
+
+  [PR #551]: https://github.com/tafia/calamine/pull/551
+
+- Updated `zip` from 9.0 to 9.1 in order to take advantage of additional
+  protective features. Zip entry names are now matched as bytes, so a zip entry
+  whose name isn't valid UTF-8 no longer causes an error when a file is opened.
+  [PR #772] and [PR #826].
+
+  [PR #772]: https://github.com/tafia/calamine/pull/772
+  [PR #826]: https://github.com/tafia/calamine/pull/826
+
+- Improved XLS performance slightly by decoding compressed UTF-16LE strings
+  without a temporary buffer. [PR #809].
+
+  [PR #809]: https://github.com/tafia/calamine/pull/809
+
+### Added
+
+- Added support for reading shared and array formulas in XLSX, XLSB and XLS
+  files. Previously only the first cell of a filled-down formula range in XLS
+  and XLSB files returned a formula. [Issue #443], [PR #712], [PR #808] and
+  [PR #788].
+
+  [Issue #443]: https://github.com/tafia/calamine/issues/443
+  [PR #712]: https://github.com/tafia/calamine/pull/712
+  [PR #808]: https://github.com/tafia/calamine/pull/808
+  [PR #788]: https://github.com/tafia/calamine/pull/788
+
+- Added `Xlsb::merge_cells_by_sheet_name()` and
+  `Xlsb::merge_cells_by_sheet_id()` to read merged cells from XLSB files,
+  matching the existing XLSX and XLS methods. [PR #768].
+
+  [PR #768]: https://github.com/tafia/calamine/pull/768
+
+### Fixed
+
+- Fixed XLS and XLSB formulas being returned with the wrong columns, `$`
+  markers or sheets in cell references. [PR #776] and [PR #779].
+
+  [PR #776]: https://github.com/tafia/calamine/pull/776
+  [PR #779]: https://github.com/tafia/calamine/pull/779
+
+- Fixed XLS and XLSB formulas being returned without quotes around sheet
+  names, so that a reference to `'My Sheet'!A1` was returned as
+  `My Sheet!A1`. [PR #780].
+
+  [PR #780]: https://github.com/tafia/calamine/pull/780
+
+- Fixed `>=` and `>` being swapped in formulas returned from XLS and XLSB
+  files. [PR #788].
+
+- Fixed XLSB formulas that use the intersection or union reference operators,
+  such as `=SUM(A1:B2 B1:C3)`, failing with a `Ptg` error. [PR #777].
+
+  [PR #777]: https://github.com/tafia/calamine/pull/777
+
+- Fixed XLSB formula cells whose cached value is an error, such as a
+  `VLOOKUP()` that returns `#N/A`, being read as empty cells. [PR #775].
+
+  [PR #775]: https://github.com/tafia/calamine/pull/775
+
+- Fixed XLSX and XLSB workbooks that contain an Excel 4.0 macro sheet failing
+  to open. [Issue #802] and [PR #803].
+
+  [Issue #802]: https://github.com/tafia/calamine/issues/802
+  [PR #803]: https://github.com/tafia/calamine/pull/803
+
+- Fixed XLS defined names with array constants being read from the wrong
+  bytes, which could also panic for BIFF5 files. [Issue #814] and [PR #815].
+
+  [Issue #814]: https://github.com/tafia/calamine/issues/814
+  [PR #815]: https://github.com/tafia/calamine/pull/815
+
+- Fixed XLS number formats being ignored when the `Format` record had an
+  unexpected id. [Issue #798] and [PR #804].
+
+  [Issue #798]: https://github.com/tafia/calamine/issues/798
+  [PR #804]: https://github.com/tafia/calamine/pull/804
+
+- Fixed number formats where an `_`, `\` or `*` inside quoted text inverted the
+  quoting of the rest of the format. [PR #828].
+
+  [PR #828]: https://github.com/tafia/calamine/pull/828
+
+- Fixed ODS reading of rows with whitespace-only text between cell elements.
+  [Issue #743] and [PR #744].
+
+  [Issue #743]: https://github.com/tafia/calamine/issues/743
+  [PR #744]: https://github.com/tafia/calamine/pull/744
+
+- Fixed XLSX reading of reversed dimension references such as `C5:A1`, which
+  caused an underflow. [Issue #692] and [PR #695].
+
+  [Issue #692]: https://github.com/tafia/calamine/issues/692
+  [PR #695]: https://github.com/tafia/calamine/pull/695
+
+- Fixed XLSX table data being shortened by the header row count instead of the
+  totals row count. [PR #829].
+
+  [PR #829]: https://github.com/tafia/calamine/pull/829
+
+- Fixed the following issues with malformed or crafted files, which now return
+  an error or are read correctly instead of causing a panic, a hang or a large
+  allocation:
+
+  - XLSX cell references beyond the grid limits, such as `XFE1` or
+    `A1048577`. [Issue #694] and [PR #696].
+  - XLSX shared string tables with a very large `uniqueCount`. [Issue #684]
+    and [PR #797].
+  - XLSX shared formulas with a very large index, tables with very large
+    ranges or row counts, and tables or pivot tables for sheets at the root of
+    the file. [PR #829].
+  - XLSB records with out-of-range indexes or short lengths. [Issue #799] and
+    [PR #800].
+  - XLS sheet offsets past the end of the workbook stream and short workbook
+    records. [Issue #818], [PR #822] and [PR #823].
+  - XLS `DIMENSIONS` records with a very large range. [Issue #806] and
+    [PR #807].
+  - XLS files and VBA projects with malformed compound file structures.
+    [Issue #764] and [PR #551].
+  - ODS files with unclosed `table:table` or `office:annotation` elements,
+    which looped forever. [Issue #773] and [PR #774].
+  - Zip files whose local headers don't match the central directory, so that
+    calamine and other tools could read different data from the same file.
+    [Issue #748] and [PR #826].
+
+  [Issue #694]: https://github.com/tafia/calamine/issues/694
+  [PR #696]: https://github.com/tafia/calamine/pull/696
+  [Issue #684]: https://github.com/tafia/calamine/issues/684
+  [PR #797]: https://github.com/tafia/calamine/pull/797
+  [Issue #799]: https://github.com/tafia/calamine/issues/799
+  [PR #800]: https://github.com/tafia/calamine/pull/800
+  [Issue #818]: https://github.com/tafia/calamine/issues/818
+  [PR #822]: https://github.com/tafia/calamine/pull/822
+  [PR #823]: https://github.com/tafia/calamine/pull/823
+  [Issue #806]: https://github.com/tafia/calamine/issues/806
+  [PR #807]: https://github.com/tafia/calamine/pull/807
+  [Issue #764]: https://github.com/tafia/calamine/issues/764
+  [Issue #773]: https://github.com/tafia/calamine/issues/773
+  [PR #774]: https://github.com/tafia/calamine/pull/774
+  [Issue #748]: https://github.com/tafia/calamine/issues/748
+
+
+## [0.38.0] - 2026-11-02
+
+### Added
+
+- **Added an XLSX API to read cell styles.** A long requested feature.
+
+  The new `worksheet_style()` method returns a `StyleRange` of `Style` values
+  holding the font, fill, borders, alignment, number format and protection of
+  each cell, with theme and indexed colors resolved, including tints.
+
+  For streaming, `XlsxCellReader` adds the `next_cell_with_style_id()` method,
+  which returns each cell value together with its style id in a single pass, and
+  `styles()` to resolve the id to a `Style`. Formats without style support
+  return an empty `StyleRange`. See also the `xlsx_style_stream.rs` example. [PR
+  #653] and [PR #682].
+
+  [PR #653]: https://github.com/tafia/calamine/pull/653
+  [PR #682]: https://github.com/tafia/calamine/pull/682
+
+- Added `workbook_properties()` methods to `Xls` and `Ods` in addition to the
+  `xlsx` and `xlsb` support in the previous release. The workbook document
+  properties can now be read from all the supported formats, including via
+  `open_workbook_auto()`. [PR #756] and [PR #757].
+
+  [PR #756]: https://github.com/tafia/calamine/pull/756
+  [PR #757]: https://github.com/tafia/calamine/pull/757
+
+- Added `WorkbookProperties::custom_properties` to read the custom, user
+  defined, document properties as a map of property name to text value.
+  [PR #750].
+
+  [PR #750]: https://github.com/tafia/calamine/pull/750
+
+### Fixed
+
+- Fixed XLSX reading of packages whose main workbook part isn't named
+  `xl/workbook.xml`. The part name is now read from `_rels/.rels`. [Issue #752]
+  and [PR #753].
+
+  [Issue #752]: https://github.com/tafia/calamine/issues/752
+  [PR #753]: https://github.com/tafia/calamine/pull/753
+
+- Fixed XLSX decoding of `_xHHHH_` string escapes to handle all UTF-16 code
+  units, including surrogate pairs, instead of only `_x00HH_`. [PR #751] and
+  [PR #767].
+
+  [PR #751]: https://github.com/tafia/calamine/pull/751
+  [PR #767]: https://github.com/tafia/calamine/pull/767
+
+- Fixed XLSB date and time formats not being applied to whole-number cell
+  values stored as integer RK records. These were returned as `Data::Int`
+  instead of `Data::DateTime`. [PR #758].
+
+  [PR #758]: https://github.com/tafia/calamine/pull/758
+
+- Fixed an XLSB panic on malformed `BrtName` records, which now return an
+  error. [Issue #760] and [PR #761].
+
+  [Issue #760]: https://github.com/tafia/calamine/issues/760
+  [PR #761]: https://github.com/tafia/calamine/pull/761
+
+- Fixed a panic and an unbounded allocation in the CFB reader on malformed
+  compound files, which affected XLS files and VBA projects. [PR #762].
+
+  [PR #762]: https://github.com/tafia/calamine/pull/762
+
+- Fixed the XLS reader to ignore the case of the `Workbook` and `Book` stream
+  names, so that files with a `WORKBOOK` stream open as they do in LibreOffice.
+  [Issue #618] and [PR #755].
+
+  [Issue #618]: https://github.com/tafia/calamine/issues/618
+  [PR #755]: https://github.com/tafia/calamine/pull/755
+
+- Fixed XLS decoding of BIFF5 strings in multibyte code pages such as
+  Shift-JIS, GBK and Big5, which previously acquired NUL and replacement
+  characters. [PR #765].
+
+  [PR #765]: https://github.com/tafia/calamine/pull/765
+
+- Fixed an XLS panic on BIFF5 formulas with a `PtgStr` string literal, which
+  has no flags byte before BIFF8. [PR #703].
+
+  [PR #703]: https://github.com/tafia/calamine/pull/703
+
+- Fixed ODS error cells, such as `#DIV/0!`, to return their displayed text
+  instead of an empty string. [Issue #720] and [PR #739].
+
+  [Issue #720]: https://github.com/tafia/calamine/issues/720
+  [PR #739]: https://github.com/tafia/calamine/pull/739
+
+- Fixed ODS cell text to include tabs (`text:tab`) and soft line breaks
+  (`text:line-break`), which were previously dropped. [PR #759].
+
+  [PR #759]: https://github.com/tafia/calamine/pull/759
+
+- Fixed `ExcelDateTime::to_ymd_hms_milli()` for times that round up to
+  midnight, which were returned as hour 24 of the same day instead of rolling
+  over to the next day. [PR #763].
+
+  [PR #763]: https://github.com/tafia/calamine/pull/763
+
+
+## [0.37.0] - 2026-10-18
+
+### Changed
+
+- Updated dependencies for release 0.37.0:
+
+  - `zip`: 8.6 to 9.0, since the 8.x releases were yanked upstream. `ZipError`
+    is part of the public error types, hence the minor version bump. [PR #741].
+  - `quick-xml`: 0.41 to 0.42. [PR #711].
+
+  [PR #741]: https://github.com/tafia/calamine/pull/741
+  [PR #711]: https://github.com/tafia/calamine/pull/711
+
+### Added
+
+- Added `workbook_properties()` methods to `Xlsx`, `Xlsb` and `Sheets` to read
+  the workbook document properties, such as creator, title, and creation date,
+  into a new `WorkbookProperties` struct. [Issue #677] and [PR #685].
+
+  [Issue #677]: https://github.com/tafia/calamine/issues/677
+  [PR #685]: https://github.com/tafia/calamine/pull/685
+
+### Fixed
+
+- Fixed an issue with XLS worksheets that contain nested substreams, such as an
+  embedded chart, leaking the chart cells into the worksheet. [PR #701].
+
+  [PR #701]: https://github.com/tafia/calamine/pull/701
+
+- Fixed an issue where the column letters beyond `Z` in formulas where
+  reconstructed incorrectly. [PR #699].
+
+  [PR #699]: https://github.com/tafia/calamine/pull/699
+
+  [PR #707]: https://github.com/tafia/calamine/pull/707
+
+- Fixed the XLSX 1904 date epoch flag being reset by an `<x15:workbookPr>`
+  extension element. [Issue #706].
+
+  [Issue #706]: https://github.com/tafia/calamine/issues/706
+
+- Fixed an issue to allow XLSX formula string results to decode Excel `_xHHHH_`
+  escapes, in the same way as shared and inline strings. [PR #727].
+
+  [PR #727]: https://github.com/tafia/calamine/pull/727
+
+- Fixed an issue to allow XLSX hyperlink attributes to decode XML entities, so
+  that `&` in a URL is no longer returned as `&amp;`. [PR #728].
+
+  [PR #728]: https://github.com/tafia/calamine/pull/728
+
+- Fixed an XLS panic on a `PtgExp` formula token with a truncated operand.
+  [PR #707].
+
+- Fixed XLS parsing of `PtgStr` formula tokens with UTF-16 string operands.
+  [PR #730].
+
+  [PR #730]: https://github.com/tafia/calamine/pull/730
+
+- Fixed XLS parsing to accept `DIMENSIONS` records with 2 extra trailing bytes.
+  [PR #735].
+
+  [PR #735]: https://github.com/tafia/calamine/pull/735
+
+- Fixed the CFB reader to check the header sector counts before allocating, to
+  avoid huge allocations on corrupt files. [PR #729].
+
+  [PR #729]: https://github.com/tafia/calamine/pull/729
+
+- Fixed the East Asian built-in number formats (ids 27-36 and 50-58) to be
+  recognized as dates and times instead of numbers. [PR #734].
+
+  [PR #734]: https://github.com/tafia/calamine/pull/734
+
+- Fixed a panic in `ExcelDateTime::to_ymd_hms_milli()` for very large serial
+  dates. Values are now limited to 9999-12-31. [Issue #722].
+
+  [Issue #722]: https://github.com/tafia/calamine/issues/722
+
+- Fixed XLSX boolean cells to only accept `0`, `1`, `false` and `true`. Any
+  other value is now an error instead of being read as `true`. [Issue #724].
+
+  [Issue #724]: https://github.com/tafia/calamine/issues/724
+
+
+## [0.36.1] - 2026-07-27
+
+### Fixed
+
+- Fixed a regression in 0.36.0 that broke Strict OOXML (ISO/IEC 29500)
+  `_rels/.rels` links.
+
+  [PR #681]: https://github.com/tafia/calamine/pull/681
+
+- Fixed XLS string handling to preserve empty strings instead of discarding
+  them. [PR #679].
+
+  [PR #679]: https://github.com/tafia/calamine/pull/679
+
+- Fixed XLSB workbook parsing to consume the body of unhandled workbook-global
+  records. A leftover body was misread as the next record id, which either
+  silently dropped the worksheet or panicked from an empty buffer. [PR #675].
+
+  [PR #675]: https://github.com/tafia/calamine/pull/675
+
+
+## [0.36.0] - 2026-07-06
+
+### Added
+
+- Added an XLSX streaming API for cell and formula records, including shared
+  formula metadata. There are two new APIs:
+  `XlsxCellReader::next_cell_with_formula()` and
+  `XlsxCellReader::next_cell_with_formula_metadata()`. Previously it required 2
+  separate reads to get similar information. [PR #654].
+
+  [PR #654]: https://github.com/tafia/calamine/pull/654
+
+- Added a per-sheet, lazy XLSX API to read worksheet hyperlinks:
+  `Xlsx::hyperlinks_by_sheet_name()` and `Xlsx::hyperlinks_by_sheet_id()`. Each
+  hyperlink reports its anchor range (`Dimensions`), external target
+  (URL/file/mailto), optional internal location, displayed text, and optional
+  tooltip. [PR #659].
+
+  [PR #659]: https://github.com/tafia/calamine/pull/659
+
+- Extended the `picture` feature to also extract cell position information and
+  the raw image data, and to handle newer Excel 365 style embedded images.
+  [PR #652].
+
+  [PR #652]: https://github.com/tafia/calamine/pull/652
+
+- Added support for reading XLSX rich string (`rstring`) records. [Issue #655].
+
+  [Issue #655]: https://github.com/tafia/calamine/issues/655
+
+### Changed
+
+- Updated dependencies and the minimum supported Rust version (MSRV) for
+  release 0.36.0:
+
+  - `atoi_simd`: 0.17 → 0.18. [PR #672]
+  - `zip`: 7.0 → 8.6. This raises the MSRV from 1.83 to 1.88. [PR #672]
+  - `quick-xml`: 0.39 → 0.41, to address advisories [RUSTSEC-2026-0194] and
+    [RUSTSEC-2026-0195]. [Issue #674].
+
+  [PR #672]: https://github.com/tafia/calamine/pull/672
+  [Issue #674]: https://github.com/tafia/calamine/issues/674
+  [RUSTSEC-2026-0194]: https://rustsec.org/advisories/RUSTSEC-2026-0194.html
+  [RUSTSEC-2026-0195]: https://rustsec.org/advisories/RUSTSEC-2026-0195.html
+
+- Performance improvements:
+  - Custom zero-overhead attribute extraction and optimized `local_name`
+    matching. [PR #621]
+  - Optimized buffer use for XLSB cell reads. [PR #662]
+
+  [PR #621]: https://github.com/tafia/calamine/pull/621
+  [PR #662]: https://github.com/tafia/calamine/pull/662
+
+- Refactored and unified the merged-cell handling APIs. For historical reasons
+  the XLSX methods for accessing merged cells were duplicated. This change
+  introduces a cleaner API, deprecates the older methods, and aligns the XLS
+  merged-cell handling with the new XLSX APIs. [Issue #536].
+
+  [Issue #536]: https://github.com/tafia/calamine/issues/536
+
+- Made XLSX package path resolution more robust for non-standard package
+  layouts. [Issue #638].
+
+  [Issue #638]: https://github.com/tafia/calamine/issues/638
+
+- Changed XLSX `<t>` text handling in shared strings and inline strings to trim
+  leading and trailing ASCII whitespace (space, tab, CR, LF) unless the element
+  carries `xml:space="preserve"`.  See [PR #671] and [PR #673].
+
+  [PR #671]: https://github.com/tafia/calamine/pull/671
+  [PR #673]: https://github.com/tafia/calamine/pull/673
+
+
+### Fixed
+
+- Fixed XLSX shared-formula cell-name replacement to be more precise for defined
+  names. [PR #664].
+
+  [PR #664]: https://github.com/tafia/calamine/pull/664
+
+- Fixed XLSX custom number-format detection to treat the `*` (fill/repeat)
+  operator as escaping the character that follows it. [PR #667].
+
+  [PR #667]: https://github.com/tafia/calamine/pull/667
+
+- Improved the XLS error message when a file is too small to be a valid
+  workbook. [PR #670].
+
+  [PR #670]: https://github.com/tafia/calamine/pull/670
+
+
+## [0.35.0] - 2026-5-10
+
+### Added
+
+- Added `has_1904_epoch()` method to Xls/Xlsx/Xlsb structs to allow the user to
+  determine which date epoch is in use by Excel. [PR #630].
+
+  [PR #630]: https://github.com/tafia/calamine/pull/630
+
+- Made `RowDeserializer` public to allow a custom `DeserializeSeed`.
+  [PR #635].
+
+  [PR #635]: https://github.com/tafia/calamine/pull/635
+
+### Changed
+
+- Added deserialization examples. [PR #649].
+
+  [PR #649]: https://github.com/tafia/calamine/pull/649
+
+- Performance improvements:
+  - Optimized `<v>` cell value parsing. [PR #622]
+  - Optimized cell reference parsing. [PR #623]
+
+  [PR #622]: https://github.com/tafia/calamine/pull/622
+  [PR #623]: https://github.com/tafia/calamine/pull/623
+
+### Fixed
+
+- Fixed issue with redundant `<v>` value in inlineStr XLSX cells. [Issue #633].
+
+  [Issue #633]: https://github.com/tafia/calamine/issues/633
+
+- Fixed issue when processing XLSX files to ignore namespace prefix when reading
+  relation ids. Previously accepted only `r:` and `relationships:` prefixes.
+  [Issue #634].
+
+  [Issue #634]: https://github.com/tafia/calamine/issues/634
+
+- Fixed XLSX issue where rich text `<r>` elements were ignored after initial
+  plain `<t>` elements. [Issue #636].
+
+  [Issue #636]: https://github.com/tafia/calamine/issues/636
+
+- Fixed XLS issue where date format was ignored for formula values.
+  [Issue #640].
+
+  [Issue #640]: https://github.com/tafia/calamine/issues/640
+
+- Fixed XLSX shared formula expansion corrupting function names. The
+  `replace_cell_names()` function treated `LOG10` as a cell reference (column
+  LOG, row 10). [Issue #644].
+
+  [Issue #644]: https://github.com/tafia/calamine/issues/644
+
+- Fixed XLSX `inlineStr` issue for elements that contain CDATA. [Issue #648].
+
+  [Issue #648]: https://github.com/tafia/calamine/issues/648
+
+- Fixed panic when parsing formulas in XLS BIFF5 workbooks.The `parse_formula`
+  function decoded the non-3D PtgRef, PtgArea, PtgRefErr, and PtgAreaErr tokens
+  assuming BIFF8 sizes. [PR #643].
+
+  [PR #643]: https://github.com/tafia/calamine/pull/643
+
+- Fixed XLS panic with unsupported formula functions. Handle unsupported XLS
+  function ids as formula parse errors instead of indexing past the function
+  table. [Issue #646].
+
+  [Issue #646]: https://github.com/tafia/calamine/issues/646
+
+
 ## [0.34.0] - 2026-03-07
 
 ### Changed
@@ -26,10 +582,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [PR #615]: https://github.com/tafia/calamine/pull/615
 
 - Performance improvements:
-  - Cell reader buffer reuse and optimised maps. [PR #611]
-  - Optimised XLS sector chain reads. [PR #609]
+  - Cell reader buffer reuse and optimized maps. [PR #611]
+  - Optimized XLS sector chain reads. [PR #609]
   - Ensured `fast_float2` is used at all float-parsing call sites. [PR #608]
-  - Cached path and attr lookups, reused buffers, minimised allocations. [PR #606]
+  - Cached path and attr lookups, reused buffers, minimized allocations. [PR #606]
 
   [PR #606]: https://github.com/tafia/calamine/pull/606
   [PR #608]: https://github.com/tafia/calamine/pull/608

@@ -39,7 +39,7 @@ EXIT_STATUS=0
 have_feature()
 {
 	test -f ../config.h || return 0
-	grep "define HAVE_$1 1" ../config.h > /dev/null && return 0
+	grep "define HAVE_$1[ 1]*\$" ../config.h > /dev/null && return 0
 	printf '%s: Skipping because HAVE_%s is not enabled\n' "$2" "$1"
 	EXIT_STATUS=77
 	return 1
@@ -127,6 +127,21 @@ done
 I="$srcdir/files/bad-3-index-uncomp-overflow.xz"
 if test -n "$XZ" && "$XZ" -l "$I" > /dev/null 2>&1; then
 	echo "Bad file succeeded with xz -l: $I"
+	exit 1
+fi
+
+# Test that integer overflow in --list totals is caught.
+# It should succeed when the file is passed twice to xz -l and
+# fail when passed thrice.
+I="$srcdir/files/bad-1-index-huge-uncomp.xz"
+if test -n "$XZ" && "$XZ" -l "$I" "$I" > /dev/null 2>&1; then
+	:
+else
+	echo "xz -l unexpectedly failed when the file was used twice: $I"
+	exit 1
+fi
+if test -n "$XZ" && "$XZ" -l "$I" "$I" "$I" > /dev/null 2>&1; then
+	echo "xz -l unexpectedly succeeded when the file was used thrice: $I"
 	exit 1
 fi
 

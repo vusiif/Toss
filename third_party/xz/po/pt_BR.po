@@ -2,15 +2,16 @@
 #
 # Brazilian Portuguese translations for xz package
 # Traduções em português brasileiro para o pacote xz.
+# Copyright (C) 2026 the last and past translators
 # This file is published under the BSD Zero Clause License.
-# Rafael Fontenelle <rafaelff@gnome.org>, 2019-2024.
+# Rafael Fontenelle <rafaelff@gnome.org>, 2019-2026.
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: xz 5.6.0-pre2\n"
+"Project-Id-Version: xz 5.8.0-pre1\n"
 "Report-Msgid-Bugs-To: xz@tukaani.org\n"
-"POT-Creation-Date: 2024-02-15 01:57+0800\n"
-"PO-Revision-Date: 2024-09-22 23:10-0300\n"
+"POT-Creation-Date: 2026-08-15 19:56+0300\n"
+"PO-Revision-Date: 2026-07-10 13:37-0300\n"
 "Last-Translator: Rafael Fontenelle <rafaelff@gnome.org>\n"
 "Language-Team: Brazilian Portuguese <ldpbr-translation@lists.sourceforge.net>\n"
 "Language: pt_BR\n"
@@ -18,8 +19,8 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "X-Bugs: Report translation errors to the Language-Team address.\n"
-"Plural-Forms: nplurals=2; plural=(n > 1)\n"
-"X-Generator: Gtranslator 46.1\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+"X-Generator: Gtranslator 50.0\n"
 
 #: src/xz/args.c
 #, c-format
@@ -57,7 +58,8 @@ msgstr "Somente um arquivo pode ser especificado com \"--files\" ou \"--files0\"
 #. TRANSLATORS: This is a translatable
 #. string because French needs a space
 #. before the colon ("%s : %s").
-#: src/xz/args.c src/xz/coder.c src/xz/file_io.c src/xz/list.c
+#: src/xz/args.c src/xz/coder.c src/xz/file_io.c src/xz/list.c src/xz/options.c
+#: src/xz/util.c
 #, c-format
 msgid "%s: %s"
 msgstr "%s: %s"
@@ -226,6 +228,16 @@ msgstr "%s: Não foi possível definir as permissões do arquivo: %s"
 
 #: src/xz/file_io.c
 #, c-format
+msgid "%s: Synchronizing the file failed: %s"
+msgstr "%s: Sincronização do arquivo falhou: %s"
+
+#: src/xz/file_io.c
+#, c-format
+msgid "%s: Synchronizing the directory of the file failed: %s"
+msgstr "%s: Sincronização do diretório do arquivo falhou: %s"
+
+#: src/xz/file_io.c
+#, c-format
 msgid "Error getting the file status flags from standard input: %s"
 msgstr "Erro ao obter os sinalizadores de status da entrada padrão: %s"
 
@@ -272,6 +284,16 @@ msgstr "Erro ao restaurar os sinalizadores de status para entrada padrão: %s"
 #, c-format
 msgid "Error getting the file status flags from standard output: %s"
 msgstr "Erro ao obter os sinalizadores de status de arquivo da saída padrão: %s"
+
+#: src/xz/file_io.c
+#, c-format
+msgid "%s: Opening the directory failed: %s"
+msgstr "%s: Abertura do diretório falhou: %s"
+
+#: src/xz/file_io.c
+#, c-format
+msgid "%s: Destination is not a regular file"
+msgstr "%s: Destinação não é um arquivo comum"
 
 #: src/xz/file_io.c
 #, c-format
@@ -546,9 +568,12 @@ msgid "No"
 msgstr "Não"
 
 #: src/xz/list.c
-#, c-format
-msgid "  Minimum XZ Utils version: %s\n"
-msgstr "  Versão mínima do XZ Utils: %s\n"
+msgid "Minimum XZ Utils version:"
+msgstr "Versão mínima do XZ Utils:"
+
+#: src/xz/list.c
+msgid "Error: The total compressed or uncompressed size of the files is too large"
+msgstr ""
 
 #. TRANSLATORS: %s is an integer. Only the plural form of this
 #. message is used (e.g. "2 files"). Test with "xz -l foo.xz bar.xz".
@@ -602,7 +627,7 @@ msgstr "Não é possível ler dados da entrada padrão ao ler nomes de arquivos 
 #. of the line in messages. Usually it becomes "xz: ".
 #. This is a translatable string because French needs
 #. a space before a colon.
-#: src/xz/message.c
+#: src/xz/message.c src/lzmainfo/lzmainfo.c
 #, c-format
 msgid "%s: "
 msgstr "%s: "
@@ -663,426 +688,470 @@ msgstr "%s: Cadeia de filtros: %s\n"
 msgid "Try '%s --help' for more information."
 msgstr "Tente \"%s --help\" para mais informações."
 
+#: src/xz/message.c src/lzmainfo/lzmainfo.c
+#, c-format
+msgid "Error printing the help text (error code %d)"
+msgstr "Erro ao imprimir o texto de ajuda (código de erro %d)"
+
 #: src/xz/message.c
 #, c-format
-msgid ""
-"Usage: %s [OPTION]... [FILE]...\n"
-"Compress or decompress FILEs in the .xz format.\n"
-"\n"
-msgstr ""
-"Uso: %s [OPÇÕES]... [ARQUIVO]...\n"
-"Comprime e descomprime ARQUIVOs no formato .xz.\n"
-"\n"
+msgid "Usage: %s [OPTION]... [FILE]...\n"
+msgstr "Uso: %s [OPÇÃO]... [ARQUIVO]...\n"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "Compress or decompress FILEs in the .xz format."
+msgstr "Comprime e descomprime ARQUIVOs no formato .xz."
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "Mandatory arguments to long options are mandatory for short options too."
+msgstr "Argumentos obrigatórios para opções longas também o são para opções curtas."
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "Operation mode:"
+msgstr "Modo de operação:"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "force compression"
+msgstr "força a compressão"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "force decompression"
+msgstr "força a descompressão"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "test compressed file integrity"
+msgstr "testa a integridade do arquivo comprimido"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "list information about .xz files"
+msgstr "lista informações sobre arquivos .xz"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "Operation modifiers:"
+msgstr "Modificadores de opções:"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "keep (don't delete) input files"
+msgstr "mantém (não exclui) arquivos de entrada"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "force overwrite of output file and (de)compress links"
+msgstr "força sobrescrita do arquivo de saída e (des)compressão de links"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "write to standard output and don't delete input files"
+msgstr "escreve a saída padrão e não exclui arquivos de entrada"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "don't synchronize the output file to the storage device before removing the input file"
+msgstr "não sincroniza o arquivo de saída para o dispositivo de armazenamento antes de remover o arquivo de entrada"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "decompress only the first stream, and silently ignore possible remaining input data"
+msgstr "descomprime apenas o primeiro fluxo, e ignora de forma silenciosa possíveis dados de entrada restantes"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "do not create sparse files when decompressing"
+msgstr "não cria arquivos esparsos ao descomprimir"
 
 #: src/xz/message.c
-msgid "Mandatory arguments to long options are mandatory for short options too.\n"
-msgstr "Argumentos obrigatórios para opções longas também o são para opções curtas.\n"
+msgid ".SUF"
+msgstr ".SUF"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "use the suffix '.SUF' on compressed files"
+msgstr "usa o sufixo \".SUF\" em arquivos comprimidos"
 
 #: src/xz/message.c
-msgid " Operation mode:\n"
-msgstr " Modo de operação:\n"
+msgid "FILE"
+msgstr "ARQUIVO"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "read filenames to process from FILE; if FILE is omitted, filenames are read from the standard input; filenames must be terminated with the newline character"
+msgstr "lê nomes de arquivos para processar de ARQUIVO; se ARQUIVO for omitido, nomes de arquivos são lidos da entrada padrão; nomes de arquivos devem terminar com o caractere de nova linha"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "like --files but use the null character as terminator"
+msgstr "similar a --files, mas usa o caractere nulo como terminador"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "Basic file format and compression options:"
+msgstr "Opções básicas de formato de arquivo e compressão:"
 
 #: src/xz/message.c
-msgid ""
-"  -z, --compress      force compression\n"
-"  -d, --decompress    force decompression\n"
-"  -t, --test          test compressed file integrity\n"
-"  -l, --list          list information about .xz files"
-msgstr ""
-"  -z, --compress      força a compressão\n"
-"  -d, --decompress    força a descompressão\n"
-"  -t, --test          testa a integridade do arquivo comprimido\n"
-"  -l, --list          lista informações sobre arquivos .xz"
+msgid "FORMAT"
+msgstr "FORMATO"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "file format to encode or decode; possible values are 'auto' (default), 'xz', 'lzma', 'lzip', and 'raw'"
+msgstr "formato de arquivo para codificar ou decodificar; valores possíveis são \"auto\" (padrão), \"xz\", \"lzma\", \"lzip\" e \"raw\""
 
 #: src/xz/message.c
-msgid ""
-"\n"
-" Operation modifiers:\n"
-msgstr ""
-"\n"
-" Modificadores de opções:\n"
+msgid "NAME"
+msgstr "NOME"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "integrity check type: 'none' (use with caution), 'crc32', 'crc64' (default), or 'sha256'"
+msgstr "tipo de verificação de integridade: \"none\" (use com cuidado!), \"crc32\", \"crc64\" (padrão) ou \"sha256\""
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "don't verify the integrity check when decompressing"
+msgstr "não faz uma verificação da integridade ao descomprimir"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "compression preset; default is 6; take compressor *and* decompressor memory usage into account before using 7-9!"
+msgstr "predefinição de compressão; padrão é 6; leve o uso de memória do compressor *e* descompressor em conta antes de usar 7-9!"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "try to improve compression ratio by using more CPU time; does not affect decompressor memory requirements"
+msgstr "tenta melhorar a proporção de compressão usando mais tempo de CPU; não afeta os requisitos de memória do descompressor"
+
+#. TRANSLATORS: Short for NUMBER. A longer string is fine but
+#. wider than 5 columns makes --long-help a few lines longer.
+#: src/xz/message.c
+msgid "NUM"
+msgstr "NÚM"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "use at most NUM threads; the default is 0 which uses as many threads as there are processor cores"
+msgstr "usa no máximo NÚM threads; o padrão é 0 que usa o máximo de threads que há de núcleos de processador"
 
 #: src/xz/message.c
-msgid ""
-"  -k, --keep          keep (don't delete) input files\n"
-"  -f, --force         force overwrite of output file and (de)compress links\n"
-"  -c, --stdout        write to standard output and don't delete input files"
-msgstr ""
-"  -k, --keep          mantém (não exclui) os arquivos de entrada\n"
-"  -f, --force         força a sobrescrita do arquivo de entrada e a \n"
-"                      (des)compressão de links\n"
-"  -c, --stdout        escreve a entrada padrão e não exclui os arquivos\n"
-"                      de entrada"
+msgid "SIZE"
+msgstr "TAMANHO"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "start a new .xz block after every SIZE bytes of input; use this to set the block size for threaded compression"
+msgstr "inicia novo bloco .xz após cada TAMANHO bytes de entrada; use isso para definido o tamanho de bloco para compressão com threads"
 
 #: src/xz/message.c
-msgid ""
-"      --single-stream decompress only the first stream, and silently\n"
-"                      ignore possible remaining input data"
-msgstr ""
-"      --single-stream descomprime apenas o primeiro fluxo, e ignora de forma\n"
-"                      silenciosa possíveis dados de entrada restantes"
+msgid "BLOCKS"
+msgstr "BLOCOS"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "start a new .xz block after the given comma-separated intervals of uncompressed data; optionally, specify a filter chain number (0-9) followed by a ':' before the uncompressed data size"
+msgstr "inicia um novo bloco .xz após os intervalos dados, separados por vírgula, de dados descomprimidos; opcionalmente, especifique um número de cadeia de filtros (0-9) seguido por um \":\" antes do tamanho dos dados descompactados"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "when compressing, if more than NUM milliseconds has passed since the previous flush and reading more input would block, all pending data is flushed out"
+msgstr "ao comprimir, se mais de NÚM milissegundos tiverem passado desde a liberação anterior e a leitura de mais entrada bloquearia, todos os dados pendentes serão liberados"
 
 #: src/xz/message.c
-msgid ""
-"      --no-sparse     do not create sparse files when decompressing\n"
-"  -S, --suffix=.SUF   use the suffix '.SUF' on compressed files\n"
-"      --files[=FILE]  read filenames to process from FILE; if FILE is\n"
-"                      omitted, filenames are read from the standard input;\n"
-"                      filenames must be terminated with the newline character\n"
-"      --files0[=FILE] like --files but use the null character as terminator"
-msgstr ""
-"      --no-sparse     não cria arquivos esparsos ao descomprimir\n"
-"  -S, --suffix=.SUF   usa o sufixo \".SUF\" em arquivos comprimidos\n"
-"      --files[=ARQUIVO]\n"
-"                      lê nomes de arquivos para processar de ARQUIVO;\n"
-"                      se ARQUIVO for omitido, nomes de arquivos são\n"
-"                      lidos da entrada padrão; nomes de arquivos devem\n"
-"                      terminar com o caractere de nova linha\n"
-"      --files0[=ARQUIVO]\n"
-"                      similar a --files, mas usa o caractere nulo como\n"
-"                      terminador"
+msgid "LIMIT"
+msgstr "LIMITE"
 
-#: src/xz/message.c
-msgid ""
-"\n"
-" Basic file format and compression options:\n"
-msgstr ""
-"\n"
-" Opções básicas de formato de arquivo e compressão:\n"
-
-#: src/xz/message.c
-msgid ""
-"  -F, --format=FMT    file format to encode or decode; possible values are\n"
-"                      'auto' (default), 'xz', 'lzma', 'lzip', and 'raw'\n"
-"  -C, --check=CHECK   integrity check type: 'none' (use with caution),\n"
-"                      'crc32', 'crc64' (default), or 'sha256'"
-msgstr ""
-"  -F, --format=FMT    formato de arquivo para codificar ou decodificar;\n"
-"                      valores possíveis são\n"
-"                      \"auto\" (padrão), \"xz\", \"lzma\", \"lzip\" e \"raw\"\n"
-"  -C, --check=VERIF   tipo de verificação de integridade: \"none\" (cuidado!),\n"
-"                      \"crc32\", \"crc64\" (padrão) ou \"sha256\""
-
-#: src/xz/message.c
-msgid "      --ignore-check  don't verify the integrity check when decompressing"
-msgstr "      --ignore-check  não faz a verificação de integridade ao descomprimir"
-
-#: src/xz/message.c
-msgid ""
-"  -0 ... -9           compression preset; default is 6; take compressor *and*\n"
-"                      decompressor memory usage into account before using 7-9!"
-msgstr ""
-"  -0 ... -9           predefinição de compressão; padrão é 6; leve o uso de\n"
-"                      memória do compressor *e* descompressor em conta\n"
-"                      antes de usar 7-9!"
-
-#: src/xz/message.c
-msgid ""
-"  -e, --extreme       try to improve compression ratio by using more CPU time;\n"
-"                      does not affect decompressor memory requirements"
-msgstr ""
-"  -e, --extreme       tenta melhorar a proporção de compressão usando mais\n"
-"                      tempo de CPU; não afeta os requisitos de memória do\n"
-"                      descompressor"
-
-#: src/xz/message.c
-msgid ""
-"  -T, --threads=NUM   use at most NUM threads; the default is 0 which uses\n"
-"                      as many threads as there are processor cores"
-msgstr ""
-"  -T, --threads=NÚM   usa no máximo NÚM threads; o padrão é 0 que usa\n"
-"                      o máximo de threads que há de núcleos de processador"
-
-#: src/xz/message.c
-msgid ""
-"      --block-size=SIZE\n"
-"                      start a new .xz block after every SIZE bytes of input;\n"
-"                      use this to set the block size for threaded compression"
-msgstr ""
-"      --block-size=TAM\n"
-"                      inicia novo bloco .xz após cada TAM bytes de entrada;\n"
-"                      use isso para definido o tamanho de bloco para\n"
-"                      compressão com threads"
-
-#: src/xz/message.c
-msgid ""
-"      --block-list=BLOCKS\n"
-"                      start a new .xz block after the given comma-separated\n"
-"                      intervals of uncompressed data; optionally, specify a\n"
-"                      filter chain number (0-9) followed by a ':' before the\n"
-"                      uncompressed data size"
-msgstr ""
-"      --block-list=BLOCOS\n"
-"                      inicia um novo bloco .xz após os intervalos dados,\n"
-"                      separados por vírgula, de dados descomprimidos;\n"
-"                      opcionalmente, especifique um número de cadeia de\n"
-"                      filtros (0-9) seguido por um ':' antes do tamanho\n"
-"                      dos dados descompactados"
-
-#: src/xz/message.c
-msgid ""
-"      --flush-timeout=TIMEOUT\n"
-"                      when compressing, if more than TIMEOUT milliseconds has\n"
-"                      passed since the previous flush and reading more input\n"
-"                      would block, all pending data is flushed out"
-msgstr ""
-"      --flush-timeout=TEMPO-LIMITE\n"
-"                      ao comprimir, se mais de TEMPO-LIMITE milissegundos\n"
-"                      tiverem passado desde a liberação anterior e a leitura\n"
-"                      de mais entrada bloquearia, todos os dados pendentes\n"
-"                      serão liberados"
-
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
 #, no-c-format
-msgid ""
-"      --memlimit-compress=LIMIT\n"
-"      --memlimit-decompress=LIMIT\n"
-"      --memlimit-mt-decompress=LIMIT\n"
-"  -M, --memlimit=LIMIT\n"
-"                      set memory usage limit for compression, decompression,\n"
-"                      threaded decompression, or all of these; LIMIT is in\n"
-"                      bytes, % of RAM, or 0 for defaults"
-msgstr ""
-"      --memlimit-compress=LIMITE\n"
-"      --memlimit-decompress=LIMITE\n"
-"      --memlimit-mt-decompress=LIMITE\n"
-"  -M, --memlimit=LIMITE\n"
-"                      define o limite de uso de memória para compressão,\n"
-"                      descompressão, compactação em threads ou todas essas;\n"
-"                      LIMITE é em bytes, % de RAM ou 0 para padrões"
+msgid "set memory usage limit for compression, decompression, threaded decompression, or all of these; LIMIT is in bytes, % of RAM, or 0 for defaults"
+msgstr "define o limite de uso de memória para compressão, descompressão, compactação em threads ou todas essas; LIMITE é em bytes, % de RAM ou 0 para padrões"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "if compression settings exceed the memory usage limit, give an error instead of adjusting the settings downwards"
+msgstr "se configurações de compressão exceder o limite de uso de memória, fornece um erro em vez de ajustar as configurações para baixo"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "Custom filter chain for compression (an alternative to using presets):"
+msgstr "Cadeia de filtros personalizada para compressão (uma alternativa a usar as predefinições):"
 
 #: src/xz/message.c
-msgid ""
-"      --no-adjust     if compression settings exceed the memory usage limit,\n"
-"                      give an error instead of adjusting the settings downwards"
-msgstr ""
-"      --no-adjust     se configurações de compressão exceder o limite\n"
-"                      de uso de memória, fornece um erro em vez de\n"
-"                      ajustar as configurações para baixo"
+msgid "FILTERS"
+msgstr "FILTROS"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "set the filter chain using the liblzma filter string syntax; use --filters-help for more information"
+msgstr "define a cadeia de filtros usando a sintaxe de filtro do liblzma; use --filters-help para mais informações"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "set additional filter chains using the liblzma filter string syntax to use with --block-list"
+msgstr "define cadeias de filtros adicionais usando a sintaxe de filtro do liblzma para usar com --block-list"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "display more information about the liblzma filter string syntax and exit"
+msgstr "exibe mais informações sobre a sintaxe de filtro do liblzma e sai"
+
+#. TRANSLATORS: Short for OPTIONS.
+#: src/xz/message.c
+msgid "OPTS"
+msgstr "OPÇÕES"
+
+#. TRANSLATORS: Use semicolon (or its fullwidth form)
+#. in "(valid values; default)" even if it is weird in
+#. your language. There are non-translatable strings
+#. that look like "(foo, bar, baz; foo)" which list
+#. the supported values and the default value.
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "LZMA1 or LZMA2; OPTS is a comma-separated list of zero or more of the following options (valid values; default):"
+msgstr "LZMA1 ou LZMA2; OPÇÕES é uma lista separada por vírgula de zero ou mais das opções abaixo (valores válidos, padrão):"
+
+#. TRANSLATORS: Short for PRESET. A longer string is
+#. fine but wider than 4 columns makes --long-help
+#. one line longer.
+#: src/xz/message.c
+msgid "PRE"
+msgstr "PRÉ"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "reset options to a preset"
+msgstr "redefine opções de uma predefinição"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "dictionary size"
+msgstr "tamanho do dicionário"
+
+#. TRANSLATORS: The word "literal" in "literal context
+#. bits" means how many "context bits" to use when
+#. encoding literals. A literal is a single 8-bit
+#. byte. It doesn't mean "literally" here.
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "number of literal context bits"
+msgstr "número de bits de contexto literal"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "number of literal position bits"
+msgstr "número de bits de posição literal"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "number of position bits"
+msgstr "número de bits de posição"
 
 #: src/xz/message.c
-msgid ""
-"\n"
-" Custom filter chain for compression (alternative for using presets):"
-msgstr ""
-"\n"
-" Cadeia de filtros personalizada para compressão (alternativa à predefinição):"
+msgid "MODE"
+msgstr "MODO"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"\n"
-"  --filters=FILTERS   set the filter chain using the liblzma filter string\n"
-"                      syntax; use --filters-help for more information"
-msgstr ""
-"\n"
-"  --filters=FILTROS   define a cadeia de filtros usando a sintaxe de filtro\n"
-"                      do liblzma; use --filters-help para mais informações"
+msgid "compression mode"
+msgstr "modo de compressão"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"  --filters1=FILTERS ... --filters9=FILTERS\n"
-"                      set additional filter chains using the liblzma filter\n"
-"                      string syntax to use with --block-list"
-msgstr ""
-"--filters1=FILTROS ... --filters9=FILTROS\n"
-"                      define cadeias de filtros adicionais usando a sintaxe\n"
-"                      de filtro liblzma para usar com --block-list"
+msgid "nice length of a match"
+msgstr "tamanho nice da correspondência"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"  --filters-help      display more information about the liblzma filter string\n"
-"                      syntax and exit."
-msgstr ""
-"  --filters-help      exibe mais informações sobre a sintaxe de filtro liblzma\n"
-"                      e sai."
+msgid "match finder"
+msgstr "localizador de correspondência"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"\n"
-"  --lzma1[=OPTS]      LZMA1 or LZMA2; OPTS is a comma-separated list of zero or\n"
-"  --lzma2[=OPTS]      more of the following options (valid values; default):\n"
-"                        preset=PRE reset options to a preset (0-9[e])\n"
-"                        dict=NUM   dictionary size (4KiB - 1536MiB; 8MiB)\n"
-"                        lc=NUM     number of literal context bits (0-4; 3)\n"
-"                        lp=NUM     number of literal position bits (0-4; 0)\n"
-"                        pb=NUM     number of position bits (0-4; 2)\n"
-"                        mode=MODE  compression mode (fast, normal; normal)\n"
-"                        nice=NUM   nice length of a match (2-273; 64)\n"
-"                        mf=NAME    match finder (hc3, hc4, bt2, bt3, bt4; bt4)\n"
-"                        depth=NUM  maximum search depth; 0=automatic (default)"
-msgstr ""
-"\n"
-"--lzma1[=OPÇÕES]      LZMA1/LZMA2; OPÇÕES é uma lista separada por vírgula de\n"
-"--lzma2[=OPÇÕES]      zero ou + das opções abaixo (valores válidos, padrão):\n"
-"                        preset=PRE redefine opções para predefinição (0-9[e])\n"
-"                        dict=NÚM   tam. de dicionário (4KiB - 1536MiB; 8MiB)\n"
-"                        lc=NÚM     núm. de bits de contexto literal (0-4; 3)\n"
-"                        lp=NÚM     núm. de bits de posição literal (0-4; 0)\n"
-"                        pb=NÚM     núm. de bits de posição (0-4; 2)\n"
-"                        mode=MODO  modo de compressão (fast, normal; normal)\n"
-"                        nice=NÚM   tam. de nice de correspondência (2-273; 64)\n"
-"                        mf=NOME    localizador de correspondência\n"
-"                                   (hc3, hc4, bt2, bt3, bt4; bt4)\n"
-"                        depth=NUM  máximo de profundidade de pesquisa;\n"
-"                                   0=automatic (padrão)"
+msgid "maximum search depth; 0=automatic (default)"
+msgstr "máximo de profundidade de pesquisa; 0=automático (padrão)"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"\n"
-"  --x86[=OPTS]        x86 BCJ filter (32-bit and 64-bit)\n"
-"  --arm[=OPTS]        ARM BCJ filter\n"
-"  --armthumb[=OPTS]   ARM-Thumb BCJ filter\n"
-"  --arm64[=OPTS]      ARM64 BCJ filter\n"
-"  --powerpc[=OPTS]    PowerPC BCJ filter (big endian only)\n"
-"  --ia64[=OPTS]       IA-64 (Itanium) BCJ filter\n"
-"  --sparc[=OPTS]      SPARC BCJ filter\n"
-"  --riscv[=OPTS]      RISC-V BCJ filter\n"
-"                      Valid OPTS for all BCJ filters:\n"
-"                        start=NUM  start offset for conversions (default=0)"
-msgstr ""
-"\n"
-"  --x86[=OPÇÕES]      filtro BCJ x86 (32 bits e 64 bits)\n"
-"  --arm[=OPÇÕES]      filtro BCJ ARM\n"
-"  --armthumb[=OPÇÕES] filtro BCJ ARM-Thumb\n"
-"  --arm64[=OPÇÕES]    filtro BCJ ARM64\n"
-"  --powerpc[=OPÇÕES]  filtro BCJ PowerPC (big endian apenas)\n"
-"  --ia64[=OPÇÕES]     filtro BCJ IA-64 (Itanium)\n"
-"  --sparc[=OPÇÕES]    filtro BCJ SPARC\n"
-"  --riscv[=OPÇÕES]    filtro BCJ RISC-V\n"
-"                      OPÇÕES válidas para todos os filtros BCJ:\n"
-"                        start=NUM  deslocamento inicial para conversões\n"
-"                                   (padrão=0)"
+msgid "x86 BCJ filter (32-bit and 64-bit)"
+msgstr "filtro BCJ x86 (32 bits e 64 bits)"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"\n"
-"  --delta[=OPTS]      Delta filter; valid OPTS (valid values; default):\n"
-"                        dist=NUM   distance between bytes being subtracted\n"
-"                                   from each other (1-256; 1)"
-msgstr ""
-"\n"
-"  --delta[=OPÇÕES]    filtro delta; OPÇÕES válidas (valores válidos, padrão):\n"
-"                        dist=NÚM   distância entre bytes sendo subtraído\n"
-"                                   de cada um (1-256; 1)"
+msgid "ARM BCJ filter"
+msgstr "filtro BCJ ARM"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"\n"
-" Other options:\n"
-msgstr ""
-"\n"
-" Outras opções:\n"
+msgid "ARM-Thumb BCJ filter"
+msgstr "filtro BCJ ARM-Thumb"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"  -q, --quiet         suppress warnings; specify twice to suppress errors too\n"
-"  -v, --verbose       be verbose; specify twice for even more verbose"
-msgstr ""
-"  -q, --quiet         suprime avisos, use duas vezes para suprimir erros também\n"
-"  -v, --verbose       ser detalhado; use duas vezes para ainda mais detalhes"
+msgid "ARM64 BCJ filter"
+msgstr "filtro BCJ ARM64"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid "  -Q, --no-warn       make warnings not affect the exit status"
-msgstr "  -Q, --no-warn       faz os avisos não afetarem o status de saída"
+msgid "PowerPC BCJ filter (big endian only)"
+msgstr "filtro BCJ PowerPC (big endian apenas)"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid "      --robot         use machine-parsable messages (useful for scripts)"
-msgstr "      --robot         usa mensagens analisáveis por máquina (útil p/ scripts)"
+msgid "IA-64 (Itanium) BCJ filter"
+msgstr "filtro BCJ IA-64 (Itanium)"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"      --info-memory   display the total amount of RAM and the currently active\n"
-"                      memory usage limits, and exit"
-msgstr ""
-"      --info-memory   exibe a quantidade total de RAM e os limites de uso\n"
-"                      de memória atualmente ativos e sai"
+msgid "SPARC BCJ filter"
+msgstr "filtro BCJ SPARC"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"  -h, --help          display the short help (lists only the basic options)\n"
-"  -H, --long-help     display this long help and exit"
-msgstr ""
-"  -h, --help          exibe a ajuda curto (lista apenas as opções básicas)\n"
-"  -H, --long-help     exibe essa ajuda longa e sai"
+msgid "RISC-V BCJ filter"
+msgstr "filtro BCJ RISC-V"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"  -h, --help          display this short help and exit\n"
-"  -H, --long-help     display the long help (lists also the advanced options)"
-msgstr ""
-"  -h, --help          exibe essa ajuda curta e sai\n"
-"  -H, --long-help     exibe a ajuda longa (lista também as opções avançadas)"
+msgid "Valid OPTS for all BCJ filters:"
+msgstr "OPÇÕES válidas para todos os filtros BCJ:"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid "  -V, --version       display the version number and exit"
-msgstr "  -V, --version       exibe o número de versão e sai"
+msgid "start offset for conversions (default=0)"
+msgstr "deslocamento inicial para conversões (padrão=0)"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "Delta filter; valid OPTS (valid values; default):"
+msgstr "filtro delta; OPÇÕES válidas (valores válidos, padrão):"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "distance between bytes being subtracted from each other"
+msgstr "distância entre bytes sendo subtraído de cada um "
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "Other options:"
+msgstr "Outras opções:"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "suppress warnings; specify twice to suppress errors too"
+msgstr "suprime avisos; use duas vezes para suprimir erros também"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "be verbose; specify twice for even more verbose"
+msgstr "saída detalhada; use duas vezes para ainda mais detalhes"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "make warnings not affect the exit status"
+msgstr "faz os avisos não afetarem o status de saída"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "use machine-parsable messages (useful for scripts)"
+msgstr "usa mensagens analisáveis por máquina (útil para scripts)"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "display the total amount of RAM and the currently active memory usage limits, and exit"
+msgstr "exibe a quantidade total de RAM e os limites de uso de memória atualmente ativos e sai"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "display the short help (lists only the basic options)"
+msgstr "exibe a ajuda curta (lista apenas as opções básicas)"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "display this long help and exit"
+msgstr "exibe esta ajuda longa e sai"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "display this short help and exit"
+msgstr "exibe esta ajuda curta e sai"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "display the long help (lists also the advanced options)"
+msgstr "exibe a ajuda longa (lista também as opções avançadas)"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c
+msgid "display the version number and exit"
+msgstr "exibe o número de versão e sai"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/xz/message.c src/lzmainfo/lzmainfo.c
+msgid "With no FILE, or when FILE is -, read standard input."
+msgstr "Sem ARQUIVO, ou quando ARQUIVO é -, lê da entrada padrão."
+
+#. TRANSLATORS: This message indicates the bug reporting
+#. address for this package. Please add another line saying
+#. "\nReport translation bugs to <...>." with the email or WWW
+#. address for translation bugs. Thanks!
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c src/lzmainfo/lzmainfo.c
 #, c-format
-msgid ""
-"\n"
-"With no FILE, or when FILE is -, read standard input.\n"
-msgstr ""
-"\n"
-"Sem ARQUIVO, ou quando ARQUIVO é -, lê da entrada padrão.\n"
-
-#. TRANSLATORS: This message indicates the bug reporting address
-#. for this package. Please add _another line_ saying
-#. "Report translation bugs to <...>\n" with the email or WWW
-#. address for translation bugs. Thanks.
-#: src/xz/message.c src/lzmainfo/lzmainfo.c
-#, c-format
-msgid "Report bugs to <%s> (in English or Finnish).\n"
+msgid "Report bugs to <%s> (in English or Finnish)."
 msgstr ""
 "Relate erros para <%s> (em inglês ou finlandês).\n"
-"Relate erros de tradução para <https://translationproject.org/team/pt_BR.html>.\n"
+"Relate erros de tradução para <https://translationproject.org/team/pt_BR.html>."
 
+#. TRANSLATORS: The first %s is the name of this software.
+#. The second <%s> is an URL.
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c src/lzmainfo/lzmainfo.c
 #, c-format
-msgid "%s home page: <%s>\n"
-msgstr "Site do %s: <%s>\n"
+msgid "%s home page: <%s>"
+msgstr "Site do %s: <%s>"
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
 msgid "THIS IS A DEVELOPMENT VERSION NOT INTENDED FOR PRODUCTION USE."
 msgstr "ESSA É UMA VERSÃO DE DESENVOLVIMENTO, NÃO DESTINADA PARA USO EM PRODUÇÃO."
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
-msgid ""
-"Filter chains are set using the --filters=FILTERS or\n"
-"--filters1=FILTERS ... --filters9=FILTERS options. Each filter in the chain\n"
-"can be separated by spaces or '--'. Alternatively a preset <0-9>[e] can be\n"
-"specified instead of a filter chain.\n"
-msgstr ""
-"As cadeias de filtros são definidas usando as opções --filters=FILTROS ou\n"
-"--filters1=FILTROS ... --filters9=FILTROS. Cada filtro na cadeia pode ser\n"
-"separado por espaços ou \"--\". Alternativamente, uma predefinição <0-9>[e]\n"
-"pode ser especificada em vez de uma cadeia de filtros.\n"
+#, c-format
+msgid "Filter chains are set using the --filters=FILTERS or --filters1=FILTERS ... --filters9=FILTERS options. Each filter in the chain can be separated by spaces or '--'. Alternatively a preset %s can be specified instead of a filter chain."
+msgstr "As cadeias de filtros são definidas usando as opções --filters=FILTROS ou --filters1=FILTROS ... --filters9=FILTROS. Cada filtro na cadeia pode ser separado por espaços ou \"--\". Alternativamente, uma predefinição %s pode ser especificada em vez de uma cadeia de filtros."
 
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
 #: src/xz/message.c
 msgid "The supported filters and their options are:"
 msgstr "Os filtros suportados e suas opções são:"
 
-#: src/xz/options.c
-#, c-format
-msgid "%s: Options must be 'name=value' pairs separated with commas"
-msgstr "%s: As opções devem ser pares \"nome=valor\" separados por vírgulas"
+#: src/xz/options.c src/liblzma/common/string_conversion.c
+msgid "Options must be 'name=value' pairs separated with commas"
+msgstr "As opções devem ser pares \"nome=valor\" separados por vírgulas"
 
 #: src/xz/options.c
 #, c-format
 msgid "%s: Invalid option name"
 msgstr "%s: Nome de opção inválido"
 
-#: src/xz/options.c
-#, c-format
-msgid "%s: Invalid option value"
-msgstr "%s: Valor de opção inválido"
+#: src/xz/options.c src/liblzma/common/string_conversion.c
+msgid "Invalid option value"
+msgstr "Valor de opção inválido"
 
 #: src/xz/options.c
 #, c-format
 msgid "Unsupported LZMA1/LZMA2 preset: %s"
 msgstr "Predefinição LZMA1/LZMA2 sem suporte: %s"
 
-#: src/xz/options.c
+#: src/xz/options.c src/liblzma/common/string_conversion.c
 msgid "The sum of lc and lp must not exceed 4"
 msgstr "A soma de lc e lp não deve exceder 4"
 
@@ -1101,10 +1170,9 @@ msgstr "%s: O arquivo já tem o sufixo \"%s\", ignorando"
 msgid "%s: Invalid filename suffix"
 msgstr "%s: Sufixo de nome de arquivo inválido"
 
-#: src/xz/util.c
-#, c-format
-msgid "%s: Value is not a non-negative decimal integer"
-msgstr "%s: O valor não é um inteiro integral decimal"
+#: src/xz/util.c src/liblzma/common/string_conversion.c
+msgid "Value is not a non-negative decimal integer"
+msgstr "O valor não é um inteiro integral decimal"
 
 #: src/xz/util.c
 #, c-format
@@ -1130,12 +1198,13 @@ msgstr "Dados comprimidos não podem ser escrito para um terminal"
 
 #: src/lzmainfo/lzmainfo.c
 #, c-format
-msgid ""
-"Usage: %s [--help] [--version] [FILE]...\n"
-"Show information stored in the .lzma file header"
-msgstr ""
-"Uso: %s [--help] [--version] [ARQUIVO]...\n"
-"Mostra informações armazenadas no cabeçalho do arquivo .lzma"
+msgid "Usage: %s [--help] [--version] [FILE]...\n"
+msgstr "Uso: %s [--help] [--version] [ARQUIVO]...\n"
+
+#. This is word wrapped at spaces. The Unicode character U+00A0 works as a non-breaking space. Tab (\t) is interpreted as a zero-width space (the tab itself is not displayed); U+200B is NOT supported. Manual word wrapping with \n is supported but requires care.
+#: src/lzmainfo/lzmainfo.c
+msgid "Show information stored in the .lzma file header."
+msgstr "Mostra informações armazenadas no cabeçalho do arquivo .lzma"
 
 #: src/lzmainfo/lzmainfo.c
 msgid "File is too small to be a .lzma file"
@@ -1153,8 +1222,226 @@ msgstr "A escrita para a saída padrão falhou"
 msgid "Unknown error"
 msgstr "Erro desconhecido"
 
+#: src/liblzma/common/string_conversion.c
+msgid "Unsupported preset"
+msgstr "Predefinição sem suporte"
+
+#: src/liblzma/common/string_conversion.c
+msgid "Unsupported flag in the preset"
+msgstr "Opções sem suporte na predefinição"
+
+#: src/liblzma/common/string_conversion.c
+msgid "Unknown option name"
+msgstr "Nome de opção inválido"
+
+#: src/liblzma/common/string_conversion.c
+msgid "Option value cannot be empty"
+msgstr "O valor de opção não pode estar vazio"
+
+#: src/liblzma/common/string_conversion.c
+msgid "Value out of range"
+msgstr "Valor fora de alcance"
+
+#: src/liblzma/common/string_conversion.c
+msgid "This option does not support any multiplier suffixes"
+msgstr "Esta opção não oferece suporte a nenhum sufixo multiplicador"
+
+#. TRANSLATORS: Don't translate the
+#. suffixes "KiB", "MiB", or "GiB"
+#. because a user can only specify
+#. untranslated suffixes.
+#: src/liblzma/common/string_conversion.c
+msgid "Invalid multiplier suffix (KiB, MiB, or GiB)"
+msgstr "Sufixo multiplicador inválido (KiB, MiB ou GiB)"
+
+#: src/liblzma/common/string_conversion.c
+msgid "Unknown filter name"
+msgstr "Nome de filtro desconhecido"
+
+#: src/liblzma/common/string_conversion.c
+msgid "This filter cannot be used in the .xz format"
+msgstr "Este filtro não pode ser usado com o formato .xz"
+
+#: src/liblzma/common/string_conversion.c
+msgid "Memory allocation failed"
+msgstr "Alocação de memória falhou"
+
+#: src/liblzma/common/string_conversion.c
+msgid "Empty string is not allowed, try '6' if a default value is needed"
+msgstr "String vazia não é permitida, tente \"6\" se um valor padrão for necessário"
+
+#: src/liblzma/common/string_conversion.c
+msgid "The maximum number of filters is four"
+msgstr "O número máximo de filtros é quatro"
+
+#: src/liblzma/common/string_conversion.c
+msgid "Filter name is missing"
+msgstr "O nome do filtro está em falta"
+
+#: src/liblzma/common/string_conversion.c
+msgid "Invalid filter chain ('lzma2' missing at the end?)"
+msgstr "Cadeia de filtros inválida (\"lzma2\" faltando no final?)"
+
 #~ msgid "Failed to enable the sandbox"
 #~ msgstr "Falha ao habilitar o sandbox"
+
+#~ msgid ""
+#~ "  -z, --compress      force compression\n"
+#~ "  -d, --decompress    force decompression\n"
+#~ "  -t, --test          test compressed file integrity\n"
+#~ "  -l, --list          list information about .xz files"
+#~ msgstr ""
+#~ "  -z, --compress      força a compressão\n"
+#~ "  -d, --decompress    força a descompressão\n"
+#~ "  -t, --test          testa a integridade do arquivo comprimido\n"
+#~ "  -l, --list          lista informações sobre arquivos .xz"
+
+#~ msgid ""
+#~ "  -k, --keep          keep (don't delete) input files\n"
+#~ "  -f, --force         force overwrite of output file and (de)compress links\n"
+#~ "  -c, --stdout        write to standard output and don't delete input files"
+#~ msgstr ""
+#~ "  -k, --keep          mantém (não exclui) os arquivos de entrada\n"
+#~ "  -f, --force         força a sobrescrita do arquivo de entrada e a \n"
+#~ "                      (des)compressão de links\n"
+#~ "  -c, --stdout        escreve a entrada padrão e não exclui os arquivos\n"
+#~ "                      de entrada"
+
+#~ msgid ""
+#~ "      --no-sparse     do not create sparse files when decompressing\n"
+#~ "  -S, --suffix=.SUF   use the suffix '.SUF' on compressed files\n"
+#~ "      --files[=FILE]  read filenames to process from FILE; if FILE is\n"
+#~ "                      omitted, filenames are read from the standard input;\n"
+#~ "                      filenames must be terminated with the newline character\n"
+#~ "      --files0[=FILE] like --files but use the null character as terminator"
+#~ msgstr ""
+#~ "      --no-sparse     não cria arquivos esparsos ao descomprimir\n"
+#~ "  -S, --suffix=.SUF   usa o sufixo \".SUF\" em arquivos comprimidos\n"
+#~ "      --files[=ARQUIVO]\n"
+#~ "                      lê nomes de arquivos para processar de ARQUIVO;\n"
+#~ "                      se ARQUIVO for omitido, nomes de arquivos são\n"
+#~ "                      lidos da entrada padrão; nomes de arquivos devem\n"
+#~ "                      terminar com o caractere de nova linha\n"
+#~ "      --files0[=ARQUIVO]\n"
+#~ "                      similar a --files, mas usa o caractere nulo como\n"
+#~ "                      terminador"
+
+#~ msgid ""
+#~ "  -F, --format=FMT    file format to encode or decode; possible values are\n"
+#~ "                      'auto' (default), 'xz', 'lzma', 'lzip', and 'raw'\n"
+#~ "  -C, --check=CHECK   integrity check type: 'none' (use with caution),\n"
+#~ "                      'crc32', 'crc64' (default), or 'sha256'"
+#~ msgstr ""
+#~ "  -F, --format=FMT    formato de arquivo para codificar ou decodificar;\n"
+#~ "                      valores possíveis são\n"
+#~ "                      \"auto\" (padrão), \"xz\", \"lzma\", \"lzip\" e \"raw\"\n"
+#~ "  -C, --check=VERIF   tipo de verificação de integridade: \"none\" (cuidado!),\n"
+#~ "                      \"crc32\", \"crc64\" (padrão) ou \"sha256\""
+
+#, no-c-format
+#~ msgid ""
+#~ "      --memlimit-compress=LIMIT\n"
+#~ "      --memlimit-decompress=LIMIT\n"
+#~ "      --memlimit-mt-decompress=LIMIT\n"
+#~ "  -M, --memlimit=LIMIT\n"
+#~ "                      set memory usage limit for compression, decompression,\n"
+#~ "                      threaded decompression, or all of these; LIMIT is in\n"
+#~ "                      bytes, % of RAM, or 0 for defaults"
+#~ msgstr ""
+#~ "      --memlimit-compress=LIMITE\n"
+#~ "      --memlimit-decompress=LIMITE\n"
+#~ "      --memlimit-mt-decompress=LIMITE\n"
+#~ "  -M, --memlimit=LIMITE\n"
+#~ "                      define o limite de uso de memória para compressão,\n"
+#~ "                      descompressão, compactação em threads ou todas essas;\n"
+#~ "                      LIMITE é em bytes, % de RAM ou 0 para padrões"
+
+#~ msgid ""
+#~ "\n"
+#~ "  --lzma1[=OPTS]      LZMA1 or LZMA2; OPTS is a comma-separated list of zero or\n"
+#~ "  --lzma2[=OPTS]      more of the following options (valid values; default):\n"
+#~ "                        preset=PRE reset options to a preset (0-9[e])\n"
+#~ "                        dict=NUM   dictionary size (4KiB - 1536MiB; 8MiB)\n"
+#~ "                        lc=NUM     number of literal context bits (0-4; 3)\n"
+#~ "                        lp=NUM     number of literal position bits (0-4; 0)\n"
+#~ "                        pb=NUM     number of position bits (0-4; 2)\n"
+#~ "                        mode=MODE  compression mode (fast, normal; normal)\n"
+#~ "                        nice=NUM   nice length of a match (2-273; 64)\n"
+#~ "                        mf=NAME    match finder (hc3, hc4, bt2, bt3, bt4; bt4)\n"
+#~ "                        depth=NUM  maximum search depth; 0=automatic (default)"
+#~ msgstr ""
+#~ "\n"
+#~ "--lzma1[=OPÇÕES]      LZMA1/LZMA2; OPÇÕES é uma lista separada por vírgula de\n"
+#~ "--lzma2[=OPÇÕES]      zero ou + das opções abaixo (valores válidos, padrão):\n"
+#~ "                        preset=PRE redefine opções para predefinição (0-9[e])\n"
+#~ "                        dict=NÚM   tam. de dicionário (4KiB - 1536MiB; 8MiB)\n"
+#~ "                        lc=NÚM     núm. de bits de contexto literal (0-4; 3)\n"
+#~ "                        lp=NÚM     núm. de bits de posição literal (0-4; 0)\n"
+#~ "                        pb=NÚM     núm. de bits de posição (0-4; 2)\n"
+#~ "                        mode=MODO  modo de compressão (fast, normal; normal)\n"
+#~ "                        nice=NÚM   tam. de nice de correspondência (2-273; 64)\n"
+#~ "                        mf=NOME    localizador de correspondência\n"
+#~ "                                   (hc3, hc4, bt2, bt3, bt4; bt4)\n"
+#~ "                        depth=NUM  máximo de profundidade de pesquisa;\n"
+#~ "                                   0=automatic (padrão)"
+
+#~ msgid ""
+#~ "\n"
+#~ "  --x86[=OPTS]        x86 BCJ filter (32-bit and 64-bit)\n"
+#~ "  --arm[=OPTS]        ARM BCJ filter\n"
+#~ "  --armthumb[=OPTS]   ARM-Thumb BCJ filter\n"
+#~ "  --arm64[=OPTS]      ARM64 BCJ filter\n"
+#~ "  --powerpc[=OPTS]    PowerPC BCJ filter (big endian only)\n"
+#~ "  --ia64[=OPTS]       IA-64 (Itanium) BCJ filter\n"
+#~ "  --sparc[=OPTS]      SPARC BCJ filter\n"
+#~ "  --riscv[=OPTS]      RISC-V BCJ filter\n"
+#~ "                      Valid OPTS for all BCJ filters:\n"
+#~ "                        start=NUM  start offset for conversions (default=0)"
+#~ msgstr ""
+#~ "\n"
+#~ "  --x86[=OPÇÕES]      filtro BCJ x86 (32 bits e 64 bits)\n"
+#~ "  --arm[=OPÇÕES]      filtro BCJ ARM\n"
+#~ "  --armthumb[=OPÇÕES] filtro BCJ ARM-Thumb\n"
+#~ "  --arm64[=OPÇÕES]    filtro BCJ ARM64\n"
+#~ "  --powerpc[=OPÇÕES]  filtro BCJ PowerPC (big endian apenas)\n"
+#~ "  --ia64[=OPÇÕES]     filtro BCJ IA-64 (Itanium)\n"
+#~ "  --sparc[=OPÇÕES]    filtro BCJ SPARC\n"
+#~ "  --riscv[=OPÇÕES]    filtro BCJ RISC-V\n"
+#~ "                      OPÇÕES válidas para todos os filtros BCJ:\n"
+#~ "                        start=NUM  deslocamento inicial para conversões\n"
+#~ "                                   (padrão=0)"
+
+#~ msgid ""
+#~ "\n"
+#~ "  --delta[=OPTS]      Delta filter; valid OPTS (valid values; default):\n"
+#~ "                        dist=NUM   distance between bytes being subtracted\n"
+#~ "                                   from each other (1-256; 1)"
+#~ msgstr ""
+#~ "\n"
+#~ "  --delta[=OPÇÕES]    filtro delta; OPÇÕES válidas (valores válidos, padrão):\n"
+#~ "                        dist=NÚM   distância entre bytes sendo subtraído\n"
+#~ "                                   de cada um (1-256; 1)"
+
+#~ msgid ""
+#~ "  -q, --quiet         suppress warnings; specify twice to suppress errors too\n"
+#~ "  -v, --verbose       be verbose; specify twice for even more verbose"
+#~ msgstr ""
+#~ "  -q, --quiet         suprime avisos, use duas vezes para suprimir erros também\n"
+#~ "  -v, --verbose       ser detalhado; use duas vezes para ainda mais detalhes"
+
+#~ msgid ""
+#~ "  -h, --help          display the short help (lists only the basic options)\n"
+#~ "  -H, --long-help     display this long help and exit"
+#~ msgstr ""
+#~ "  -h, --help          exibe a ajuda curto (lista apenas as opções básicas)\n"
+#~ "  -H, --long-help     exibe essa ajuda longa e sai"
+
+#~ msgid ""
+#~ "  -h, --help          display this short help and exit\n"
+#~ "  -H, --long-help     display the long help (lists also the advanced options)"
+#~ msgstr ""
+#~ "  -h, --help          exibe essa ajuda curta e sai\n"
+#~ "  -H, --long-help     exibe a ajuda longa (lista também as opções avançadas)"
 
 #~ msgid "Sandbox is disabled due to incompatible command line arguments"
 #~ msgstr "Sandbox está desabilitado em razão de argumentos de linha de comando incompatíveis"

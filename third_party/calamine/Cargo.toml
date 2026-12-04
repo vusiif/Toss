@@ -11,9 +11,9 @@
 
 [package]
 edition = "2021"
-rust-version = "1.83"
+rust-version = "1.89"
 name = "calamine"
-version = "0.34.0"
+version = "0.39.0"
 authors = ["Johann Tuffe <tafia973@gmail.com>"]
 build = false
 exclude = ["tests/**/*"]
@@ -61,12 +61,65 @@ name = "calamine"
 path = "src/lib.rs"
 
 [[example]]
+name = "deserialize_fallible"
+path = "examples/deserialize_fallible.rs"
+
+[[example]]
+name = "deserialize_flatten"
+path = "examples/deserialize_flatten.rs"
+
+[[example]]
+name = "deserialize_no_headers"
+path = "examples/deserialize_no_headers.rs"
+
+[[example]]
+name = "deserialize_range"
+path = "examples/deserialize_range.rs"
+
+[[example]]
+name = "deserialize_seed"
+path = "examples/deserialize_seed.rs"
+
+[[example]]
+name = "deserialize_struct"
+path = "examples/deserialize_struct.rs"
+
+[[example]]
 name = "excel_to_csv"
 path = "examples/excel_to_csv.rs"
 
 [[example]]
+name = "read_cell_styles"
+path = "examples/read_cell_styles.rs"
+
+[[example]]
+name = "read_hyperlinks"
+path = "examples/read_hyperlinks.rs"
+
+[[example]]
+name = "read_picture_data"
+path = "examples/read_picture_data.rs"
+required-features = ["picture"]
+
+[[example]]
+name = "read_properties"
+path = "examples/read_properties.rs"
+
+[[example]]
 name = "search_errors"
 path = "examples/search_errors.rs"
+
+[[example]]
+name = "simple_read"
+path = "examples/simple_read.rs"
+
+[[example]]
+name = "xlsx_formula_stream"
+path = "examples/xlsx_formula_stream.rs"
+
+[[example]]
+name = "xlsx_style_stream"
+path = "examples/xlsx_style_stream.rs"
 
 [[bench]]
 name = "basic"
@@ -74,10 +127,13 @@ path = "benches/basic.rs"
 harness = false
 
 [dependencies.atoi_simd]
-version = "0.17"
+version = "0.18"
 
 [dependencies.byteorder]
 version = "1.5"
+
+[dependencies.cfb]
+version = "0.16"
 
 [dependencies.chrono]
 version = "0.4"
@@ -98,19 +154,19 @@ version = "0.2"
 version = "0.4"
 
 [dependencies.quick-xml]
-version = "0.39"
+version = "0.42"
 features = ["encoding"]
 
 [dependencies.serde]
 version = "1.0"
 
 [dependencies.zip]
-version = "7.0"
+version = "9.1"
 features = ["deflate"]
 default-features = false
 
 [dev-dependencies.criterion]
-version = "0.8"
+version = "0.7"
 features = ["html_reports"]
 
 [dev-dependencies.env_logger]
@@ -118,10 +174,6 @@ version = "0.11"
 
 [dev-dependencies.glob]
 version = "0.3"
-
-[dev-dependencies.rstest]
-version = "0.26"
-default-features = false
 
 [dev-dependencies.serde_derive]
 version = "1.0"

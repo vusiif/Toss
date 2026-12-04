@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Copyright 2016-2025, Johann Tuffe.
+// Copyright 2016-2026, Johann Tuffe.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
@@ -17,7 +17,7 @@
 //! use calamine::{Reader, open_workbook, Xlsx, Data};
 //!
 //! // opens a new workbook
-//! # let path = format!("{}/tests/issue3.xlsm", env!("CARGO_MANIFEST_DIR"));
+//! # let path = format!("{}/tests/single_row_sheet.xlsm", env!("CARGO_MANIFEST_DIR"));
 //! let mut workbook: Xlsx<_> = open_workbook(path).expect("Cannot open file");
 //!
 //! // Read whole worksheet data and provide some statistics
@@ -79,11 +79,15 @@
 #[macro_use]
 mod utils;
 
+#[macro_use]
+mod attrs;
 mod auto;
 mod cfb;
 mod datatype;
 mod formats;
 mod ods;
+mod oleps;
+mod style;
 mod xls;
 mod xlsb;
 mod xlsx;
@@ -96,6 +100,7 @@ pub mod vba;
 
 use serde::de::{Deserialize, DeserializeOwned, Deserializer};
 use std::cmp::{max, min};
+use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek};
@@ -104,12 +109,22 @@ use std::path::Path;
 
 pub use crate::auto::{open_workbook_auto, open_workbook_auto_from_rs, Sheets};
 pub use crate::datatype::{Data, DataRef, DataType, ExcelDateTime, ExcelDateTimeType};
-pub use crate::de::{DeError, RangeDeserializer, RangeDeserializerBuilder, ToCellDeserializer};
+pub use crate::de::{
+    DeError, RangeDeserializer, RangeDeserializerBuilder, RowDeserializer, ToCellDeserializer,
+};
 pub use crate::errors::Error;
 pub use crate::ods::{Ods, OdsError};
+pub use crate::style::{
+    Alignment, Border, BorderStyle, Borders, Color, Fill, FillPattern, Font, FontStyle, FontWeight,
+    HorizontalAlignment, NumberFormat, Protection, Style, StyleRange, StyleRangeCells,
+    TextRotation, UnderlineStyle, VerticalAlignment,
+};
 pub use crate::xls::{Xls, XlsError, XlsOptions};
 pub use crate::xlsb::{Xlsb, XlsbError};
-pub use crate::xlsx::{Xlsx, XlsxError};
+pub use crate::xlsx::{
+    expand_shared_formula, expand_shared_formula_into, Hyperlink, Xlsx, XlsxCellFormula,
+    XlsxCellFormulaMetadataRecord, XlsxCellReader, XlsxError, XlsxFormulaMetadata,
+};
 
 use crate::vba::VbaProject;
 
@@ -117,28 +132,64 @@ use crate::vba::VbaProject;
 /// An enum to represent all different errors that can appear as
 /// a value in a worksheet cell
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum CellErrorType {
-    /// Division by 0 error
+    /// Division by 0 error.
     Div0,
-    /// Unavailable value error
+
+    /// Unavailable value error.
     NA,
-    /// Invalid name error
+
+    /// Invalid name error.
     Name,
-    /// Null value error
+
+    /// Null value error.
     Null,
-    /// Number error
+
+    /// Number error.
     Num,
-    /// Invalid cell reference error
+
+    /// Invalid cell reference error.
     Ref,
-    /// Value error
+
+    /// Value error.
     Value,
-    /// Getting data
+
+    /// Getting data error.
     GettingData,
+
+    /// Spill range is blocked error (`#SPILL!`).
+    Spill,
+
+    /// Calculation error (`#CALC!`).
+    Calc,
+
+    /// Blocked access error (`#BLOCKED!`).
+    Blocked,
+
+    /// Unknown error (`#UNKNOWN!`).
+    Unknown,
+
+    /// Invalid field error (`#FIELD!`).
+    Field,
+
+    /// Connection error (`#CONNECT!`).
+    Connect,
+
+    /// Busy calculating error (`#BUSY!`).
+    Busy,
+
+    /// Python error (`#PYTHON!`).
+    Python,
+
+    /// An error value that calamine doesn't recognize, as it appears in the
+    /// file.
+    Other(String),
 }
 
 impl fmt::Display for CellErrorType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
-        match *self {
+        match self {
             CellErrorType::Div0 => write!(f, "#DIV/0!"),
             CellErrorType::NA => write!(f, "#N/A"),
             CellErrorType::Name => write!(f, "#NAME?"),
@@ -147,6 +198,15 @@ impl fmt::Display for CellErrorType {
             CellErrorType::Ref => write!(f, "#REF!"),
             CellErrorType::Value => write!(f, "#VALUE!"),
             CellErrorType::GettingData => write!(f, "#DATA!"),
+            CellErrorType::Spill => write!(f, "#SPILL!"),
+            CellErrorType::Calc => write!(f, "#CALC!"),
+            CellErrorType::Blocked => write!(f, "#BLOCKED!"),
+            CellErrorType::Unknown => write!(f, "#UNKNOWN!"),
+            CellErrorType::Field => write!(f, "#FIELD!"),
+            CellErrorType::Connect => write!(f, "#CONNECT!"),
+            CellErrorType::Busy => write!(f, "#BUSY!"),
+            CellErrorType::Python => write!(f, "#PYTHON!"),
+            CellErrorType::Other(e) => write!(f, "{e}"),
         }
     }
 }
@@ -162,18 +222,56 @@ pub struct Dimensions {
 
 #[allow(clippy::len_without_is_empty)]
 impl Dimensions {
-    /// create dimensions info with start position and end position
+    /// Create a `Dimensions` instance with start and end cell positions.
     pub fn new(start: (u32, u32), end: (u32, u32)) -> Self {
-        Self { start, end }
+        Self {
+            start: (start.0.min(end.0), start.1.min(end.1)),
+            end: (start.0.max(end.0), start.1.max(end.1)),
+        }
     }
-    /// check if a position is in it
+    /// Check if a cell position is within the `Dimensions` range.
     pub fn contains(&self, row: u32, col: u32) -> bool {
         row >= self.start.0 && row <= self.end.0 && col >= self.start.1 && col <= self.end.1
     }
-    /// len
+    /// Get the `len()` of the `Dimensions` range, which is equivalent to the cell area.
     pub fn len(&self) -> u64 {
-        (self.end.0 - self.start.0 + 1) as u64 * (self.end.1 - self.start.1 + 1) as u64
+        // Widened before the `+ 1` so a full-width axis cannot overflow.
+        (u64::from(self.end.0 - self.start.0) + 1) * (u64::from(self.end.1 - self.start.1) + 1)
     }
+}
+
+/// A struct to hold picture data and position information in a workbook.
+///
+/// The `Picture` struct is returned by the [`Reader::pictures_with_metadata`]
+/// method. It contains the raw image data along with the worksheet position
+/// and metadata for each picture.
+#[cfg(feature = "picture")]
+#[cfg_attr(docsrs, doc(cfg(feature = "picture")))]
+#[derive(Debug, Clone)]
+pub struct Picture {
+    /// The row index (0-based) of the picture's anchor cell.
+    pub row: u32,
+
+    /// The column index (0-based) of the picture's anchor cell.
+    pub col: u32,
+
+    /// The name of the worksheet containing the picture.
+    ///
+    /// An empty string indicates the picture could not be matched to a
+    /// worksheet, in which case `row` and `col` are both 0.
+    pub sheet_name: String,
+
+    /// The file extension of the picture (e.g., `"png"`, `"jpg"`).
+    pub extension: String,
+
+    /// The raw image data.
+    pub data: Vec<u8>,
+
+    /// The name of the picture object. This field is only populated for
+    /// pictures inserted over cells (DrawingML anchor) and is a sequential name
+    /// like "Picture 1". Excel doesn't track the original file name of the
+    /// image.
+    pub name: String,
 }
 
 /// Common file metadata
@@ -185,6 +283,78 @@ pub struct Metadata {
     sheets: Vec<Sheet>,
     /// Map of sheet names/sheet path within zip archive
     names: Vec<(String, String)>,
+}
+
+/// Workbook document properties.
+///
+/// Depending on the file format, these fields may be read from workbook-level
+/// document property parts.
+///
+/// Most fields are optional because they depend on the file format and
+/// whether the producing application wrote them.
+///
+/// See [`Xlsx::workbook_properties()`](crate::Xlsx::workbook_properties)
+/// for an example.
+///
+#[derive(Debug, Default, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct WorkbookProperties {
+    /// Creator (dc:creator).
+    pub creator: Option<String>,
+
+    /// Last modifier (cp:lastModifiedBy).
+    pub last_modified_by: Option<String>,
+
+    /// Creation date (dcterms:created).
+    pub created: Option<String>,
+
+    /// Modification date (dcterms:modified).
+    pub modified: Option<String>,
+
+    /// Title (dc:title).
+    pub title: Option<String>,
+
+    /// Subject (dc:subject).
+    pub subject: Option<String>,
+
+    /// Description/comments (dc:description).
+    pub description: Option<String>,
+
+    /// Keywords (cp:keywords).
+    pub keywords: Option<String>,
+
+    /// Category (cp:category).
+    pub category: Option<String>,
+
+    /// Content status (cp:contentStatus).
+    pub content_status: Option<String>,
+
+    /// Revision (cp:revision).
+    pub revision: Option<String>,
+
+    /// Version (cp:version).
+    pub version: Option<String>,
+
+    /// Application name (ap:Application).
+    pub application: Option<String>,
+
+    /// Application version (ap:AppVersion).
+    pub app_version: Option<String>,
+
+    /// Company (ap:Company).
+    pub company: Option<String>,
+
+    /// Template (ap:Template).
+    pub template: Option<String>,
+
+    /// Manager (ap:Manager).
+    pub manager: Option<String>,
+
+    /// Custom document properties, keyed by name.
+    ///
+    /// Values are returned as the text stored in the file, for example `"4"`,
+    /// `"true"` or `"2020-08-24T20:19:22Z"`.
+    pub custom_properties: HashMap<String, String>,
 }
 
 /// Type of sheet.
@@ -296,13 +466,23 @@ where
     /// Read worksheet formula in corresponding worksheet path
     fn worksheet_formula(&mut self, _: &str) -> Result<Range<String>, Self::Error>;
 
+    /// Get the cell styles for the worksheet with the given name.
+    ///
+    /// Returns a [`StyleRange`] holding the styles of all cells in the
+    /// worksheet that have an explicit (non-default) format. Style reading is
+    /// currently only supported for XLSX files. The other file formats
+    /// currently return an empty range.
+    fn worksheet_style(&mut self, _name: &str) -> Result<StyleRange, Self::Error> {
+        Ok(StyleRange::empty())
+    }
+
     /// Get all sheet names of this workbook, in workbook order
     ///
     /// # Examples
     /// ```
     /// use calamine::{Xlsx, open_workbook, Reader};
     ///
-    /// # let path = format!("{}/tests/issue3.xlsm", env!("CARGO_MANIFEST_DIR"));
+    /// # let path = format!("{}/tests/single_row_sheet.xlsm", env!("CARGO_MANIFEST_DIR"));
     /// let mut workbook: Xlsx<_> = open_workbook(path).unwrap();
     /// println!("Sheets: {:#?}", workbook.sheet_names());
     /// ```
@@ -371,6 +551,55 @@ where
     #[cfg(feature = "picture")]
     #[cfg_attr(docsrs, doc(cfg(feature = "picture")))]
     fn pictures(&self) -> Option<Vec<(String, Vec<u8>)>>;
+
+    /// Get workbook picture/image metadata.
+    ///
+    /// Get workbook picture/image metadata such as sheet name, cell reference,
+    /// file extension and raw data.
+    ///
+    /// Returns a vector of [`Picture`] structs, each containing the raw image
+    /// data and the worksheet position (sheet name, row, column) of the
+    /// picture.
+    ///
+    /// Returns an empty vector if there are no pictures with position data or
+    /// if the file format doesn't support position data.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    /// #     let path = "tests/picture.xlsx";
+    /// #
+    ///     // Open the workbook.
+    ///     let workbook: Xlsx<_> = open_workbook(path)?;
+    ///
+    ///     // Get pictures with their position data.
+    ///     for pic in workbook.pictures_with_metadata() {
+    ///         println!(
+    ///             "Sheet: '{}', Row: {}, Col: {}, Type: '{}'",
+    ///             pic.sheet_name, pic.row, pic.col, pic.extension
+    ///         );
+    ///     }
+    /// #
+    /// #     Ok(())
+    /// # }
+    /// #
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// Sheet: 'Sheet1', Row: 0, Col: 0, Type: 'jpg'
+    /// Sheet: 'Sheet2', Row: 0, Col: 0, Type: 'png'
+    /// ```
+    ///
+    #[cfg(feature = "picture")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "picture")))]
+    fn pictures_with_metadata(&self) -> Vec<Picture> {
+        Vec::new()
+    }
 }
 
 /// A trait to share spreadsheets reader functions across different `FileType`s
@@ -449,7 +678,7 @@ impl CellType for usize {} // for tests
 /// ];
 ///
 /// // Create a Range from the cells.
-/// let range = Range::from_sparse(cells);
+/// let range = Range::from_sparse(cells).unwrap();
 ///
 /// // Iterate over the cells in the range.
 /// for (row, col, data) in range.cells() {
@@ -596,6 +825,41 @@ pub struct Range<T> {
     inner: Vec<T>,
 }
 
+/// Maximum number of cells in a [`Range`] built by [`Range::from_sparse()`].
+pub const MAX_CELLS: usize = 100_000_000;
+
+/// Error returned by [`Range::from_sparse()`] when the dense range implied by
+/// the cell positions exceeds [`MAX_CELLS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellLimitExceeded {
+    /// Number of cells the range would need.
+    pub requested: usize,
+
+    /// Maximum allowed cells.
+    pub max: usize,
+}
+
+impl std::fmt::Display for CellLimitExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Cell limit exceeded ({} cells requested, max {})",
+            self.requested, self.max
+        )
+    }
+}
+
+impl std::error::Error for CellLimitExceeded {}
+
+/// Returns the `(start, end)` corners covering all cells, or `None` if empty.
+fn sparse_bounds<T: CellType>(cells: &[Cell<T>]) -> Option<((u32, u32), (u32, u32))> {
+    let mut iter = cells.iter().map(|c| c.pos);
+    let first = iter.next()?;
+    Some(iter.fold((first, first), |(s, e), (r, c)| {
+        ((min(s.0, r), min(s.1, c)), (max(e.0, r), max(e.1, c)))
+    }))
+}
+
 impl<T: CellType> Range<T> {
     /// Creates a new `Range` with default values.
     ///
@@ -614,8 +878,9 @@ impl<T: CellType> Range<T> {
     ///
     /// # Panics
     ///
-    /// Panics if `start` > `end`.
-    ///
+    /// Panics if the row or column of `start` is greater than the row or column
+    /// of `end`, or if the number of cells in the range is larger than
+    /// `usize::MAX`.
     ///
     /// # Examples
     ///
@@ -636,11 +901,12 @@ impl<T: CellType> Range<T> {
     ///
     #[inline]
     pub fn new(start: (u32, u32), end: (u32, u32)) -> Range<T> {
-        assert!(start <= end, "invalid range bounds");
+        assert!(start.0 <= end.0 && start.1 <= end.1, "invalid range bounds");
+        let len = usize::try_from(Dimensions { start, end }.len()).expect("range is too large");
         Range {
             start,
             end,
-            inner: vec![T::default(); ((end.0 - start.0 + 1) * (end.1 - start.1 + 1)) as usize],
+            inner: vec![T::default(); len],
         }
     }
 
@@ -827,6 +1093,11 @@ impl<T: CellType> Range<T> {
     ///
     /// - `cells`: A vector of [`Cell`] elements.
     ///
+    /// # Errors
+    ///
+    /// [`CellLimitExceeded`] if the dense range implied by the cell positions
+    /// would hold more than [`MAX_CELLS`] cells.
+    ///
     /// # Examples
     ///
     /// An example of creating a new calamine `Range` for a sparse vector of
@@ -841,7 +1112,7 @@ impl<T: CellType> Range<T> {
     ///     Cell::new((9, 2), Data::Int(1)),
     /// ];
     ///
-    /// let range = Range::from_sparse(cells);
+    /// let range = Range::from_sparse(cells).unwrap();
     ///
     /// assert_eq!(range.width(), 1);
     /// assert_eq!(range.height(), 8);
@@ -849,24 +1120,28 @@ impl<T: CellType> Range<T> {
     /// assert_eq!(range.used_cells().count(), 3);
     /// ```
     ///
-    pub fn from_sparse(cells: Vec<Cell<T>>) -> Range<T> {
-        if cells.is_empty() {
-            return Range::empty();
+    pub fn from_sparse(cells: Vec<Cell<T>>) -> Result<Range<T>, CellLimitExceeded> {
+        let (start, end) = match sparse_bounds(&cells) {
+            Some(bounds) => bounds,
+            None => return Ok(Range::empty()),
+        };
+        let rows = u64::from(end.0 - start.0) + 1;
+        let cols = u64::from(end.1 - start.1) + 1;
+        let requested = usize::try_from(rows * cols).unwrap_or(usize::MAX);
+        if requested > MAX_CELLS {
+            return Err(CellLimitExceeded {
+                requested,
+                max: MAX_CELLS,
+            });
         }
-        // cells do not always appear in (row, col) order
-        // search bounds
-        let mut row_start = u32::MAX;
-        let mut row_end = 0;
-        let mut col_start = u32::MAX;
-        let mut col_end = 0;
-        for (r, c) in cells.iter().map(|c| c.pos) {
-            row_start = min(r, row_start);
-            row_end = max(r, row_end);
-            col_start = min(c, col_start);
-            col_end = max(c, col_end);
-        }
-        let cols = (col_end - col_start + 1) as usize;
-        let rows = (row_end - row_start + 1) as usize;
+        Ok(Self::fill_sparse(cells, start, end))
+    }
+
+    fn fill_sparse(cells: Vec<Cell<T>>, start: (u32, u32), end: (u32, u32)) -> Range<T> {
+        let (row_start, col_start) = start;
+        let (row_end, col_end) = end;
+        let cols = (col_end - col_start) as usize + 1;
+        let rows = (row_end - row_start) as usize + 1;
         let len = cols.saturating_mul(rows);
         let mut v = vec![T::default(); len];
         v.shrink_to_fit();
@@ -879,8 +1154,8 @@ impl<T: CellType> Range<T> {
             }
         }
         Range {
-            start: (row_start, col_start),
-            end: (row_end, col_end),
+            start,
+            end,
             inner: v,
         }
     }
@@ -1069,7 +1344,7 @@ impl<T: CellType> Range<T> {
     /// ];
     ///
     /// // Create a Range from the cells.
-    /// let range = Range::from_sparse(cells);
+    /// let range = Range::from_sparse(cells).unwrap();
     ///
     /// // Iterate over the rows of the range.
     /// for (row_num, row) in range.rows().enumerate() {
@@ -1125,7 +1400,7 @@ impl<T: CellType> Range<T> {
     /// ];
     ///
     /// // Create a Range from the cells.
-    /// let range = Range::from_sparse(cells);
+    /// let range = Range::from_sparse(cells).unwrap();
     ///
     /// // Iterate over the used cells in the range.
     /// for (row, col, data) in range.used_cells() {
@@ -1169,7 +1444,7 @@ impl<T: CellType> Range<T> {
     /// ];
     ///
     /// // Create a Range from the cells.
-    /// let range = Range::from_sparse(cells);
+    /// let range = Range::from_sparse(cells).unwrap();
     ///
     /// // Iterate over the cells in the range.
     /// for (row, col, data) in range.cells() {
@@ -1271,6 +1546,12 @@ impl<T: CellType> Range<T> {
     /// used to get a subset of an existing range. However, if the new range is
     /// larger than the existing range the new cells will be filled with default
     /// values.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the row or column of `start` is greater than the row or column
+    /// of `end`, or if the number of cells in the range is larger than
+    /// `usize::MAX`.
     ///
     /// # Examples
     ///
@@ -1502,7 +1783,7 @@ impl<T: CellType> IndexMut<(usize, usize)> for Range<T> {
 /// ];
 ///
 /// // Create a Range from the cells.
-/// let range = Range::from_sparse(cells);
+/// let range = Range::from_sparse(cells).unwrap();
 ///
 /// // Use the Cells iterator returned by Range::cells().
 /// for (row, col, data) in range.cells() {
@@ -1571,7 +1852,7 @@ impl<'a, T: 'a + CellType> ExactSizeIterator for Cells<'a, T> {}
 /// ];
 ///
 /// // Create a Range from the cells.
-/// let range = Range::from_sparse(cells);
+/// let range = Range::from_sparse(cells).unwrap();
 ///
 /// // Use the UsedCells iterator returned by Range::used_cells().
 /// for (row, col, data) in range.used_cells() {
@@ -1642,7 +1923,7 @@ impl<'a, T: 'a + CellType> DoubleEndedIterator for UsedCells<'a, T> {
 /// ];
 ///
 /// // Create a Range from the cells.
-/// let range = Range::from_sparse(cells);
+/// let range = Range::from_sparse(cells).unwrap();
 ///
 /// // Use the Rows iterator returned by Range::rows().
 /// for (row_num, row) in range.rows().enumerate() {

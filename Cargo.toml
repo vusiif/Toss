@@ -2,7 +2,7 @@
 name = "toss"
 version = "0.1.2"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.100.1"
 description = "Single-binary emergency file utility: drop a file on it, Toss does the safest useful thing."
 repository = "https://github.com/vusiif/Toss"
 license = "GPL-3.0-or-later"
@@ -54,7 +54,7 @@ inspect = []
 hash = ["dep:sha2"]
 file-parts = ["hash", "dep:libc", "dep:serde", "dep:serde_json", "dep:tempfile"]
 content-detection = ["dep:kindprobe"]
-spreadsheet = ["dep:toss-sheet"]
+spreadsheet = ["dep:toss-sheet", "quick-xml?/encoding"]
 # Enables Word document viewing via vendored doxx (WORD_VIEWER.md §3, §4.C).
 word = ["dep:doxx", "dep:rwml", "dep:cfb"]
 epub = ["dep:doxx", "dep:percent-encoding", "dep:quick-xml", "dep:serde", "dep:tempfile", "dep:zip"]
@@ -85,16 +85,16 @@ full = [
 sha2 = { version = "0.11", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
-kindprobe = { git = "https://github.com/vusiif/KindProbe.git", rev = "9c2d858929a62c6aacc0f1ae0a541396d53f6cb1", optional = true }
+kindprobe = { git = "https://github.com/vusiif/KindProbe.git", rev = "2233899a8a71c0ad14505cf7fe69d895bc444209", default-features = false, features = ["toss-core"], optional = true }
 toss-sheet = { path = "third_party/toss-sheet", optional = true }
 tempfile = { version = "3", optional = true }
 doxx = { path = "third_party/doxx", optional = true }
 rwml = { version = "=0.1.4", default-features = false, optional = true }
 cfb = { version = "0.10", optional = true }
-hayro = { version = "=0.8.0", optional = true }
-zip = { version = "=8.1.0", default-features = false, features = ["deflate"], optional = true }
+hayro = { version = "=0.9.0", optional = true }
+zip = { version = "=8.6.0", default-features = false, features = ["deflate"], optional = true }
 percent-encoding = { version = "2.3", optional = true }
-quick-xml = { version = "=0.39.4", features = ["serialize"], optional = true }
+quick-xml = { version = "=0.42.0", features = ["serialize"], optional = true }
 
 # Target-gated rather than a plain dependency: `windows` does not compile on
 # non-Windows targets, so a `[dependencies]` entry here would break the Linux
@@ -115,7 +115,7 @@ quick-xml = { version = "=0.39.4", features = ["serialize"], optional = true }
 # emitted, without the types and features their declarations name, wherever
 # P7-A passes null for them.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", optional = true, features = [
+windows = { version = "0.101", optional = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
@@ -131,7 +131,7 @@ windows = { version = "0.62", optional = true, features = [
 ] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-wordf = { git = "https://github.com/vusiif/WorDF.git", rev = "fe2a82e40d657b48ce91bfd9a26173110d6a0e36", default-features = false, optional = true }
+wordf = { git = "https://github.com/vusiif/WorDF.git", rev = "550fb3b929e7efcaf415027e7996597a6795df4e", default-features = false, features = ["toss-preview"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
@@ -147,8 +147,8 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"], optional = true }
 # The no-display fallback draws in the terminal with the same ratatui stack
 # the Word and spreadsheet viewers already ship (no new crates).
-ratatui = { version = "0.29", default-features = false, features = ["crossterm"], optional = true }
-ratatui-image = { version = "8.0", default-features = false, features = ["crossterm"], optional = true }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache"], optional = true }
+ratatui-image = { version = "11.1", default-features = false, features = ["crossterm"], optional = true }
 
 # Test the actual structured stdout with the same mature JSON parser already
 # present in the runtime dependency graph; no extra runtime dependency.
@@ -163,11 +163,11 @@ undocumented_unsafe_blocks = "warn"
 
 [target.'cfg(target_pointer_width = "64")'.dependencies]
 # Keep the existing writer on 32-bit targets. sevenz-rust2 uses usize for stream sizes.
-sevenz-rust2 = { version = "=0.20.2", default-features = false, features = ["compress"], optional = true }
+sevenz-rust2 = { version = "=0.27.0", default-features = false, features = ["compress"], optional = true }
 
 # Audited Word reader: retain QName validation, omit unused namespace snapshots.
 [patch.crates-io]
 xml-rs = { path = "third_party/xml-rs" }
 # Cargo applies patches from the root manifest. Use WorDF's own renderer
 # snapshot so DOC/DOCX conversion has the same layout fixes as WorDF itself.
-docxide-pdf = { git = "https://github.com/vusiif/WorDF.git", rev = "fe2a82e40d657b48ce91bfd9a26173110d6a0e36" }
+docxide-pdf = { git = "https://github.com/vusiif/WorDF.git", rev = "550fb3b929e7efcaf415027e7996597a6795df4e" }

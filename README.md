@@ -242,7 +242,7 @@ this change has been exercised on Windows only so far.
 
 ## Build from source
 
-The manifest currently requires **Rust 1.92 or newer**. Use the checked-in
+The manifest currently requires **Rust 1.100.1 or newer**. Use the checked-in
 `Cargo.lock`. The default feature set is intentionally minimal; use `full` for
 all current functionality:
 

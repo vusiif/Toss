@@ -151,7 +151,7 @@ fn parse(mut source: impl Read, delimiter: u8) -> Result<Range<Data>> {
             ));
         }
     }
-    Ok(Range::from_sparse(cells))
+    Range::from_sparse(cells).context("CSV occupied rectangle exceeds cell budget")
 }
 fn check_shape(rows: usize, width: usize) -> Result<()> {
     if rows > MAX_ROWS || rows.checked_mul(width).is_none_or(|n| n > MAX_CELLS) {

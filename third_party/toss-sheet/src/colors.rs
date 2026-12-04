@@ -105,14 +105,14 @@ pub(crate) fn xml(bytes: &[u8], mut f: impl FnMut(bool, &str, &Attrs)) -> Result
                 if depth > 64 {
                     bail!("color metadata nesting limit");
                 }
-                let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                let name = e.local_name().as_ref().to_owned();
                 let attrs = e
                     .attributes()
                     .map(|a| {
                         let a = a?;
                         Ok((
-                            String::from_utf8_lossy(a.key.local_name().as_ref()).into_owned(),
-                            a.decode_and_unescape_value(r.decoder())?.into_owned(),
+                            a.key.local_name().as_ref().to_owned(),
+                            quick_xml::escape::unescape(&a.value)?.into_owned(),
                         ))
                     })
                     .collect::<Result<Attrs>>()?;
@@ -120,11 +120,7 @@ pub(crate) fn xml(bytes: &[u8], mut f: impl FnMut(bool, &str, &Attrs)) -> Result
             }
             Event::End(e) => {
                 depth = depth.saturating_sub(1);
-                f(
-                    false,
-                    &String::from_utf8_lossy(e.local_name().as_ref()),
-                    &Vec::new(),
-                );
+                f(false, e.local_name().as_ref(), &Vec::new());
             }
             Event::Eof => {
                 if depth != 0 {

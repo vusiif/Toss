@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Copyright 2016-2025, Johann Tuffe.
+// Copyright 2016-2026, Johann Tuffe.
 
 //! A module to parse Open Document Spreadsheets
 //!
@@ -14,16 +14,21 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufReader, Read, Seek};
 
 use log::warn;
-use quick_xml::events::attributes::Attributes;
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
 use zip::read::{ZipArchive, ZipFile};
 use zip::result::ZipError;
 
-use crate::utils::unescape_entity_to_buffer;
+use crate::attrs::{decode_attr, RawAttributes};
+#[cfg(feature = "picture")]
+use crate::utils::{picture_extension, zip_entry_by_index};
+use crate::utils::{unescape_entity_to_buffer, zip_entry_by_name};
 use crate::vba::VbaProject;
-use crate::{Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType, SheetVisible};
+use crate::{
+    Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType, SheetVisible,
+    WorkbookProperties, MAX_CELLS,
+};
 use std::marker::PhantomData;
 
 const MIMETYPE: &[u8] = b"application/vnd.oasis.opendocument.spreadsheet";
@@ -34,58 +39,80 @@ const MAX_ROWS: u32 = 1_048_576;
 /// Maximum number of columns allowed in an ODS file (matches XLSX limit).
 const MAX_COLUMNS: u32 = 16_384;
 
-/// Maximum number of cells to prevent memory exhaustion from malicious files.
-const MAX_CELLS: usize = 100_000_000;
+/// Maximum size of the `meta.xml` document properties part.
+const MAX_META_XML_SIZE: u64 = 1024 * 1024;
 
 type OdsReader<'a, RS> = XmlReader<BufReader<ZipFile<'a, RS>>>;
 
-/// An enum for ods specific errors
+/// An enum for ODS specific errors.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum OdsError {
-    /// Io error
+    /// A wrapper for a variety of [`std::io::Error`] errors such as file
+    /// permissions when reading a file. This can be caused by a non-existent
+    /// file or parent directory or, commonly on Windows, if the file is already
+    /// open in Excel.
     Io(std::io::Error),
-    /// Zip error
+
+    /// A wrapper for a variety of [`zip::result::ZipError`] errors from
+    /// [`zip::ZipArchive`]. These relate to errors arising from reading the
+    /// file's zip container.
     Zip(zip::result::ZipError),
-    /// Xml error
+
+    /// A wrapper for a variety of [`quick_xml::Error`] XML parsing errors, but
+    /// most commonly for missing data in the target file.
     Xml(quick_xml::Error),
-    /// Xml attribute error
+
+    /// A wrapper for a variety of [`quick_xml::events::attributes::AttrError`]
+    /// errors related to attributes in XML elements.
     XmlAttr(quick_xml::events::attributes::AttrError),
-    /// Error while parsing string
+
+    /// A wrapper for a variety of [`std::string::ParseError`] errors when
+    /// parsing strings.
     Parse(std::string::ParseError),
-    /// Error while parsing integer
+
+    /// A wrapper for a variety of [`std::num::ParseIntError`] errors when
+    /// parsing integers.
     ParseInt(std::num::ParseIntError),
-    /// Error while parsing float
+
+    /// A wrapper for a variety of [`std::num::ParseFloatError`] errors when
+    /// parsing floats.
     ParseFloat(std::num::ParseFloatError),
-    /// Error while parsing bool
+
+    /// A wrapper for a variety of [`std::str::ParseBoolError`] errors when
+    /// parsing booleans.
     ParseBool(std::str::ParseBoolError),
 
-    /// Invalid MIME
+    /// Invalid MIME type.
     InvalidMime(Vec<u8>),
-    /// File not found
+
+    /// File not found in the zip container.
     FileNotFound(&'static str),
-    /// Unexpected end of file
+
+    /// Unexpected end of XML file, usually when an end tag is missing.
     Eof(&'static str),
-    /// Unexpected error
+
+    /// Unexpected value.
     Mismatch {
-        /// Expected
+        /// The expected value.
         expected: &'static str,
-        /// Found
+
+        /// The value found.
         found: String,
     },
-    /// Workbook is password protected
+
+    /// Workbook is password protected.
     Password,
-    /// Worksheet not found
+
+    /// Specified worksheet was not found.
     WorksheetNotFound(String),
 
-    /// XML attribute error
-    AttrError(quick_xml::events::attributes::AttrError),
-    /// XML encoding error
-    EncodingError(quick_xml::encoding::EncodingError),
-    /// File exceeds maximum cell count
+    /// File exceeds maximum cell count.
     CellLimitExceeded {
-        /// Number of cells requested
+        /// Number of cells requested.
         requested: usize,
-        /// Maximum allowed cells
+
+        /// Maximum allowed cells.
         max: usize,
     },
 }
@@ -125,8 +152,6 @@ impl std::fmt::Display for OdsError {
             }
             OdsError::Password => write!(f, "Workbook is password protected"),
             OdsError::WorksheetNotFound(name) => write!(f, "Worksheet '{name}' not found"),
-            OdsError::AttrError(e) => write!(f, "XML attribute Error: {e}"),
-            OdsError::EncodingError(e) => write!(f, "XML encoding Error: {e}"),
             OdsError::CellLimitExceeded { requested, max } => {
                 write!(
                     f,
@@ -146,8 +171,6 @@ impl std::error::Error for OdsError {
             OdsError::Parse(e) => Some(e),
             OdsError::ParseInt(e) => Some(e),
             OdsError::ParseFloat(e) => Some(e),
-            OdsError::AttrError(e) => Some(e),
-            OdsError::EncodingError(e) => Some(e),
             _ => None,
         }
     }
@@ -167,8 +190,29 @@ pub struct Ods<RS> {
     marker: PhantomData<RS>,
     #[cfg(feature = "picture")]
     pictures: Option<Vec<(String, Vec<u8>)>>,
+    /// Raw `meta.xml` document properties, parsed on demand.
+    meta_xml: Option<Vec<u8>>,
     /// Reader options
     options: OdsOptions,
+}
+
+impl<RS> Ods<RS> {
+    /// Get the workbook document properties.
+    ///
+    /// Read the document properties, such as the creator, title and
+    /// application, and any custom document properties, into a
+    /// [`WorkbookProperties`] struct. Missing fields are returned as `None`.
+    ///
+    /// See [`Xlsx::workbook_properties()`](crate::Xlsx::workbook_properties)
+    /// for an example.
+    ///
+    pub fn workbook_properties(&self) -> Result<WorkbookProperties, OdsError> {
+        let mut props = WorkbookProperties::default();
+        if let Some(meta_xml) = &self.meta_xml {
+            read_meta_properties(meta_xml, &mut props)?;
+        }
+        Ok(props)
+    }
 }
 
 impl<RS> Reader<RS> for Ods<RS>
@@ -181,7 +225,7 @@ where
         let mut zip = ZipArchive::new(reader)?;
 
         // check mimetype
-        match zip.by_name("mimetype") {
+        match zip_entry_by_name(&mut zip, "mimetype") {
             Ok(mut f) => {
                 let mut buf = [0u8; 46];
                 f.read_exact(&mut buf)?;
@@ -197,6 +241,8 @@ where
 
         #[cfg(feature = "picture")]
         let pictures = read_pictures(&mut zip)?;
+
+        let meta_xml = read_meta_xml(&mut zip);
 
         let Content {
             sheets,
@@ -214,6 +260,7 @@ where
             sheets,
             #[cfg(feature = "picture")]
             pictures,
+            meta_xml,
             options: OdsOptions::default(),
         })
     }
@@ -284,7 +331,7 @@ struct Content {
 
 /// Check password protection
 fn check_for_password_protected<RS: Read + Seek>(zip: &mut ZipArchive<RS>) -> Result<(), OdsError> {
-    let mut reader = match zip.by_name("META-INF/manifest.xml") {
+    let mut reader = match zip_entry_by_name(zip, "META-INF/manifest.xml") {
         Ok(f) => {
             let mut r = XmlReader::from_reader(BufReader::new(f));
             let config = r.config_mut();
@@ -302,10 +349,10 @@ fn check_for_password_protected<RS: Read + Seek>(zip: &mut ZipArchive<RS>) -> Re
     let mut inner = Vec::new();
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) if e.name() == QName(b"manifest:file-entry") => {
+            Ok(Event::Start(e)) if e.name() == QName("manifest:file-entry") => {
                 loop {
                     match reader.read_event_into(&mut inner) {
-                        Ok(Event::Start(e)) if e.name() == QName(b"manifest:encryption-data") => {
+                        Ok(Event::Start(e)) if e.name() == QName("manifest:encryption-data") => {
                             return Err(OdsError::Password)
                         }
                         Ok(Event::Eof) => break,
@@ -327,7 +374,7 @@ fn check_for_password_protected<RS: Read + Seek>(zip: &mut ZipArchive<RS>) -> Re
 
 /// Parses content.xml and store the result in `self.content`
 fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, OdsError> {
-    let mut reader = match zip.by_name("content.xml") {
+    let mut reader = match zip_entry_by_name(&mut zip, "content.xml") {
         Ok(f) => {
             let mut r = XmlReader::from_reader(BufReader::new(f));
             let config = r.config_mut();
@@ -348,19 +395,15 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
     let mut style_name: Option<String> = None;
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) if e.name() == QName(b"style:style") => {
-                style_name = e
-                    .try_get_attribute(b"style:name")?
-                    .map(|a| a.decode_and_unescape_value(reader.decoder()))
-                    .transpose()?
-                    .map(|x| x.to_string());
+            Ok(Event::Start(e)) if e.name() == QName("style:style") => {
+                style_name = e.raw_attr("style:name")?.map(decode_attr).transpose()?;
             }
             Ok(Event::Start(e))
-                if style_name.is_some() && e.name() == QName(b"style:table-properties") =>
+                if style_name.is_some() && e.name() == QName("style:table-properties") =>
             {
-                let visible = match e.try_get_attribute(b"table:display")? {
-                    Some(a) => {
-                        if a.decode_and_unescape_value(reader.decoder())?.parse()? {
+                let visible = match e.raw_attr("table:display")? {
+                    Some(v) => {
+                        if decode_attr(v)?.parse()? {
                             SheetVisible::Visible
                         } else {
                             SheetVisible::Hidden
@@ -370,22 +413,17 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
                 };
                 styles.insert(style_name.clone(), visible);
             }
-            Ok(Event::Start(e)) if e.name() == QName(b"table:table") => {
+            Ok(Event::Start(e)) if e.name() == QName("table:table") => {
                 let visible = styles
                     .get(
-                        &e.try_get_attribute(b"table:style-name")?
-                            .map(|a| a.decode_and_unescape_value(reader.decoder()))
-                            .transpose()?
-                            .map(|x| x.to_string()),
+                        &e.raw_attr("table:style-name")?
+                            .map(decode_attr)
+                            .transpose()?,
                     )
                     .cloned()
                     .unwrap_or(SheetVisible::Visible);
-                if let Some(a) = e
-                    .attributes()
-                    .filter_map(|a| a.ok())
-                    .find(|a| a.key == QName(b"table:name"))
-                {
-                    let name = a.decode_and_unescape_value(reader.decoder())?.to_string();
+                if let Some(v) = e.raw_attr("table:name")? {
+                    let name = decode_attr(v)?;
                     let (range, formulas) = read_table(&mut reader)?;
                     sheets_metadata.push(Sheet {
                         name: name.clone(),
@@ -395,7 +433,7 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
                     sheets.insert(name, (range, formulas));
                 }
             }
-            Ok(Event::Start(e)) if e.name() == QName(b"table:named-expressions") => {
+            Ok(Event::Start(e)) if e.name() == QName("table:named-expressions") => {
                 defined_names = read_named_expressions(&mut reader)?;
             }
             Ok(Event::Eof) => break,
@@ -426,9 +464,9 @@ where
     cols.push(0);
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) if e.name() == QName(b"table:table-row") => {
-                let row_repeats = match e.try_get_attribute(b"table:number-rows-repeated")? {
-                    Some(c) => c.decode_and_unescape_value(reader.decoder())?.parse()?,
+            Ok(Event::Start(e)) if e.name() == QName("table:table-row") => {
+                let row_repeats = match e.raw_attr("table:number-rows-repeated")? {
+                    Some(v) => decode_attr(v)?.parse()?,
                     None => 1,
                 };
 
@@ -452,8 +490,9 @@ where
                 cols.push(cells.len());
                 rows_repeats.push(capped_repeats);
             }
-            Ok(Event::End(e)) if e.name() == QName(b"table:table") => break,
+            Ok(Event::End(e)) if e.name() == QName("table:table") => break,
             Err(e) => return Err(OdsError::Xml(e)),
+            Ok(Event::Eof) => return Err(OdsError::Eof("table:table")),
             Ok(_) => (),
         }
         buf.clear();
@@ -599,19 +638,15 @@ where
         row_buf.clear();
         match reader.read_event_into(row_buf) {
             Ok(Event::Start(e))
-                if e.name() == QName(b"table:table-cell")
-                    || e.name() == QName(b"table:covered-table-cell") =>
+                if e.name() == QName("table:table-cell")
+                    || e.name() == QName("table:covered-table-cell") =>
             {
-                let mut repeats = 1;
-                for a in e.attributes() {
-                    let a = a?;
-                    if a.key == QName(b"table:number-columns-repeated") {
-                        repeats = reader.decoder().decode(&a.value)?.parse()?;
-                        break;
-                    }
-                }
+                let repeats = match e.raw_attr("table:number-columns-repeated")? {
+                    Some(v) => v.parse()?,
+                    None => 1,
+                };
 
-                let (value, formula, is_closed) = get_datatype(reader, e.attributes(), cell_buf)?;
+                let (value, formula, is_closed) = get_datatype(reader, &e, cell_buf)?;
 
                 // Cap empty_col_repeats to not exceed MAX_COLUMNS
                 let current_cols = cells.len() - row_start;
@@ -651,7 +686,10 @@ where
                     reader.read_to_end_into(e.name(), cell_buf)?;
                 }
             }
-            Ok(Event::End(e)) if e.name() == QName(b"table:table-row") => break,
+            Ok(Event::Text(e))
+                if e.bytes()
+                    .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n')) => {}
+            Ok(Event::End(e)) if e.name() == QName("table:table-row") => break,
             Err(e) => return Err(OdsError::Xml(e)),
             Ok(e) => {
                 return Err(OdsError::Mismatch {
@@ -669,95 +707,99 @@ where
 /// ODF 1.2-19.385
 fn get_datatype<RS>(
     reader: &mut OdsReader<'_, RS>,
-    atts: Attributes<'_>,
+    e: &BytesStart<'_>,
     buf: &mut Vec<u8>,
 ) -> Result<(Data, String, bool), OdsError>
 where
     RS: Read + Seek,
 {
     let mut is_string = false;
+    let mut is_error = false;
     let mut is_value_set = false;
     let mut val = Data::Empty;
     let mut formula = String::new();
-    for a in atts {
-        let a = a?;
-        match a.key {
-            QName(b"office:value") if !is_value_set => {
-                let v = reader.decoder().decode(&a.value)?;
+    for attr in e.iter_raw_attrs() {
+        let (key, value) = attr?;
+        match key {
+            "office:value" if !is_value_set => {
                 val = Data::Float(
-                    fast_float2::parse(v.as_bytes())
-                        .map_err(|_| OdsError::ParseFloat(v.parse::<f64>().unwrap_err()))?,
+                    fast_float2::parse(value.as_bytes())
+                        .map_err(|_| OdsError::ParseFloat(value.parse::<f64>().unwrap_err()))?,
                 );
                 is_value_set = true;
             }
-            QName(b"office:string-value" | b"office:date-value" | b"office:time-value")
-                if !is_value_set =>
-            {
-                let attr = a.decode_and_unescape_value(reader.decoder())?.to_string();
-                val = match a.key {
-                    QName(b"office:date-value") => Data::DateTimeIso(attr),
-                    QName(b"office:time-value") => Data::DurationIso(attr),
+            "office:string-value" | "office:date-value" | "office:time-value" if !is_value_set => {
+                let attr = decode_attr(value)?;
+                val = match key {
+                    "office:date-value" => Data::DateTimeIso(attr),
+                    "office:time-value" => Data::DurationIso(attr),
                     _ => Data::String(attr),
                 };
                 is_value_set = true;
             }
-            QName(b"office:boolean-value") if !is_value_set => {
-                let b = &*a.value == b"TRUE" || &*a.value == b"true";
+            "office:boolean-value" if !is_value_set => {
+                let b = value == "TRUE" || value == "true";
                 val = Data::Bool(b);
                 is_value_set = true;
             }
-            QName(b"office:value-type") if !is_value_set => is_string = &*a.value == b"string",
-            QName(b"table:formula") => {
-                formula = a.decode_and_unescape_value(reader.decoder())?.to_string();
+            "office:value-type" if !is_value_set => is_string = value == "string",
+            "calcext:value-type" => is_error = value == "error",
+            "table:formula" => {
+                formula = decode_attr(value)?;
             }
             _ => (),
         }
     }
-    if !is_value_set && is_string {
+    if (!is_value_set && is_string) || (is_error && matches!(&val, Data::String(s) if s.is_empty()))
+    {
         // If the value type is string and the office:string-value attribute
-        // is not present, the element content defines the value.
+        // is not present, the element content defines the value. LibreOffice
+        // also stores error text in the content with an empty string-value.
         let mut s = String::new();
         let mut first_paragraph = true;
         loop {
             buf.clear();
             match reader.read_event_into(buf) {
                 Ok(Event::Text(t)) => {
-                    s.push_str(&t.xml10_content()?);
+                    s.push_str(&t.xml10_content());
                 }
                 Ok(Event::GeneralRef(e)) => {
                     unescape_entity_to_buffer(&e, &mut s)?;
                 }
                 Ok(Event::End(e))
-                    if e.name() == QName(b"table:table-cell")
-                        || e.name() == QName(b"table:covered-table-cell") =>
+                    if e.name() == QName("table:table-cell")
+                        || e.name() == QName("table:covered-table-cell") =>
                 {
                     return Ok((Data::String(s), formula, true));
                 }
-                Ok(Event::Start(e)) if e.name() == QName(b"office:annotation") => loop {
+                Ok(Event::Start(e)) if e.name() == QName("office:annotation") => loop {
                     match reader.read_event_into(buf) {
-                        Ok(Event::End(e)) if e.name() == QName(b"office:annotation") => {
+                        Ok(Event::End(e)) if e.name() == QName("office:annotation") => {
                             break;
                         }
                         Err(e) => return Err(OdsError::Xml(e)),
+                        Ok(Event::Eof) => return Err(OdsError::Eof("office:annotation")),
                         _ => (),
                     }
                 },
-                Ok(Event::Start(e)) if e.name() == QName(b"text:p") => {
+                Ok(Event::Start(e)) if e.name() == QName("text:p") => {
                     if first_paragraph {
                         first_paragraph = false;
                     } else {
                         s.push('\n');
                     }
                 }
-                Ok(Event::Start(e)) if e.name() == QName(b"text:s") => {
-                    let count = match e.try_get_attribute("text:c")? {
-                        Some(c) => c.decode_and_unescape_value(reader.decoder())?.parse()?,
+                Ok(Event::Start(e)) if e.name() == QName("text:s") => {
+                    let count = match e.raw_attr("text:c")? {
+                        Some(v) => decode_attr(v)?.parse()?,
                         None => 1,
                     };
                     for _ in 0..count {
                         s.push(' ');
                     }
                 }
+                Ok(Event::Start(e)) if e.name() == QName("text:tab") => s.push('\t'),
+                Ok(Event::Start(e)) if e.name() == QName("text:line-break") => s.push('\n'),
                 Err(e) => return Err(OdsError::Xml(e)),
                 Ok(Event::Eof) => return Err(OdsError::Eof("table:table-cell")),
                 _ => (),
@@ -780,19 +822,19 @@ where
         buf.clear();
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e))
-                if e.name() == QName(b"table:named-range")
-                    || e.name() == QName(b"table:named-expression") =>
+                if e.name() == QName("table:named-range")
+                    || e.name() == QName("table:named-expression") =>
             {
                 let mut name = String::new();
                 let mut formula = String::new();
-                for a in e.attributes() {
-                    let a = a?;
-                    match a.key {
-                        QName(b"table:name") => {
-                            name = a.decode_and_unescape_value(reader.decoder())?.to_string();
+                for attr in e.iter_raw_attrs() {
+                    let (key, value) = attr?;
+                    match key {
+                        "table:name" => {
+                            name = decode_attr(value)?;
                         }
-                        QName(b"table:cell-range-address" | b"table:expression") => {
-                            formula = a.decode_and_unescape_value(reader.decoder())?.to_string();
+                        "table:cell-range-address" | "table:expression" => {
+                            formula = decode_attr(value)?;
                         }
                         _ => (),
                     }
@@ -800,9 +842,9 @@ where
                 defined_names.push((name, formula));
             }
             Ok(Event::End(e))
-                if e.name() == QName(b"table:named-range")
-                    || e.name() == QName(b"table:named-expression") => {}
-            Ok(Event::End(e)) if e.name() == QName(b"table:named-expressions") => break,
+                if e.name() == QName("table:named-range")
+                    || e.name() == QName("table:named-expression") => {}
+            Ok(Event::End(e)) if e.name() == QName("table:named-expressions") => break,
             Err(e) => return Err(OdsError::Xml(e)),
             Ok(e) => {
                 return Err(OdsError::Mismatch {
@@ -815,6 +857,107 @@ where
     Ok(defined_names)
 }
 
+/// Read the raw `meta.xml` part, if present.
+///
+/// The document properties don't affect the rest of the workbook, so a
+/// missing, oversized or unreadable part is ignored rather than preventing
+/// the workbook from being opened.
+fn read_meta_xml<RS: Read + Seek>(zip: &mut ZipArchive<RS>) -> Option<Vec<u8>> {
+    let mut f = match zip_entry_by_name(zip, "meta.xml") {
+        Ok(f) => f,
+        Err(ZipError::FileNotFound) => return None,
+        Err(e) => {
+            warn!("ignoring document properties, 'meta.xml' could not be read: {e}");
+            return None;
+        }
+    };
+
+    let mut buf = Vec::new();
+    match f.by_ref().take(MAX_META_XML_SIZE + 1).read_to_end(&mut buf) {
+        Ok(len) if len as u64 > MAX_META_XML_SIZE => {
+            warn!(
+                "ignoring document properties, 'meta.xml' is larger than {MAX_META_XML_SIZE} bytes"
+            );
+            None
+        }
+        Ok(_) => Some(buf),
+        Err(e) => {
+            warn!("ignoring document properties, 'meta.xml' could not be read: {e}");
+            None
+        }
+    }
+}
+
+/// Read the document properties from the `meta.xml` part.
+fn read_meta_properties(meta_xml: &[u8], props: &mut WorkbookProperties) -> Result<(), OdsError> {
+    let mut reader = XmlReader::from_reader(meta_xml);
+    let config = reader.config_mut();
+    config.check_end_names = false;
+    config.trim_text(false);
+    config.check_comments = false;
+    config.expand_empty_elements = true;
+
+    let mut buf = Vec::with_capacity(256);
+    let mut keywords = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_event_into(&mut buf)? {
+            Event::Start(e) => {
+                // ODF uses `dc:creator` for the last author of the document.
+                let field = match e.name().as_ref() {
+                    "meta:initial-creator" => &mut props.creator,
+                    "dc:creator" => &mut props.last_modified_by,
+                    "meta:creation-date" => &mut props.created,
+                    "dc:date" => &mut props.modified,
+                    "dc:title" => &mut props.title,
+                    "dc:subject" => &mut props.subject,
+                    "dc:description" => &mut props.description,
+                    "meta:editing-cycles" => &mut props.revision,
+                    "meta:generator" => &mut props.application,
+                    "meta:keyword" => {
+                        keywords.push(read_meta_text(&mut reader, &e)?);
+                        continue;
+                    }
+                    "meta:user-defined" => {
+                        if let Some(name) = e.raw_attr("meta:name")? {
+                            let name = decode_attr(name)?;
+                            let value = read_meta_text(&mut reader, &e)?;
+                            props.custom_properties.insert(name, value);
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                };
+                *field = Some(read_meta_text(&mut reader, &e)?);
+            }
+            Event::Eof => break,
+            _ => (),
+        }
+    }
+
+    if !keywords.is_empty() {
+        props.keywords = Some(keywords.join(", "));
+    }
+    Ok(())
+}
+
+/// Read the text content of a `meta.xml` element.
+fn read_meta_text(reader: &mut XmlReader<&[u8]>, start: &BytesStart) -> Result<String, OdsError> {
+    let mut buf = Vec::new();
+    let mut value = String::new();
+    loop {
+        buf.clear();
+        match reader.read_event_into(&mut buf)? {
+            Event::Text(t) => value.push_str(&t.xml10_content()),
+            Event::GeneralRef(e) => unescape_entity_to_buffer(&e, &mut value)?,
+            Event::End(end) if end.name() == start.name() => break,
+            Event::Eof => return Err(OdsError::Eof("office:meta")),
+            _ => (),
+        }
+    }
+    Ok(value)
+}
+
 // Read pictures.
 #[cfg(feature = "picture")]
 #[allow(clippy::type_complexity)]
@@ -823,24 +966,14 @@ fn read_pictures<RS: Read + Seek>(
 ) -> Result<Option<Vec<(String, Vec<u8>)>>, OdsError> {
     let mut pics = Vec::new();
     for i in 0..zip.len() {
-        let mut zfile = zip.by_index(i)?;
-        let zname = zfile.name();
-        // no Thumbnails
-        if zname.starts_with("Pictures") {
-            if let Some(ext) = zname.split('.').next_back() {
-                if [
-                    "emf", "wmf", "pict", "jpeg", "jpg", "png", "dib", "gif", "tiff", "eps", "bmp",
-                    "wpg",
-                ]
-                .contains(&ext)
-                {
-                    let ext = ext.to_string();
-                    let mut buf: Vec<u8> = Vec::new();
-                    zfile.read_to_end(&mut buf)?;
-                    pics.push((ext, buf));
-                }
-            }
-        }
+        let mut zfile = zip_entry_by_index(zip, i)?;
+        // Only the Pictures folder, not Thumbnails.
+        let Some(ext) = picture_extension(zfile.name_raw(), b"Pictures") else {
+            continue;
+        };
+        let mut buf: Vec<u8> = Vec::new();
+        zfile.read_to_end(&mut buf)?;
+        pics.push((ext.to_string(), buf));
     }
     if pics.is_empty() {
         Ok(None)

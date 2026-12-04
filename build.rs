@@ -27,10 +27,20 @@ const NATIVE_CACHE: &str = ".native-cache";
 
 /// Configure flags that decide what zlib becomes. The install prefix is not
 /// listed because it says *where* the result lands, not *what* it is.
-const ZLIB_OPTIONS: &[&str] = &["-DBUILD_SHARED_LIBS=OFF", "-DZLIB_BUILD_EXAMPLES=OFF"];
+const ZLIB_OPTIONS: &[&str] = &[
+    "-DZLIB_BUILD_SHARED=OFF",
+    "-DZLIB_BUILD_STATIC=ON",
+    "-DZLIB_BUILD_TESTING=OFF",
+];
 
 /// Configure flags that decide what liblzma becomes.
-const XZ_OPTIONS: &[&str] = &["-DBUILD_SHARED_LIBS=OFF"];
+const XZ_OPTIONS: &[&str] = &[
+    "-DBUILD_SHARED_LIBS=OFF",
+    "-DXZ_TOOL_XZ=OFF",
+    "-DXZ_TOOL_XZDEC=OFF",
+    "-DXZ_TOOL_LZMADEC=OFF",
+    "-DXZ_TOOL_LZMAINFO=OFF",
+];
 
 /// Configure flags that decide what libarchive becomes.
 ///
@@ -468,10 +478,8 @@ fn store(out: &Path, cache: &Path, libraries: [&Path; 3]) {
 
 /// The name `cargo:rustc-link-lib` needs for a library we just located.
 ///
-/// MSVC calls it `zlibstatic.lib` and GNU calls it `libz.a`, and the two
-/// toolchains want different link names — hard-coding `zlibstatic` is what
-/// made every Linux leg die with `cannot find -lzlibstatic` while Windows
-/// passed. Deriving the name from the file actually found keeps both honest.
+/// MSVC and Unix builds give zlib different names. Derive the link name
+/// from the installed static library.
 fn link_name(library: &Path) -> String {
     let name = library
         .file_name()
@@ -519,16 +527,10 @@ fn build_zlib(cmake: &str, manifest: &Path, out: &Path) -> PathBuf {
     let native = out.join("native");
 
     discard_stale_prefix(&build, &native);
-    configure(
-        cmake,
-        &source,
-        &build,
-        &[
-            "-DBUILD_SHARED_LIBS=OFF",
-            "-DZLIB_BUILD_EXAMPLES=OFF",
-            &prefix_flag(&native),
-        ],
-    );
+    let prefix = prefix_flag(&native);
+    let mut options = ZLIB_OPTIONS.to_vec();
+    options.push(&prefix);
+    configure(cmake, &source, &build, &options);
     // Built and installed as a pair rather than compiled straight from the
     // tree: `zconf.h` is *generated* during the build, so only installing
     // puts zlib.h and zconf.h side by side where libarchive can see them.
@@ -536,7 +538,7 @@ fn build_zlib(cmake: &str, manifest: &Path, out: &Path) -> PathBuf {
     build_all(cmake, &build, "zlib");
     install(cmake, &build, "zlib");
 
-    locate_in(&native, &["zlibstatic.lib", "libz.a"])
+    locate_in(&native, &["libzs.lib", "libz.a", "libzs.a"])
 }
 
 fn build_lzma(cmake: &str, manifest: &Path, out: &Path) -> PathBuf {
@@ -545,12 +547,10 @@ fn build_lzma(cmake: &str, manifest: &Path, out: &Path) -> PathBuf {
     let native = out.join("native");
 
     discard_stale_prefix(&build, &native);
-    configure(
-        cmake,
-        &source,
-        &build,
-        &["-DBUILD_SHARED_LIBS=OFF", &prefix_flag(&native)],
-    );
+    let prefix = prefix_flag(&native);
+    let mut options = XZ_OPTIONS.to_vec();
+    options.push(&prefix);
+    configure(cmake, &source, &build, &options);
     build_all(cmake, &build, "xz");
     install(cmake, &build, "xz");
 
@@ -898,7 +898,9 @@ fn build_ffmpeg(manifest: &Path, out: &Path) {
         )
     });
 
-    let build = out.join("ffmpeg-build");
+    // MSVC builds can leave empty dependency files. A fresh directory for
+    // each fingerprint keeps objects from older headers out of the cache.
+    let build = out.join(format!("ffmpeg-build-{fingerprint}"));
     fs::create_dir_all(&build).unwrap_or_else(|err| {
         panic!("could not create {}: {err}", build.display());
     });
@@ -1463,9 +1465,10 @@ fn build_ffmpeg_unix(manifest: &Path, out: &Path) {
     state.feed(c_toolchain_fingerprint().as_bytes());
     state.feed(if no_asm { "asm:off" } else { "asm:on" }.as_bytes());
     state.feed(nasm.as_deref().unwrap_or("nasm:none").as_bytes());
+    let fingerprint = format!("{:016x}", state.finish());
     let cache = manifest
         .join(NATIVE_CACHE)
-        .join(format!("{:016x}-ffmpeg", state.finish()));
+        .join(format!("{fingerprint}-ffmpeg"));
 
     let files: Vec<String> = FFMPEG_UNIX_LIBRARIES
         .iter()
@@ -1473,7 +1476,7 @@ fn build_ffmpeg_unix(manifest: &Path, out: &Path) {
         .collect();
     let names: Vec<&str> = files.iter().map(String::as_str).collect();
     if !ffmpeg_cache_usable(&cache, &names) {
-        let build = out.join("ffmpeg-build");
+        let build = out.join(format!("ffmpeg-build-{fingerprint}"));
         fs::create_dir_all(&build)
             .unwrap_or_else(|err| panic!("could not create {}: {err}", build.display()));
         let source = manifest.join("third_party").join("ffmpeg");

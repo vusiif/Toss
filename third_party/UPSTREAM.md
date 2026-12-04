@@ -9,10 +9,10 @@ belong in an adapter or upstream.
 
 | Library | Version | License | Role |
 |---|---|---|---|
-| [libarchive](https://www.libarchive.org/) | **3.8.9** | BSD-2-Clause-form primary notice (per-file exceptions listed in its COPYING) | archive reader and writer behind `ArchiveBackend` |
-| [zlib](https://zlib.net/) | **1.3.1** | zlib license (permissive) | Deflate, so ZIP entries can be read |
-| [xz / liblzma](https://tukaani.org/xz/) | **5.6.4** | **0BSD** for liblzma | LZMA / LZMA2, so 7z entries can be read and written |
-| [FFmpeg](https://ffmpeg.org/) | **9.0.2** | **LGPL-2.1-or-later** (GPL components *not* enabled, see below) | software HEVC decode + BGRA conversion behind the `media` feature |
+| [libarchive](https://www.libarchive.org/) | **3.8.11** | BSD-2-Clause-form primary notice (per-file exceptions listed in its COPYING) | archive reader and writer behind `ArchiveBackend` |
+| [zlib](https://zlib.net/) | **1.4** | zlib license (permissive) | Deflate, so ZIP entries can be read |
+| [xz / liblzma](https://tukaani.org/xz/) | **5.8.4** | **0BSD** for liblzma | LZMA / LZMA2, so 7z entries can be read and written |
+| [FFmpeg](https://ffmpeg.org/) | **9.1** | **LGPL-2.1-or-later** (GPL components *not* enabled, see below) | software HEVC decode + BGRA conversion behind the `media` feature |
 | [doxx](https://github.com/bgreenwell/doxx) | **0.1.4** | **MIT** | Terminal Word viewer adapted as internal crate (WORD_VIEWER.md §2) |
 
 The first three are permissive: static linking them into a single
@@ -30,10 +30,10 @@ tools, which Toss does not build.
 
 | | Source | SHA-256 of release tarball | Extracted |
 |---|---|---|---|
-| libarchive | `https://www.libarchive.org/downloads/libarchive-3.8.9.tar.xz` | `888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde` | 27,702,476 B / 1,683 files |
-| zlib | `https://zlib.net/fossils/zlib-1.3.1.tar.gz` | `9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23` | 4,390,808 B / 253 files |
-| xz | `https://tukaani.org/xz/xz-5.6.4.tar.gz` | `269e3f2e512cbd3314849982014dc199a7b2148cf5c91cedc6db629acdf5e09b` | 9,410,885 B / 605 files |
-| FFmpeg | `https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz` | `8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e` | 90,358,343 B / 10,399 files |
+| libarchive | `https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz` | `a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2` | 28,484,306 B / 1,796 files |
+| zlib | `https://zlib.net/zlib-1.4.tar.gz` | `02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584` | 3,613,567 B / 263 files |
+| xz | `https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz` | `0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9` | 11,947,792 B / 655 files |
+| FFmpeg | `https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz` | `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433` | 93,638,336 B / 11,025 files |
 | doxx | `https://crates.io/api/v1/crates/doxx/0.1.4/download` | `5eb8c750f34bb9a8756fea542618521e8cf0138681f50e9073abbd1a24f4ea6b` | See `third_party/doxx/ORIGIN.md` |
 
 Each tree is committed whole — the release tarball contents, not a pruned

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use doxx::DocumentElement;
 use doxx::document::FormattedRun;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::{Decoder, Reader};
+use quick_xml::{Reader, XmlVersion};
 
 pub(super) struct Chapter {
     pub title: Option<String>,
@@ -40,20 +40,20 @@ pub(super) fn read(
                 }
                 let local = tag.local_name();
                 match local.as_ref() {
-                    b"body" if !saw_body => {
+                    "body" if !saw_body => {
                         body = Some(depth);
                         saw_body = true;
                     }
-                    b"title" if !saw_body && title.value.is_empty() => title_depth = Some(depth),
+                    "title" if !saw_body && title.value.is_empty() => title_depth = Some(depth),
                     name if ignored(name) => skip = Some(depth),
                     _ if body.is_some() => {
-                        start_tag(&tag, reader.decoder(), &mut text, &mut elements, &mut image)?;
+                        start_tag(&tag, &mut text, &mut elements, &mut image)?;
                     }
                     _ => {}
                 }
             }
             Event::Empty(tag) if body.is_some() && skip.is_none() => {
-                start_tag(&tag, reader.decoder(), &mut text, &mut elements, &mut image)?;
+                start_tag(&tag, &mut text, &mut elements, &mut image)?;
             }
             Event::End(tag) => {
                 if skip == Some(depth) {
@@ -73,7 +73,7 @@ pub(super) fn read(
                 depth = depth.saturating_sub(1);
             }
             Event::Text(value) if skip.is_none() && (body.is_some() || title_depth.is_some()) => {
-                let value = value.xml_content().map_err(|err| err.to_string())?;
+                let value = value.xml_content(XmlVersion::default());
                 if title_depth.is_some() {
                     title.push(&value);
                 } else {
@@ -81,7 +81,7 @@ pub(super) fn read(
                 }
             }
             Event::CData(value) if skip.is_none() && body.is_some() => {
-                text.push(&value.decode().map_err(|err| err.to_string())?);
+                text.push(&value);
             }
             Event::GeneralRef(reference)
                 if skip.is_none() && (body.is_some() || title_depth.is_some()) =>
@@ -97,8 +97,8 @@ pub(super) fn read(
                 {
                     target.push(&character.to_string());
                 } else {
-                    let name = reference.decode().map_err(|err| err.to_string())?;
-                    if let Some(value) = named_entity(&name) {
+                    let name: &str = &reference;
+                    if let Some(value) = named_entity(name) {
                         target.push(value);
                     } else {
                         target.push(&format!("&{name};"));
@@ -123,32 +123,29 @@ pub(super) fn read(
 
 fn start_tag(
     tag: &BytesStart<'_>,
-    decoder: Decoder,
     text: &mut Text,
     elements: &mut Vec<DocumentElement>,
     image: &mut impl FnMut(&str) -> Option<PathBuf>,
 ) -> Result<(), String> {
     let local = tag.local_name();
     match local.as_ref() {
-        b"img" => {
+        "img" => {
             text.flush(elements);
             let mut description = String::new();
             let mut source = None;
             for attribute in tag.attributes() {
                 let attribute = attribute.map_err(|err| err.to_string())?;
                 match attribute.key.as_ref() {
-                    b"src" => {
+                    "src" => {
                         source = Some(
-                            attribute
-                                .decode_and_unescape_value(decoder)
+                            quick_xml::escape::unescape(&attribute.value)
                                 .map_err(|err| err.to_string())?
                                 .into_owned(),
                         )
                     }
-                    b"alt" => {
+                    "alt" => {
                         description = clean(
-                            &attribute
-                                .decode_and_unescape_value(decoder)
+                            &quick_xml::escape::unescape(&attribute.value)
                                 .map_err(|err| err.to_string())?,
                         )
                     }
@@ -163,45 +160,45 @@ fn start_tag(
                 image_path: source.as_deref().and_then(image),
             });
         }
-        b"br" => text.flush(elements),
+        "br" => text.flush(elements),
         name if is_block(name) => text.flush(elements),
         _ => {}
     }
     Ok(())
 }
 
-fn ignored(name: &[u8]) -> bool {
+fn ignored(name: &str) -> bool {
     matches!(
         name,
-        b"script" | b"style" | b"svg" | b"iframe" | b"math" | b"object" | b"template"
+        "script" | "style" | "svg" | "iframe" | "math" | "object" | "template"
     )
 }
 
-fn is_block(name: &[u8]) -> bool {
+fn is_block(name: &str) -> bool {
     matches!(
         name,
-        b"p" | b"div"
-            | b"section"
-            | b"article"
-            | b"header"
-            | b"footer"
-            | b"aside"
-            | b"h1"
-            | b"h2"
-            | b"h3"
-            | b"h4"
-            | b"h5"
-            | b"h6"
-            | b"blockquote"
-            | b"pre"
-            | b"li"
-            | b"dt"
-            | b"dd"
-            | b"tr"
-            | b"th"
-            | b"td"
-            | b"figcaption"
-            | b"hr"
+        "p" | "div"
+            | "section"
+            | "article"
+            | "header"
+            | "footer"
+            | "aside"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "blockquote"
+            | "pre"
+            | "li"
+            | "dt"
+            | "dd"
+            | "tr"
+            | "th"
+            | "td"
+            | "figcaption"
+            | "hr"
     )
 }
 
@@ -260,5 +257,28 @@ impl Text {
             });
         }
         self.space = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn img_src_preserves_literal_tab_and_unescapes_entities() {
+        let html =
+            br#"<html><body><img src="images/a&#38;b	c.png" alt="A &amp; B"/></body></html>"#;
+        let mut seen_src = None;
+        let chapter = read(html, 64, |src| {
+            seen_src = Some(src.to_string());
+            None
+        })
+        .unwrap();
+
+        assert_eq!(seen_src.as_deref(), Some("images/a&b\tc.png"));
+        assert!(matches!(
+            chapter.elements.as_slice(),
+            [DocumentElement::Image { description, .. }] if description == "A & B"
+        ));
     }
 }

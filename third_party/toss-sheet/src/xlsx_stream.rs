@@ -16,12 +16,11 @@ pub fn collect_styles<R: Read + Seek>(
     let mut reader = book.worksheet_cells_reader(name)?;
     let default = catalog.get(0);
     let mut count = 0;
-    while let Some(cell) = reader.next_cell()? {
+    while let Some((cell, index)) = reader.next_cell_with_style_id()? {
         count += 1;
         if count > MAX_CELLS || text_len(cell.get_value()) > MAX_TEXT {
             bail!("worksheet style pass exceeds cell budget");
         }
-        let index = reader.last_style_index().unwrap_or(0);
         if catalog.get(index) != default {
             styles.insert(cell.get_position(), index);
         }
@@ -78,13 +77,15 @@ pub fn load_formatted<R: Read + Seek>(
             .worksheet_cells_reader(name)
             .with_context(|| format!("cannot read worksheet {name}"))?;
         let mut visited = 0;
-        while let Some(cell) = reader.next_cell().context("cannot read worksheet cell")? {
+        while let Some((cell, style_index)) = reader
+            .next_cell_with_style_id()
+            .context("cannot read worksheet cell")?
+        {
             visited += 1;
             if visited > MAX_CELLS {
                 bail!("worksheet cell count budget exceeded");
             }
             if let Some(catalog) = catalog {
-                let style_index = reader.last_style_index().unwrap_or(0);
                 let c = catalog.get(style_index);
                 if c != catalog.get(0) {
                     colors.insert(cell.get_position(), style_index);
@@ -94,10 +95,13 @@ pub fn load_formatted<R: Read + Seek>(
             if let Some((formats, indices)) = numeric.as_mut()
                 && matches!(value, DataRef::Int(_) | DataRef::Float(_))
             {
-                let index = reader.last_style_index().unwrap_or(0);
                 indices.insert(
                     cell.get_position(),
-                    if formats.needs_index(index) { index } else { 0 },
+                    if formats.needs_index(style_index) {
+                        style_index
+                    } else {
+                        0
+                    },
                 );
             }
             if text_len(value) > MAX_TEXT {
@@ -118,7 +122,8 @@ pub fn load_formatted<R: Read + Seek>(
     if !ordered {
         values.sort_unstable_by_key(Cell::get_position);
     }
-    let values = Range::from_sparse(values);
+    let values = Range::from_sparse(values)
+        .context("worksheet occupied rectangle exceeds 4 million cell budget")?;
     let mut formulas = Vec::new();
     let mut ordered = true;
     let mut last = None;
@@ -134,13 +139,6 @@ pub fn load_formatted<R: Read + Seek>(
             visited += 1;
             if visited > MAX_CELLS {
                 bail!("worksheet formula cell count budget exceeded");
-            }
-            if let Some(catalog) = catalog {
-                let style_index = reader.last_style_index().unwrap_or(0);
-                let c = catalog.get(style_index);
-                if c != catalog.get(0) {
-                    colors.insert(cell.get_position(), style_index);
-                }
             }
             let value = cell.get_value();
             if value.len() > MAX_TEXT {
@@ -161,7 +159,9 @@ pub fn load_formatted<R: Read + Seek>(
     if !ordered {
         formulas.sort_unstable_by_key(Cell::get_position);
     }
-    Ok((values, Some(Range::from_sparse(formulas))))
+    let formulas = Range::from_sparse(formulas)
+        .context("worksheet occupied rectangle exceeds 4 million cell budget")?;
+    Ok((values, Some(formulas)))
 }
 
 #[cfg(test)]

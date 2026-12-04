@@ -167,6 +167,10 @@ impl App {
         Self::new(document, &opts)
     }
 
+    #[expect(
+        deprecated,
+        reason = "Preserve environment-based protocols in the fixed-size fallback"
+    )]
     fn new_image_picker() -> Picker {
         // Try to initialize picker from terminal query on Unix, use font size on Windows
         #[cfg(unix)]
@@ -174,11 +178,11 @@ impl App {
             p
         } else {
             // Fallback to manual font size
-            Picker::from_fontsize((8, 16))
+            Picker::from_fontsize((8, 16).into())
         };
 
         #[cfg(not(unix))]
-        let picker = Picker::from_fontsize((8, 16));
+        let picker = Picker::from_fontsize((8, 16).into());
 
         picker
     }
@@ -910,7 +914,10 @@ pub fn run_viewer(document: Document, options: &AppOptions) -> Result<()> {
     Ok(())
 }
 
-fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> {
+fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()>
+where
+    B::Error: Send + Sync + 'static,
+{
     loop {
         terminal.draw(|f| ui(f, app))?;
 
@@ -1050,7 +1057,7 @@ fn handle_action(app: &mut App, action: Action) -> bool {
 fn ui(f: &mut Frame, app: &mut App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(3)].as_ref())
+        .constraints([Constraint::Min(0), Constraint::Length(3)])
         .split(f.area());
 
     // Main content area
@@ -1257,7 +1264,7 @@ fn render_outline(f: &mut Frame, area: Rect, app: &mut App) {
 fn render_search(f: &mut Frame, area: Rect, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(3), Constraint::Min(0)].as_ref())
+        .constraints([Constraint::Length(3), Constraint::Min(0)])
         .split(area);
 
     // Search input

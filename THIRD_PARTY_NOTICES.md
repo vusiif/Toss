@@ -112,12 +112,12 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 ### Rust crates (Cargo.toml / Cargo.lock)
 
 - KindProbe 0.2.1 (GPL-3.0-or-later) is linked when `content-detection` is
-  enabled. Source is pinned to commit `9c2d858929a62c6aacc0f1ae0a541396d53f6cb1`
+  enabled. Source is pinned to commit `2233899a8a71c0ad14505cf7fe69d895bc444209`
   from <https://github.com/vusiif/KindProbe>.
 - WorDF 1.1.0 (GPL-3.0-or-later) provides DOC and DOCX preview when
   `word-pdf` is enabled on Windows or Linux. The library and its patched
   docxide-pdf renderer (Apache-2.0) are pinned to commit
-  `fe2a82e40d657b48ce91bfd9a26173110d6a0e36` from
+  `550fb3b929e7efcaf415027e7996597a6795df4e` from
   <https://github.com/vusiif/WorDF>. Toss uses the system fonts and leaves
   WorDF's optional bundled CJK font disabled.
 
@@ -128,7 +128,8 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 | `windows` (+ its `windows-*` transitive crates) | MIT OR Apache-2.0 | Win32 bindings, behind the `image`/`media` features | YES |
 | `proc-macro2`, `quote`, `syn`, `unicode-ident` | MIT OR Apache-2.0 (`unicode-ident` **also** carries the Unicode License v3 for its derived identifier data) | build-time only (`windows` crate codegen) | YES |
 
-The default dependency closure is deliberately 15 crates (`ARCHIVE_BACKEND.md` §55).
+The default Cargo feature set is empty. The full release build enables all
+features explicitly.
 
 ### Vendored Rust components (`third_party/doxx`, behind `word` feature)
 
@@ -138,17 +139,31 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 |---|---|---|---|---|
 | `doxx` | 0.1.4 (adapted) | MIT | Terminal document viewer & document model (`third_party/doxx`) | YES |
 | `docx-rs` | 0.4.18 | MIT | Word OpenXML parser | YES |
-| `ratatui` | 0.29 | MIT | Terminal UI framework for document viewer | YES |
-| `crossterm` | 0.27 | MIT | Terminal manipulation and event handling | YES |
-| `quick-xml` | 0.36 | MIT | Fast XML parser for document styling/properties | YES |
-| `image` | 0.25 | MIT OR Apache-2.0 | Pure-Rust image decoding (PNG, JPEG) for document images | YES |
-| `ratatui-image` | 8.0 | MIT | Terminal image widget rendering protocols | YES |
-| `viuer` | 0.7 | MIT | Terminal graphics protocol detection and dispatch | YES |
-| `zip` | 6.0 | MIT | Bounded ZIP reader for docx packages | YES |
+| `ratatui` | 0.30.2 | MIT | Terminal UI framework for document viewer | YES |
+| `crossterm` | 0.29.0 | MIT | Terminal manipulation and event handling | YES |
+| `quick-xml` | 0.36.2 | MIT | Fast XML parser for document styling/properties | YES |
+| `image` | 0.25.10 | MIT OR Apache-2.0 | Pure-Rust image decoding (PNG, JPEG) for document images | YES |
+| `ratatui-image` | 11.1.0 | MIT | Terminal image widget and graphics protocol detection | YES |
+| `xml-rs` | 0.8.29 (adapted) | MIT | XML parser used by docx-rs | YES |
+| `zip` | 0.6.6 | MIT | Bounded ZIP reader for docx packages | YES |
 | `tempfile` | 3 | MIT OR Apache-2.0 | RAII per-session temporary directory for image extraction | YES |
 | `regex`, `serde`, `serde_json`, `thiserror`, `anyhow`, `unicode-width`, `unicode-segmentation` | diverse | MIT OR Apache-2.0 | Support libraries for parsing, layout and error reporting | YES |
 
-When the `word` feature is disabled, none of these crates or their object codes are compiled or linked into the resulting binary.
+Toss also uses parts of the terminal and document stack through its EPUB,
+spreadsheet, and portable image features.
+
+### Spreadsheet and PDF components
+
+- The `spreadsheet` feature links the internal GPL-3.0-or-later
+  `toss-sheet` library and the vendored MIT-licensed Calamine 0.39.0.
+  Preserve the inherited MIT notices in
+  [toss-sheet/LICENSE-MIT](third_party/toss-sheet/LICENSE-MIT) and
+  [calamine/LICENSE-MIT.md](third_party/calamine/LICENSE-MIT.md).
+  The local Calamine changes are recorded in
+  [calamine/toss.patch](third_party/calamine/toss.patch).
+- The `pdf` feature links Hayro 0.9.0. Cargo records Hayro and its component
+  crates as Apache-2.0 OR MIT. The supplemental PDF data notices are in
+  [pdf-assets/LICENSE.txt](third_party/pdf-assets/LICENSE.txt).
 
 ### Vendored native libraries (`third_party/`, unmodified)
 
@@ -156,9 +171,9 @@ Provenance and tarball hashes: `third_party/UPSTREAM.md`.
 
 | Library | Version | Upstream license | Role | Compatible |
 |---|---|---|---|---|
-| libarchive | 3.8.9 | **BSD-2-Clause-form primary notice** (2 conditions: retain / reproduce in docs) with per-file exceptions documented in its `COPYING` (3-clause UC Regents for two files, public domain for one, CC0/OpenSSL/Apache-2.0 for the BLAKE2 files) | archive read/write behind `ArchiveBackend` | YES |
-| zlib | 1.3.1 | zlib license (permissive) | Deflate for ZIP entries | YES |
-| xz / liblzma | 5.6.4 | 0BSD (liblzma only; the xz *tools* are GPL and are not built) | LZMA/LZMA2 for 7z entries | YES |
+| libarchive | 3.8.11 | **BSD-2-Clause-form primary notice** (2 conditions: retain / reproduce in docs) with per-file exceptions documented in its `COPYING` (3-clause UC Regents for two files, public domain for one, CC0/OpenSSL/Apache-2.0 for the BLAKE2 files) | archive read/write behind `ArchiveBackend` | YES |
+| zlib | 1.4 | zlib license (permissive) | Deflate for ZIP entries | YES |
+| xz / liblzma | 5.8.4 | 0BSD (liblzma only; the xz *tools* are GPL and are not built) | LZMA/LZMA2 for 7z entries | YES |
 
 > Correction 2026-10-11 (bounded audit): the libarchive label used to
 > read "BSD-3-Clause"; the tree's own `third_party/libarchive/COPYING`
@@ -212,7 +227,7 @@ without overclaiming:
 
 | Item | Value |
 |---|---|
-| Version | 9.0.2 (verbatim release tarball, `third_party/ffmpeg/`) |
+| Version | 9.1 (verbatim release tarball, `third_party/ffmpeg/`) |
 | Upstream | FFmpeg project — licenses preserved upstream, tree never edited |
 | License of the built closure | **LGPL-2.1-or-later** — GPL components off, nonfree off (§2) |
 | Configure line (Windows) | lives in `build.rs` (`FFMPEG_OPTIONS`); capability = hevc decoder + matroska/mov demuxers + file protocol + swscale, from `--disable-everything` up |
