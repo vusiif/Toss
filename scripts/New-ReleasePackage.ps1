@@ -231,10 +231,15 @@ function Test-CredentialPath([string]$RelPath) {
 }
 
 function Get-LockedCrateRecords {
-    param([object[]]$Packages, [string[]]$Roots)
+    param([object[]]$Packages, [string[]]$Roots, [string]$NoticeRoot)
 
     $missing = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $indexPath = Join-Path $NoticeRoot 'index.json'
+    $noticeIndex = @{}
+    if (Test-Path -LiteralPath $indexPath -PathType Leaf) {
+        $noticeIndex = Get-Content -LiteralPath $indexPath -Raw | ConvertFrom-Json -AsHashtable
+    }
     $records = foreach ($pkg in $Packages) {
         $name = "$($pkg.Name)-$($pkg.Version)"
         if (-not $seen.Add($name)) {
@@ -247,8 +252,37 @@ function Get-LockedCrateRecords {
             continue
         }
         $licenses = @(Get-ChildItem -LiteralPath $dir -File | Where-Object Name -Match '^(?i)(LICENSE|COPYING)' | ForEach-Object Name | Sort-Object)
+        $supplemental = @()
         if ($licenses.Count -eq 0) {
-            Fail -Code $script:EXIT_INPUT -Message "locked crate $($pkg.Name)@$($pkg.Version) carries no LICENSE/COPYING file"
+            $key = "$($pkg.Name)@$($pkg.Version)"
+            $entry = $noticeIndex[$key]
+            if (-not $entry -or $entry.source -cne $pkg.Source -or
+                $entry.checksum -cne $pkg.Checksum -or -not $entry.files) {
+                Fail -Code $script:EXIT_INPUT -Message "locked crate $key carries no LICENSE/COPYING file or verified upstream notice"
+            }
+            $fileNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            $supplemental = @(foreach ($notice in $entry.files) {
+                if ($notice.name -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]+$' -or
+                    $notice.sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+                    $notice.origin -notmatch '^https://[^\s]+$' -or
+                    $notice.kind -cnotin @('license-text', 'license-declaration') -or
+                    -not $fileNames.Add($notice.name)) {
+                    Fail -Code $script:EXIT_INPUT -Message "invalid upstream notice record for $key"
+                }
+                $textPath = Join-Path $NoticeRoot "$($notice.sha256).txt"
+                if (-not (Test-Path -LiteralPath $textPath -PathType Leaf) -or
+                    (Test-ReparseHierarchy -Path $textPath -StopAt $NoticeRoot) -or
+                    (Get-Sha256Hex $textPath) -cne $notice.sha256) {
+                    Fail -Code $script:EXIT_INPUT -Message "upstream notice payload missing or changed for $key/$($notice.name)"
+                }
+                [pscustomobject]@{
+                    Path   = "licenses/crates/$name/$($notice.name)"
+                    File   = $textPath
+                    Sha256 = $notice.sha256
+                    Origin = $notice.origin
+                    Kind   = $notice.kind
+                }
+            })
         }
         [pscustomobject]@{
             Name = $pkg.Name
@@ -257,6 +291,7 @@ function Get-LockedCrateRecords {
             Dir = $name
             SourcePath = $dir
             LicenseFiles = $licenses
+            SupplementalLicenses = $supplemental
         }
     }
     if ($missing.Count -gt 0) {
@@ -496,6 +531,7 @@ foreach ($block in ($lockText -split '\[\[package\]\]')) {
     $nm = [regex]::Match($block, '(?m)^name = "([^"]+)"')
     $vm = [regex]::Match($block, '(?m)^version = "([^"]+)"')
     $sm = [regex]::Match($block, '(?m)^source = "([^"]+)"')
+    $cm = [regex]::Match($block, '(?m)^checksum = "([^"]+)"')
     if (-not $nm.Success -or -not $vm.Success) { continue }
     $name = $nm.Groups[1].Value
     $version = $vm.Groups[1].Value
@@ -508,7 +544,7 @@ foreach ($block in ($lockText -split '\[\[package\]\]')) {
         elseif ($source -notlike 'registry+*') {
             Fail -Code $script:EXIT_INPUT -Message "Cargo.lock package $name@$version has an unsupported or unpinned source ($source)"
         }
-        [void]$lockedPackages.Add([pscustomobject]@{ Name = $name; Version = $version; Source = $source })
+        [void]$lockedPackages.Add([pscustomobject]@{ Name = $name; Version = $version; Source = $source; Checksum = $cm.Groups[1].Value })
     }
     else {
         [void]$pathPackages.Add("$name@$version")
@@ -516,6 +552,7 @@ foreach ($block in ($lockText -split '\[\[package\]\]')) {
 }
 
 $crateRecords = @()
+$noticeRoot = Join-Path $RepoRoot 'scripts/release-licenses'
 if (-not $hasGitSources) {
     $cargoCache = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
     $regSrcRoot = Join-Path $cargoCache 'registry/src'
@@ -523,7 +560,7 @@ if (-not $hasGitSources) {
     if (Test-Path -LiteralPath $regSrcRoot) {
         $regRoots = @(Get-ChildItem -LiteralPath $regSrcRoot -Directory | ForEach-Object FullName)
     }
-    $crateRecords = @(Get-LockedCrateRecords -Packages $lockedPackages.ToArray() -Roots $regRoots)
+    $crateRecords = @(Get-LockedCrateRecords -Packages $lockedPackages.ToArray() -Roots $regRoots -NoticeRoot $noticeRoot)
 }
 
 # --- executable: real locked offline build or explicit provided input ------
@@ -635,7 +672,7 @@ try {
         if ($vendorResult.Exit -ne 0) {
             Fail -Code $script:EXIT_INPUT -Message "cargo vendor failed for locked sources: $($vendorResult.Err.Trim())"
         }
-        $crateRecords = @(Get-LockedCrateRecords -Packages $lockedPackages.ToArray() -Roots @($vendorDir))
+        $crateRecords = @(Get-LockedCrateRecords -Packages $lockedPackages.ToArray() -Roots @($vendorDir) -NoticeRoot $noticeRoot)
     }
     $pkgFiles = [ordered]@{}
     $exeTargetName = if ($IsWindows) { 'toss.exe' } else { 'toss' }
@@ -664,6 +701,11 @@ try {
             $dest = Join-Path $partialDir ("licenses\crates\{0}\{1}" -f $cr.Dir, $lic)
             [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest))
             Copy-Item -LiteralPath $licSrc -Destination $dest
+        }
+        foreach ($notice in $cr.SupplementalLicenses) {
+            $dest = Join-Path $partialDir $notice.Path
+            [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest))
+            Copy-Item -LiteralPath $notice.File -Destination $dest
         }
     }
 
@@ -749,6 +791,11 @@ been uploaded, published or conveyed anywhere. Verify it with:
 * ``source/`` - full source tree and the exact Cargo.lock crate sources
 * ``SOURCE_MANIFEST.sha256`` / ``MANIFEST.sha256`` / ``PROVENANCE.json``
 "@
+    $declarations = @($crateRecords | Where-Object { $_.SupplementalLicenses | Where-Object Kind -EQ 'license-declaration' })
+    if ($declarations.Count) {
+        $names = ($declarations | ForEach-Object Dir) -join ', '
+        $localDraftText += "`n`nUpstream license declarations without a separate license text: $names. Review these before distribution.`n"
+    }
     Write-Utf8NoBom -Path (Join-Path $partialDir 'LOCAL-DRAFT.md') -Text $localDraftText
 
     foreach ($rel in @($exeTargetName, 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE_MANIFEST.sha256', $srcZipName, $crateZipName, 'LOCAL-DRAFT.md')) {
@@ -795,6 +842,9 @@ been uploaded, published or conveyed anywhere. Verify it with:
                     source       = $_.Source
                     dir          = $_.Dir
                     license_files = @($_.LicenseFiles)
+                    supplemental_licenses = @($_.SupplementalLicenses | ForEach-Object {
+                        [ordered]@{ path = $_.Path; sha256 = $_.Sha256; origin = $_.Origin; kind = $_.Kind }
+                    })
                 }
             })
         artifacts     = @($artifactList)

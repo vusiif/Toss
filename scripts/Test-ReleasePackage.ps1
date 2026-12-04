@@ -363,6 +363,25 @@ function Test-ReleasePackageCore {
     if ($null -ne $prov) {
         foreach ($c in @($prov.crates)) {
             if ($c.name -and $c.version) { $expectedCrates[$c.dir] = @($c.license_files) }
+            if ($c.PSObject.Properties['supplemental_licenses']) {
+                foreach ($notice in @($c.supplemental_licenses)) {
+                    $prefix = "licenses/crates/$($c.dir)/"
+                    if (-not (Test-ZipEntryName $notice.path) -or
+                        -not $notice.path.StartsWith($prefix, [StringComparison]::Ordinal) -or
+                        $notice.path.Substring($prefix.Length) -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]+$' -or
+                        $notice.sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+                        $notice.origin -notmatch '^https://[^\s]+$' -or
+                        $notice.kind -cnotin @('license-text', 'license-declaration')) {
+                        [void]$reasons.Add("invalid supplemental notice provenance for $($c.dir)")
+                        continue
+                    }
+                    $noticePath = Join-Path $root $notice.path
+                    if (-not (Test-Path -LiteralPath $noticePath -PathType Leaf) -or
+                        (Get-Sha256Hex $noticePath) -cne $notice.sha256) {
+                        [void]$reasons.Add("supplemental notice missing or changed: $($notice.path)")
+                    }
+                }
+            }
         }
     }
     try {
@@ -803,6 +822,42 @@ fixture-git = { git = '$url', rev = '$revision' }
     }
     finally { $zip.Dispose() }
     Assert (-not (Test-Path -LiteralPath (Join-Path $package 'cargo-vendor'))) 'vendor staging is cleaned up'
+}
+
+Invoke-Test 'packager_checks_supplemental_notice' {
+    $repo = Join-Path $runRoot 'notice consumer'
+    New-FixtureRepo -Dir $repo
+    $cache = Join-Path $runRoot 'notice cache'
+    New-FixtureFile -Base $cache -Rel 'registry/src/fixture/unicode-ident-1.0.26/src/lib.rs' -Text "// registry fixture`n"
+    $content = "Fixture upstream notice`n"
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($content))).ToLowerInvariant()
+    $noticeRoot = 'scripts/release-licenses'
+    New-FixtureFile -Base $repo -Rel "$noticeRoot/$hash.txt" -Text $content
+    $index = @{
+        'unicode-ident@1.0.26' = @{
+            source = 'registry+https://github.com/rust-lang/crates.io-index'
+            checksum = '0' * 64
+            files = @(@{ name = 'LICENSE-MIT'; sha256 = $hash; kind = 'license-text'; origin = 'https://example.invalid/upstream/LICENSE-MIT' })
+        }
+    }
+    New-FixtureFile -Base $repo -Rel "$noticeRoot/index.json" -Text ($index | ConvertTo-Json -Depth 5)
+    $exe = Join-Path $runRoot 'notice exe\toss.exe'
+    New-FakeExe -Path $exe
+    $args = @('-RepoRoot', $repo, '-ExecutablePath', $exe, '-AllowDirty')
+    $previousCargoHome = $env:CARGO_HOME
+    try {
+        $env:CARGO_HOME = $cache
+        $result = Invoke-Packager -PackArgs ($args + @('-OutputName', 'notice-package'))
+        Assert-Exit -Got $result.Exit -Want 0 -Text $result.Text -What 'package verified notice'
+        $packaged = Join-Path $repo 'docs/release-work/packages/notice-package/licenses/crates/unicode-ident-1.0.26/LICENSE-MIT'
+        Assert ((Get-Sha256Hex $packaged) -ceq $hash) 'supplemental notice is packaged byte for byte'
+        New-FixtureFile -Base $repo -Rel "$noticeRoot/$hash.txt" -Text "unexpected content`n"
+        $result = Invoke-Packager -PackArgs ($args + @('-OutputName', 'changed-notice-package'))
+        Assert-Exit -Got $result.Exit -Want 3 -Text $result.Text -What 'reject changed notice'
+    }
+    finally {
+        $env:CARGO_HOME = $previousCargoHome
+    }
 }
 
 # T06: an existing output folder is never overwritten or deleted.
