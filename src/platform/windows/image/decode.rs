@@ -5,6 +5,7 @@
 //! becomes a question a pipeline can answer rather than one a person has to
 //! be asked.
 
+use std::mem::DropGuard;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
@@ -26,9 +27,16 @@ use crate::platform::raster::{Decoded, corrupt, pixel_buffer, pixel_layout};
 
 /// Decode `path` into 32-bit PBGRA, or say why it could not be done.
 pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
-    // Every WIC object is a COM object, so the apartment comes first, and it
-    // is released however this function ends.
-    let _apartment = Apartment::new()?;
+    // SAFETY: the reserved pointer is null, and the guard pairs every
+    // successful initialization with CoUninitialize on this thread.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+        .ok()
+        .map_err(platform)?;
+    let _apartment = DropGuard::new((), |()| {
+        // SAFETY: initialization succeeded, and this runs on the same thread
+        // after the WIC objects have been dropped.
+        unsafe { CoUninitialize() };
+    });
     let wide = wide_path(path)?;
 
     // SAFETY:
@@ -104,34 +112,6 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
             height,
             pixels,
         })
-    }
-}
-
-/// A COM apartment held for as long as the decode runs.
-///
-/// Tied to a value rather than to a code path so that an early `?` cannot
-/// leave it initialised — the same rule `Reader` and `Writer` follow over in
-/// the archive backend (§31).
-struct Apartment;
-
-impl Apartment {
-    fn new() -> Result<Self, TossError> {
-        // SAFETY: a null reserved pointer with apartment-threaded is the
-        // documented pair of arguments, and every call this returns `Ok`
-        // from is matched by the `CoUninitialize` in `Drop`.
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
-            .ok()
-            .map_err(platform)?;
-
-        Ok(Self)
-    }
-}
-
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        // SAFETY: exactly the initialisation `Apartment::new` performed, on
-        // this same thread, which is where COM requires it to be balanced.
-        unsafe { CoUninitialize() };
     }
 }
 

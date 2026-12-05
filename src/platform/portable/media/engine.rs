@@ -408,12 +408,7 @@ impl Engine {
 
         let position = state.position();
         let mut due: Option<Frame> = None;
-        while state
-            .video
-            .front()
-            .is_some_and(|frame| frame.pts <= position)
-        {
-            let frame = state.video.pop_front().expect("front was just seen");
+        while let Some(frame) = state.video.pop_front_if(|frame| frame.pts <= position) {
             if let Some(late) = due.replace(frame) {
                 state.recycle(late.pixels);
             }

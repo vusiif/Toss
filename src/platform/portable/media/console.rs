@@ -7,6 +7,7 @@
 //! the file simply plays to its end.
 
 use std::io::{IsTerminal, Write};
+use std::mem::DropGuard;
 use std::time::Duration;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -20,22 +21,6 @@ use super::engine::Engine;
 
 /// How often the end of playback is checked while waiting for a key.
 const POLL: Duration = Duration::from_millis(20);
-
-/// Puts the terminal back however playback ends.
-struct RawMode;
-
-impl RawMode {
-    fn enter() -> std::io::Result<Self> {
-        enable_raw_mode()?;
-        Ok(Self)
-    }
-}
-
-impl Drop for RawMode {
-    fn drop(&mut self) {
-        let _ = disable_raw_mode();
-    }
-}
 
 /// A status line. Raw mode turns off the terminal's own newline handling,
 /// so the carriage return is written out.
@@ -75,8 +60,10 @@ fn action(code: KeyCode, modifiers: KeyModifiers, kind: KeyEventKind) -> Option<
 /// Play `engine` to its end, or until the user stops it.
 pub(super) fn run(engine: &Engine) {
     let raw = if std::io::stdin().is_terminal() {
-        match RawMode::enter() {
-            Ok(raw) => Some(raw),
+        match enable_raw_mode() {
+            Ok(()) => Some(DropGuard::new((), |()| {
+                let _ = disable_raw_mode();
+            })),
             Err(err) => {
                 log::diagnostic(format_args!(
                     "Warning: {err}; playing to completion without keyboard controls"

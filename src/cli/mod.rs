@@ -10,6 +10,7 @@
 //! by definition — never on a path.
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::path::PathBuf;
 
 use crate::core::error::TossError;
@@ -265,14 +266,14 @@ Not every verb has an implementation yet; Toss reports which ones are missing.
 
 /// The full help text. Written to stdout for `--help` (§25).
 pub fn usage() -> String {
-    let mut text = String::from(USAGE_HEAD);
-
-    for verb in Verb::ALL {
-        text.push_str(&format!("  {:<8} {}\n", verb.as_str(), verb.description()));
-    }
-
-    text.push_str(USAGE_TAIL);
-    text
+    fmt::from_fn(|f| {
+        f.write_str(USAGE_HEAD)?;
+        for verb in Verb::ALL {
+            writeln!(f, "  {:<8} {}", verb.as_str(), verb.description())?;
+        }
+        f.write_str(USAGE_TAIL)
+    })
+    .to_string()
 }
 
 #[cfg(test)]

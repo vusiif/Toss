@@ -21,6 +21,7 @@ pub fn join(_: &Path, _: &Path) -> Result<(), TossError> {
 
 #[cfg(feature = "file-parts")]
 mod enabled {
+    use std::fmt::NumBuffer;
     use std::fs::{self, File, OpenOptions};
     use std::io::{self, BufWriter, Read, Write};
     use std::path::{Path, PathBuf};
@@ -31,6 +32,8 @@ mod enabled {
     use crate::platform::archive_fs::rename_no_replace;
 
     const MAX_PARTS: u64 = 10_000;
+    const PART_NUMBER_WIDTH: usize = 6;
+    const _: () = assert!(MAX_PARTS < 10_u64.pow(PART_NUMBER_WIDTH as u32));
     const MANIFEST_LIMIT: u64 = 768 * 1024;
     const MANIFEST_NAME: &str = "manifest.json";
     const VERSION: u32 = 1;
@@ -67,8 +70,10 @@ mod enabled {
             sha256: Vec::with_capacity(count),
         };
         let mut buffer = vec![0; 64 * 1024];
+        let prefix = staging.path().join("part-");
+        let mut path = PathBuf::new();
         for index in 0..count {
-            let path = part_path(staging.path(), index);
+            set_part_path(&mut path, &prefix, index);
             let file = File::create(&path).map_err(|err| TossError::from_io(&path, err))?;
             let expected = manifest.expected_len(index);
             let (written, digest) = sha256::copy((&mut input).take(expected), file, &mut buffer)
@@ -119,8 +124,10 @@ mod enabled {
         let mut output =
             File::create(&temporary).map_err(|err| TossError::from_io(destination, err))?;
         let mut buffer = vec![0; 64 * 1024];
+        let prefix = parent(manifest_path).join("part-");
+        let mut path = PathBuf::new();
         for (index, expected_hash) in manifest.sha256.iter().enumerate() {
-            let path = part_path(parent(manifest_path), index);
+            set_part_path(&mut path, &prefix, index);
             let mut file = open_regular(&path)?;
             let expected_len = manifest.expected_len(index);
             let (written, actual_hash) =
@@ -163,8 +170,32 @@ mod enabled {
         (count <= MAX_PARTS).then_some(count as usize)
     }
 
-    fn part_path(directory: &Path, index: usize) -> PathBuf {
-        directory.join(format!("part-{:06}", index + 1))
+    fn set_part_path(path: &mut PathBuf, prefix: &Path, index: usize) {
+        let mut buffer = NumBuffer::new();
+        let number = (index + 1).format_into(&mut buffer);
+        let mut suffix = [b'0'; PART_NUMBER_WIDTH];
+        let start = suffix.len() - number.len();
+        suffix[start..].copy_from_slice(number.as_bytes());
+
+        // The directory and separator are already in the prefix. Append the
+        // digits as text to avoid rebuilding verbatim Windows paths.
+        let path = path.as_mut_os_string();
+        path.clear();
+        path.push(prefix);
+        path.push(str::from_utf8(&suffix).expect("part numbers are ASCII"));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn reused_part_path_preserves_every_supported_name() {
+        let directory = Path::new(".");
+        let prefix = directory.join("part-");
+        let mut path = PathBuf::new();
+        for index in 0..MAX_PARTS as usize {
+            set_part_path(&mut path, &prefix, index);
+            let expected = directory.join(format!("part-{:06}", index + 1));
+            assert_eq!(path.as_os_str(), expected.as_os_str());
+        }
     }
 
     fn read_manifest(path: &Path) -> Result<Manifest, TossError> {

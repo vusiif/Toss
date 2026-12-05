@@ -7,6 +7,7 @@
 //! window; zoom and pan do not, and the controls printed say so.
 
 use std::io::{self, IsTerminal, Stdout};
+use std::mem::DropGuard;
 
 use image_codecs::{DynamicImage, RgbImage};
 use ratatui::Terminal;
@@ -36,27 +37,6 @@ pub(super) fn available() -> bool {
     io::stdout().is_terminal() && io::stdin().is_terminal()
 }
 
-/// Leaves the alternate screen and raw mode however the viewer ends.
-struct Screen;
-
-impl Screen {
-    fn enter() -> io::Result<Self> {
-        enable_raw_mode()?;
-        if let Err(err) = execute!(io::stdout(), EnterAlternateScreen) {
-            let _ = disable_raw_mode();
-            return Err(err);
-        }
-        Ok(Self)
-    }
-}
-
-impl Drop for Screen {
-    fn drop(&mut self) {
-        let _ = execute!(io::stdout(), LeaveAlternateScreen);
-        let _ = disable_raw_mode();
-    }
-}
-
 /// Show `view` in the terminal until the user closes it.
 pub(super) fn run(mut view: View) -> Result<(), TossError> {
     let failed = |err: io::Error| TossError::other(format!("terminal image viewer: {err}"));
@@ -67,7 +47,14 @@ pub(super) fn run(mut view: View) -> Result<(), TossError> {
     )]
     let picker =
         Picker::from_query_stdio().unwrap_or_else(|_| Picker::from_fontsize((8, 16).into()));
-    let _screen = Screen::enter().map_err(failed)?;
+    enable_raw_mode().map_err(failed)?;
+    let _raw_mode = DropGuard::new((), |()| {
+        let _ = disable_raw_mode();
+    });
+    execute!(io::stdout(), EnterAlternateScreen).map_err(failed)?;
+    let _screen = DropGuard::new((), |()| {
+        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+    });
     let mut terminal: Terminal<CrosstermBackend<Stdout>> =
         Terminal::new(CrosstermBackend::new(io::stdout())).map_err(failed)?;
     let mut protocol: StatefulProtocol = picker.new_resize_protocol(flatten(view.image()));
@@ -111,13 +98,17 @@ pub(super) fn run(mut view: View) -> Result<(), TossError> {
 
 /// Premultiplied BGRA composited over white, as the encoder wants RGB.
 fn flatten(image: &Decoded) -> DynamicImage {
-    let mut rgb = Vec::with_capacity(image.width as usize * image.height as usize * 3);
-    for bgra in image.pixels.as_chunks::<4>().0 {
-        let clear = 255 - u16::from(bgra[3]);
-        for c in [bgra[2], bgra[1], bgra[0]] {
-            rgb.push((u16::from(c) + clear).min(255) as u8);
-        }
-    }
+    let pixels = image.pixels.as_chunks::<4>().0;
+    let rgb = Vec::from_fn(pixels.len(), |index| {
+        let [blue, green, red, alpha] = pixels[index];
+        let clear = 255 - alpha;
+        [
+            red.saturating_add(clear),
+            green.saturating_add(clear),
+            blue.saturating_add(clear),
+        ]
+    })
+    .into_flattened();
     RgbImage::from_raw(image.width, image.height, rgb)
         .map(DynamicImage::ImageRgb8)
         .unwrap_or_else(|| DynamicImage::new_rgb8(1, 1))
@@ -131,11 +122,11 @@ mod tests {
     #[test]
     fn flattening_keeps_opaque_colour_and_whitens_transparency() {
         let image = Decoded {
-            width: 2,
+            width: 3,
             height: 1,
-            pixels: vec![10, 20, 30, 255, 0, 0, 0, 0],
+            pixels: vec![10, 20, 30, 255, 0, 0, 0, 0, 64, 32, 16, 128],
         };
         let rgb = flatten(&image).to_rgb8().into_raw();
-        assert_eq!(rgb, [30, 20, 10, 255, 255, 255]);
+        assert_eq!(rgb, [30, 20, 10, 255, 255, 255, 143, 159, 191]);
     }
 }

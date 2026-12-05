@@ -24,7 +24,8 @@ mod decoder;
 mod engine;
 mod window;
 
-use std::path::Path;
+use std::fmt::{self, Write as _};
+use std::path::{Display, Path};
 
 use crate::core::error::TossError;
 use crate::core::log;
@@ -72,7 +73,7 @@ pub fn play(path: &Path) -> Result<(), TossError> {
                 &window::CONTROLS,
             ));
             let engine = Engine::start(decoder, sound.into_output());
-            window::run(engine, title_of(path), picture)
+            window::run(engine, title_of(path).to_string(), picture)
         }
         // A film with no display but a speaker: its sound track.
         (Some(_), Err(reason), Ok(output)) => {
@@ -130,21 +131,21 @@ impl Sound {
     }
 }
 
-fn title_of(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
+fn title_of(path: &Path) -> Display<'_> {
+    path.file_name().map_or(path, Path::new).display()
 }
 
 /// `1:02:03` or `2:03`, rounded down to the second.
-fn clock(position: i64) -> String {
+fn clock(position: i64) -> impl fmt::Display {
     let seconds = position.max(0) / SECOND;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
+    fmt::from_fn(move |f| {
+        if hours > 0 {
+            write!(f, "{hours}:{minutes:02}:{seconds:02}")
+        } else {
+            write!(f, "{minutes}:{seconds:02}")
+        }
+    })
 }
 
 /// The console companion of the video window: what is playing, what is
@@ -158,26 +159,24 @@ fn summary(
     controls: &[(&str, &str)],
 ) -> String {
     let mut text = String::from("Toss — Media Player\n\n");
-    let mut field = |label: &str, value: String| {
-        text.push_str(&format!("{label:<12}{value}\n"));
+    let mut field = |label: &str, value: fmt::Arguments<'_>| {
+        writeln!(text, "{label:<12}{value}").expect("writing to a String cannot fail");
     };
-    field("File", title_of(path));
+    field("File", format_args!("{}", title_of(path)));
     if let Some((width, height)) = picture {
-        field("Video", format!("{width} × {height}"));
+        field("Video", format_args!("{width} × {height}"));
     }
-    field(
-        "Sound",
-        match sound {
-            Sound::Playing(_) => "yes".to_owned(),
-            Sound::Unavailable(reason) => format!("silent — {reason}"),
-            Sound::Absent if info.skipped_audio => {
-                "silent — in a format this build does not decode".to_owned()
-            }
-            Sound::Absent => "none".to_owned(),
-        },
-    );
+    let sound_status = fmt::from_fn(|f| match sound {
+        Sound::Playing(_) => f.write_str("yes"),
+        Sound::Unavailable(reason) => write!(f, "silent — {reason}"),
+        Sound::Absent if info.skipped_audio => {
+            f.write_str("silent — in a format this build does not decode")
+        }
+        Sound::Absent => f.write_str("none"),
+    });
+    field("Sound", format_args!("{sound_status}"));
     if let Some(duration) = info.duration {
-        field("Duration", clock(duration));
+        field("Duration", format_args!("{}", clock(duration)));
     }
 
     text.push_str("\nControls\n");
@@ -187,7 +186,7 @@ fn summary(
         if silent && *action == "Volume" {
             continue;
         }
-        text.push_str(&format!("  {key:<12}{action}\n"));
+        writeln!(text, "  {key:<12}{action}").expect("writing to a String cannot fail");
     }
     text
 }
@@ -209,11 +208,11 @@ mod tests {
 
     #[test]
     fn durations_read_like_a_clock() {
-        assert_eq!(clock(0), "0:00");
-        assert_eq!(clock(SECOND - 1), "0:00");
-        assert_eq!(clock(125 * SECOND), "2:05");
-        assert_eq!(clock(3723 * SECOND), "1:02:03");
-        assert_eq!(clock(-5), "0:00");
+        assert_eq!(clock(0).to_string(), "0:00");
+        assert_eq!(clock(SECOND - 1).to_string(), "0:00");
+        assert_eq!(clock(125 * SECOND).to_string(), "2:05");
+        assert_eq!(clock(3723 * SECOND).to_string(), "1:02:03");
+        assert_eq!(clock(-5).to_string(), "0:00");
     }
 
     #[test]

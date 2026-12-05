@@ -7,6 +7,7 @@
 //! both hand their pixels over in this one shape and obey these limits, so
 //! the two cannot drift apart on what Toss accepts or what it says.
 
+use std::fmt::{self, Display, Write as _};
 use std::path::{Path, PathBuf};
 
 use crate::core::error::TossError;
@@ -106,23 +107,15 @@ pub(crate) fn summary_with(
     bytes: Option<u64>,
     controls: &[(&str, &str)],
 ) -> String {
-    let facts = facts(path, image, bytes);
-
-    let mut text = String::new();
-    text.push_str("Toss — Image Viewer\n\n");
-
-    let mut field = |label: &str, value: String| {
-        text.push_str(&format!("{label:<12}{value}\n"));
-    };
-
-    field("File", facts.file);
-    field("Format", facts.format.to_owned());
-    field("Dimensions", facts.dimensions);
-    field("Size", facts.size);
+    let mut text = String::from("Toss — Image Viewer\n\n");
+    write_field(&mut text, "File", picture_name(path));
+    write_field(&mut text, "Format", format_name(path));
+    write_field(&mut text, "Dimensions", dimensions(image));
+    write_field(&mut text, "Size", image_size(bytes));
 
     text.push_str("\nControls\n");
     for (key, action) in controls {
-        text.push_str(&format!("  {key:<12}{action}\n"));
+        writeln!(text, "  {key:<12}{action}").expect("formatting controls into a String");
     }
 
     text
@@ -134,11 +127,12 @@ pub(crate) fn summary_with(
 /// the console is append-only by choice (§12): no rewriting, no clearing, no
 /// status line.
 pub(crate) fn announce(path: &Path, image: &Decoded, bytes: Option<u64>) -> String {
-    let facts = facts(path, image, bytes);
-
     format!(
         "→ {} ({}, {}, {})",
-        facts.file, facts.format, facts.dimensions, facts.size
+        picture_name(path),
+        format_name(path),
+        dimensions(image),
+        image_size(bytes)
     )
 }
 
@@ -154,28 +148,23 @@ pub(crate) fn pdf_summary(path: &Path, pages: usize, window: bool) -> String {
     format!("{} — PDF, {pages} pages\n{controls}", path.display())
 }
 
-/// The four fields, computed once so the header and every step line cannot
-/// drift apart.
-struct Facts {
-    file: String,
-    format: &'static str,
-    dimensions: String,
-    size: String,
+fn write_field(text: &mut String, label: &str, value: impl Display) {
+    writeln!(text, "{label:<12}{value}").expect("formatting image summary into a String");
 }
 
-fn facts(path: &Path, image: &Decoded, bytes: Option<u64>) -> Facts {
-    Facts {
-        file: path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string()),
-        format: format_name(path),
-        dimensions: format!("{} × {}", image.width, image.height),
-        size: match bytes {
-            Some(bytes) => info::human_size(bytes),
-            None => "unknown".to_owned(),
-        },
-    }
+fn picture_name(path: &Path) -> std::path::Display<'_> {
+    path.file_name().map_or(path, Path::new).display()
+}
+
+fn dimensions(image: &Decoded) -> impl Display {
+    fmt::from_fn(|f| write!(f, "{} × {}", image.width, image.height))
+}
+
+fn image_size(bytes: Option<u64>) -> impl Display {
+    fmt::from_fn(move |f| match bytes {
+        Some(bytes) => info::human_size(bytes).fmt(f),
+        None => f.write_str("unknown"),
+    })
 }
 
 /// The display name for the extension that identified this file as an image.
@@ -184,15 +173,11 @@ fn facts(path: &Path, image: &Decoded, bytes: Option<u64>) -> Facts {
 /// already decided the file *is* an image from this extension, so naming the
 /// format from it is reporting a decision, not repeating one.
 pub(crate) fn format_name(path: &Path) -> &'static str {
-    let Some(extension) = path.extension() else {
-        return "(none)";
-    };
-
-    match extension.to_string_lossy().to_ascii_lowercase().as_str() {
-        "jpg" | "jpeg" => "JPEG",
-        "png" => "PNG",
-        "bmp" => "BMP",
-        "gif" => "GIF",
+    match path.extension() {
+        Some(ext) if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") => "JPEG",
+        Some(ext) if ext.eq_ignore_ascii_case("png") => "PNG",
+        Some(ext) if ext.eq_ignore_ascii_case("bmp") => "BMP",
+        Some(ext) if ext.eq_ignore_ascii_case("gif") => "GIF",
         _ => "(none)",
     }
 }

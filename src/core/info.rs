@@ -9,78 +9,62 @@
 //! modified time. The detected type is supplied by the caller, because
 //! classification belongs to `detection/` and must not be duplicated here.
 
-use std::path::{Path, PathBuf};
+use std::fmt::{self, Display};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What is known about one path, gathered without touching file contents.
 #[derive(Debug)]
-pub struct Facts {
-    filename: String,
-    path: PathBuf,
+pub struct Facts<'a> {
+    path: &'a Path,
     size: Option<u64>,
     is_dir: bool,
-    extension: Option<String>,
     modified: Option<SystemTime>,
 }
 
-impl Facts {
+impl Facts<'_> {
     /// Render the report as it appears on stdout (§25).
     ///
     /// `detected` is the type classification produced elsewhere — this module
     /// only knows how to describe a path, not how to identify one.
     pub fn render(&self, detected: &str) -> String {
-        let mut text = String::new();
-
-        push(&mut text, "Filename", &self.filename);
-        push(&mut text, "Path", &self.path.display().to_string());
-        push(&mut text, "Size", &self.size_line());
-        push(
-            &mut text,
-            "Extension",
-            self.extension.as_deref().unwrap_or("(none)"),
-        );
-        push(&mut text, "Detected type", detected);
-        push(&mut text, "Modified time", &format_time(self.modified));
-
-        text
+        fmt::from_fn(move |f| {
+            let name = self.path.file_name().map_or(self.path, Path::new);
+            let extension = self.path.extension().map_or(Path::new("(none)"), Path::new);
+            field(f, "Filename", name.display())?;
+            field(f, "Path", self.path.display())?;
+            field(f, "Size", self.size_line())?;
+            field(f, "Extension", extension.display())?;
+            field(f, "Detected type", detected)?;
+            field(f, "Modified time", format_time(self.modified))
+        })
+        .to_string()
     }
 
-    fn size_line(&self) -> String {
-        if self.is_dir {
-            // The filesystem's own size for a directory entry says nothing
-            // useful, so report what it is rather than invent a number.
-            return "(directory)".to_owned();
-        }
-
-        match self.size {
-            Some(bytes) => human_size(bytes),
-            None => "unknown".to_owned(),
-        }
+    fn size_line(&self) -> impl Display + '_ {
+        fmt::from_fn(|f| match (self.is_dir, self.size) {
+            (true, _) => f.write_str("(directory)"),
+            (false, Some(bytes)) => human_size(bytes).fmt(f),
+            (false, None) => f.write_str("unknown"),
+        })
     }
 }
 
 /// Describe `path` using metadata only. Never fails: a path whose metadata
 /// cannot be read still reports the facts that come from the name itself.
-pub fn gather(path: &Path) -> Facts {
+pub fn gather(path: &Path) -> Facts<'_> {
     let metadata = std::fs::metadata(path).ok();
 
     Facts {
-        filename: path
-            .file_name()
-            .map(|name| Path::new(name).display().to_string())
-            .unwrap_or_else(|| path.display().to_string()),
-        path: path.to_path_buf(),
+        path,
         size: metadata.as_ref().map(|meta| meta.len()),
         is_dir: metadata.as_ref().is_some_and(|meta| meta.is_dir()),
-        extension: path
-            .extension()
-            .map(|ext| ext.to_string_lossy().into_owned()),
         modified: metadata.as_ref().and_then(|meta| meta.modified().ok()),
     }
 }
 
-fn push(text: &mut String, label: &str, value: &str) {
-    text.push_str(&format!("{label:<13}: {value}\n"));
+fn field(f: &mut fmt::Formatter<'_>, label: &str, value: impl Display) -> fmt::Result {
+    writeln!(f, "{label:<13}: {value}")
 }
 
 /// Render an exact byte count alongside a readable unit.
@@ -96,42 +80,44 @@ fn push(text: &mut String, label: &str, value: &str) {
 /// float here would link Rust's entire float-to-decimal machinery into the
 /// binary for one display line — measured at 22,528 bytes, and §2 ranks
 /// binary size above feature count.
-pub fn human_size(bytes: u64) -> String {
+pub fn human_size(bytes: u64) -> impl Display {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
 
-    if bytes < 1024 {
-        return format!("{bytes} bytes");
-    }
+    fmt::from_fn(move |f| {
+        if bytes < 1024 {
+            return write!(f, "{bytes} bytes");
+        }
 
-    let mut unit = 0;
-    let mut probe = bytes;
-    while probe >= 1024 && unit < UNITS.len() - 1 {
-        probe /= 1024;
-        unit += 1;
-    }
+        let mut unit = 0;
+        let mut probe = bytes;
+        while probe >= 1024 && unit < UNITS.len() - 1 {
+            probe /= 1024;
+            unit += 1;
+        }
 
-    // The remainder is always smaller than the divisor, so multiplying it by
-    // ten cannot overflow.
-    let divisor = 1024u64.pow(unit as u32);
-    let whole = bytes / divisor;
-    let tenths = (bytes % divisor) * 10 / divisor;
+        // The remainder is always smaller than the divisor, so multiplying it
+        // by ten cannot overflow.
+        let divisor = 1024u64.pow(unit as u32);
+        let whole = bytes / divisor;
+        let tenths = (bytes % divisor) * 10 / divisor;
 
-    format!("{bytes} bytes ({whole}.{tenths} {})", UNITS[unit])
+        write!(f, "{bytes} bytes ({whole}.{tenths} {})", UNITS[unit])
+    })
 }
 
-fn format_time(time: Option<SystemTime>) -> String {
-    let Some(time) = time else {
-        return "unknown".to_owned();
-    };
+fn format_time(time: Option<SystemTime>) -> impl Display {
+    fmt::from_fn(move |f| {
+        let Some(time) = time else {
+            return f.write_str("unknown");
+        };
 
-    // No timezone database and no dependency for one, so the report states
-    // UTC plainly rather than implying a local time it did not compute.
-    let seconds = match time.duration_since(UNIX_EPOCH) {
-        Ok(elapsed) => elapsed.as_secs() as i64,
-        Err(before_epoch) => -(before_epoch.duration().as_secs() as i64),
-    };
-
-    format_utc(seconds)
+        // Use UTC directly without a timezone database.
+        let seconds = match time.duration_since(UNIX_EPOCH) {
+            Ok(elapsed) => elapsed.as_secs() as i64,
+            Err(before_epoch) => -(before_epoch.duration().as_secs() as i64),
+        };
+        format_utc(seconds).fmt(f)
+    })
 }
 
 /// Format Unix seconds as `YYYY-MM-DD HH:MM:SS UTC`.
@@ -139,7 +125,7 @@ fn format_time(time: Option<SystemTime>) -> String {
 /// The civil-date conversion is Howard Hinnant's algorithm: integer
 /// arithmetic only, correct either side of the epoch, and far too small to
 /// justify a date library for a single report line.
-fn format_utc(seconds: i64) -> String {
+fn format_utc(seconds: i64) -> impl Display {
     let days = seconds.div_euclid(86_400);
     let seconds_of_day = seconds.rem_euclid(86_400);
 
@@ -161,7 +147,12 @@ fn format_utc(seconds: i64) -> String {
     let minute = (seconds_of_day % 3600) / 60;
     let second = seconds_of_day % 60;
 
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+    fmt::from_fn(move |f| {
+        write!(
+            f,
+            "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC"
+        )
+    })
 }
 
 #[cfg(test)]
@@ -242,32 +233,35 @@ mod tests {
 
     #[test]
     fn timestamps_format_as_readable_utc_dates() {
-        assert_eq!(format_utc(0), "1970-01-01 00:00:00 UTC");
-        assert_eq!(format_utc(86_400), "1970-01-02 00:00:00 UTC");
+        assert_eq!(format_utc(0).to_string(), "1970-01-01 00:00:00 UTC");
+        assert_eq!(format_utc(86_400).to_string(), "1970-01-02 00:00:00 UTC");
         // A widely used reference point: 1000000000 is 2001-09-09 01:46:40 UTC.
-        assert_eq!(format_utc(1_000_000_000), "2001-09-09 01:46:40 UTC");
+        assert_eq!(
+            format_utc(1_000_000_000).to_string(),
+            "2001-09-09 01:46:40 UTC"
+        );
     }
 
     #[test]
     fn timestamps_before_the_epoch_are_still_readable() {
-        assert_eq!(format_utc(-1), "1969-12-31 23:59:59 UTC");
-        assert_eq!(format_utc(-86_400), "1969-12-31 00:00:00 UTC");
+        assert_eq!(format_utc(-1).to_string(), "1969-12-31 23:59:59 UTC");
+        assert_eq!(format_utc(-86_400).to_string(), "1969-12-31 00:00:00 UTC");
     }
 
     #[test]
     fn sizes_stay_exact_in_bytes_and_gain_a_readable_unit_above_one_kibibyte() {
-        assert_eq!(human_size(0), "0 bytes");
-        assert_eq!(human_size(1023), "1023 bytes");
-        assert_eq!(human_size(1024), "1024 bytes (1.0 KiB)");
-        assert_eq!(human_size(1536), "1536 bytes (1.5 KiB)");
-        assert_eq!(human_size(1_048_576), "1048576 bytes (1.0 MiB)");
+        assert_eq!(human_size(0).to_string(), "0 bytes");
+        assert_eq!(human_size(1023).to_string(), "1023 bytes");
+        assert_eq!(human_size(1024).to_string(), "1024 bytes (1.0 KiB)");
+        assert_eq!(human_size(1536).to_string(), "1536 bytes (1.5 KiB)");
+        assert_eq!(human_size(1_048_576).to_string(), "1048576 bytes (1.0 MiB)");
     }
 
     #[test]
     fn the_largest_possible_size_is_still_reported_without_overflowing() {
         // The tenths calculation multiplies a remainder by ten; this is the
         // input that would break it if that were done carelessly.
-        let report = human_size(u64::MAX);
+        let report = human_size(u64::MAX).to_string();
 
         assert!(report.contains("TiB"), "{report}");
         assert!(report.contains("18446744073709551615"), "{report}");

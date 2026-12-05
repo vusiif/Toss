@@ -79,7 +79,7 @@ fn auto_and_view_read_epub_2_and_3_in_spine_order() {
             &path,
             version,
             "OPS/package.opf",
-            "First <em>marker</em> &amp; text&nbsp;正文",
+            "First <em>marker</em> &amp; text&nbsp;正文&#x1F642;&#32;&#x2003;end &custom;",
             false,
         );
         let initial = fs::read(&path).unwrap();
@@ -87,7 +87,10 @@ fn auto_and_view_read_epub_2_and_3_in_spine_order() {
         assert!(auto.status.success(), "{auto:?}");
         assert!(auto.stderr.is_empty(), "{auto:?}");
         let output = String::from_utf8(auto.stdout).unwrap();
-        assert!(output.contains("First marker & text 正文"), "{output}");
+        assert!(
+            output.contains("First marker & text 正文🙂 end &custom;"),
+            "{output}"
+        );
         assert!(output.find("First Chapter").unwrap() < output.find("Later Chapter").unwrap());
         assert!(
             !output.contains("unused-") && !output.contains('\u{1b}'),

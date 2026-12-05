@@ -11,6 +11,7 @@
 
 use std::ffi::CStr;
 use std::io::Read;
+use std::mem::DropGuard;
 use std::os::raw::{c_long, c_uint};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
@@ -155,20 +156,29 @@ impl Writer {
         is_dir: bool,
         modified: Option<(i64, c_long)>,
     ) -> Result<(), ArchiveError> {
-        let entry = PendingEntry::new()?;
-        set_entry_name(&entry, relative)?;
+        // SAFETY: libarchive returns null or a newly owned entry handle.
+        let entry = unsafe { raw::archive_entry_new() };
+        let entry = NonNull::new(entry).ok_or_else(|| {
+            ArchiveError::BackendFailure("archive_entry_new returned null".into())
+        })?;
+        let entry = DropGuard::new(entry, |entry| {
+            // SAFETY: this guard owns the handle returned by archive_entry_new.
+            unsafe { raw::archive_entry_free(entry.as_ptr()) };
+        });
+        let entry_ptr = entry.as_ptr();
         let filetype = if is_dir { raw::AE_IFDIR } else { raw::AE_IFREG };
 
-        // SAFETY: `self.inner` and `entry.raw` are both live; the writer does
-        // not take ownership of the entry, so `PendingEntry` still frees it.
+        // SAFETY: the writer and entry are live. Libarchive borrows the
+        // entry for these calls, and the guard frees it on every exit.
         unsafe {
-            raw::archive_entry_set_size(entry.raw, size.unwrap_or(0) as i64);
-            raw::archive_entry_set_filetype(entry.raw, filetype as c_uint);
+            set_entry_name(entry_ptr, relative)?;
+            raw::archive_entry_set_size(entry_ptr, size.unwrap_or(0) as i64);
+            raw::archive_entry_set_filetype(entry_ptr, filetype as c_uint);
             if let Some((seconds, nanos)) = modified {
-                raw::archive_entry_set_mtime(entry.raw, seconds, nanos);
+                raw::archive_entry_set_mtime(entry_ptr, seconds, nanos);
             }
 
-            let code = raw::archive_write_header(self.inner.as_ptr(), entry.raw);
+            let code = raw::archive_write_header(self.inner.as_ptr(), entry_ptr);
             if code < 0 {
                 return Err(self.write_failure(code, "write header"));
             }
@@ -212,37 +222,6 @@ impl Drop for Writer {
     }
 }
 
-/// An entry being described, freed whether or not its header was accepted.
-///
-/// `archive_write_header` does not take ownership, so without this the entry
-/// would leak on exactly the path §31 exists to make safe.
-struct PendingEntry {
-    raw: *mut raw::ArchiveEntry,
-}
-
-impl PendingEntry {
-    fn new() -> Result<Self, ArchiveError> {
-        // SAFETY: `archive_entry_new` returns null or a handle only
-        // `archive_entry_free` may take.
-        let entry = unsafe { raw::archive_entry_new() };
-        let raw = NonNull::new(entry)
-            .ok_or_else(|| ArchiveError::BackendFailure("archive_entry_new returned null".into()))?
-            .as_ptr();
-
-        Ok(Self { raw })
-    }
-}
-
-impl Drop for PendingEntry {
-    fn drop(&mut self) {
-        // SAFETY: `raw` came from `archive_entry_new` and this type owns it
-        // exactly once; the writer borrowed it only for `archive_write_header`.
-        unsafe {
-            raw::archive_entry_free(self.raw);
-        }
-    }
-}
-
 /// Give libarchive the member name, in the form it will not re-interpret on
 /// the way into the archive.
 ///
@@ -257,7 +236,11 @@ impl Drop for PendingEntry {
 /// prevent; passing wide characters takes that conversion out of the locale's
 /// hands. A name holding an interior NUL has no C-string form at all, so it
 /// is refused rather than written back truncated (§16, §23).
-fn set_entry_name(entry: &PendingEntry, path: &Path) -> Result<(), ArchiveError> {
+///
+/// # Safety
+///
+/// `entry` must be live and writable for the duration of this call.
+unsafe fn set_entry_name(entry: *mut raw::ArchiveEntry, path: &Path) -> Result<(), ArchiveError> {
     #[cfg(not(windows))]
     {
         use std::ffi::CString;
@@ -268,7 +251,7 @@ fn set_entry_name(entry: &PendingEntry, path: &Path) -> Result<(), ArchiveError>
 
         // SAFETY: `entry` is a live handle only `archive_entry_free` may take,
         // and `name` is NUL-terminated and outlives the call.
-        unsafe { raw::archive_entry_set_pathname(entry.raw, name.as_ptr()) };
+        unsafe { raw::archive_entry_set_pathname(entry, name.as_ptr()) };
         Ok(())
     }
 
@@ -287,7 +270,7 @@ fn set_entry_name(entry: &PendingEntry, path: &Path) -> Result<(), ArchiveError>
 
         // SAFETY: `entry` is a live handle only `archive_entry_free` may take,
         // and `wide` is NUL-terminated and outlives the call.
-        unsafe { raw::archive_entry_copy_pathname_w(entry.raw, wide.as_ptr()) };
+        unsafe { raw::archive_entry_copy_pathname_w(entry, wide.as_ptr()) };
         Ok(())
     }
 }

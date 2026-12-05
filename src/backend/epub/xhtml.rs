@@ -95,13 +95,15 @@ pub(super) fn read(
                     .resolve_char_ref()
                     .map_err(|err| err.to_string())?
                 {
-                    target.push(&character.to_string());
+                    target.push(character.encode_utf8(&mut [0; char::MAX_LEN_UTF8]));
                 } else {
                     let name: &str = &reference;
                     if let Some(value) = named_entity(name) {
                         target.push(value);
                     } else {
-                        target.push(&format!("&{name};"));
+                        target.push("&");
+                        target.push(name);
+                        target.push(";");
                     }
                 }
             }
