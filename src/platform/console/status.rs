@@ -1,4 +1,4 @@
-//! A single replaceable row on the terminal attached to a viewer.
+//! A single replaceable row on the terminal attached to a viewer or player.
 
 use std::io::{self, IsTerminal, Write};
 
@@ -6,19 +6,26 @@ use unicode_width::UnicodeWidthChar;
 
 const CLEAR_ROW: &str = "\r\x1b[2K";
 
-pub(crate) struct StatusLine {
+pub(crate) struct StatusLine<W: Write = io::Stdout> {
+    output: W,
     terminal: native::Terminal,
     visible: bool,
 }
 
-impl StatusLine {
+#[cfg(feature = "image")]
+impl StatusLine<io::Stdout> {
     pub(crate) fn open() -> Option<Self> {
-        if !io::stdout().is_terminal() {
-            return None;
-        }
-        let terminal = native::Terminal::open()?;
+        let output = io::stdout();
+        let terminal = native::Terminal::open(&output)?;
+        Self::new(output, terminal)
+    }
+}
+
+impl<W: Write> StatusLine<W> {
+    fn new(output: W, terminal: native::Terminal) -> Option<Self> {
         terminal.columns()?;
         Some(Self {
+            output,
             terminal,
             visible: false,
         })
@@ -26,28 +33,65 @@ impl StatusLine {
 
     pub(crate) fn show(&mut self, message: &str) {
         if let Some(columns) = self.terminal.columns() {
-            let mut out = io::stdout().lock();
-            self.visible |= replace(&mut out, columns, message).is_ok();
+            self.visible |= replace(&mut self.output, columns, message).is_ok();
         }
     }
 
+    #[cfg(any(feature = "image", windows))]
     pub(crate) fn clear(&mut self) {
         if self.visible {
-            let mut out = io::stdout().lock();
-            let _ = out
+            let _ = self
+                .output
                 .write_all(CLEAR_ROW.as_bytes())
-                .and_then(|()| out.flush());
+                .and_then(|()| self.output.flush());
             self.visible = false;
         }
     }
 }
 
-impl Drop for StatusLine {
+impl<W: Write> Drop for StatusLine<W> {
     fn drop(&mut self) {
         if self.visible {
-            let mut out = io::stdout().lock();
-            let _ = out.write_all(b"\r\n").and_then(|()| out.flush());
+            let _ = self
+                .output
+                .write_all(b"\r\n")
+                .and_then(|()| self.output.flush());
         }
+    }
+}
+
+#[cfg(feature = "media")]
+pub(crate) struct PlaybackStatus(Option<StatusLine<io::Stderr>>);
+
+#[cfg(feature = "media")]
+impl PlaybackStatus {
+    pub(crate) fn open() -> Self {
+        let output = io::stderr();
+        Self(native::Terminal::open(&output).and_then(|terminal| StatusLine::new(output, terminal)))
+    }
+
+    pub(crate) fn show(&mut self, message: std::fmt::Arguments<'_>) {
+        match &mut self.0 {
+            Some(row) => match message.as_str() {
+                Some(text) => row.show(text),
+                None => row.show(&message.to_string()),
+            },
+            None if cfg!(windows) => eprintln!("{message}"),
+            None => {
+                // Portable playback has put the terminal in raw mode.
+                let mut output = io::stderr().lock();
+                let _ = write!(output, "{message}\r\n");
+                let _ = output.flush();
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn warn(&mut self, message: std::fmt::Arguments<'_>) {
+        if let Some(row) = &mut self.0 {
+            row.clear();
+        }
+        eprintln!("Warning: {message}");
     }
 }
 
@@ -70,6 +114,7 @@ fn replace(out: &mut impl Write, columns: u16, message: &str) -> io::Result<()> 
 
 #[cfg(windows)]
 mod native {
+    use super::IsTerminal;
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Console::{
@@ -84,16 +129,19 @@ mod native {
     }
 
     impl Terminal {
-        pub(super) fn open() -> Option<Self> {
-            let output = HANDLE(std::io::stdout().as_raw_handle());
+        pub(super) fn open(output: &(impl IsTerminal + AsRawHandle)) -> Option<Self> {
+            if !output.is_terminal() {
+                return None;
+            }
+            let output = HANDLE(output.as_raw_handle());
             let mut original = CONSOLE_MODE::default();
-            // SAFETY: The process owns stdout and `original` lives through the call.
+            // SAFETY: The process owns the output handle and `original` is writable.
             unsafe { GetConsoleMode(output, &mut original) }.ok()?;
             let requested = original | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
             let restore = if requested == original {
                 None
             } else {
-                // SAFETY: stdout was confirmed to be an output console handle.
+                // SAFETY: The handle was confirmed to be an output console.
                 unsafe { SetConsoleMode(output, requested) }.ok()?;
                 Some(original)
             };
@@ -120,11 +168,14 @@ mod native {
 
 #[cfg(not(windows))]
 mod native {
+    use super::IsTerminal;
+
     pub(super) struct Terminal;
 
     impl Terminal {
-        pub(super) fn open() -> Option<Self> {
-            (!std::env::var_os("TERM").is_some_and(|kind| kind == "dumb")).then_some(Self)
+        pub(super) fn open(output: &impl IsTerminal) -> Option<Self> {
+            (output.is_terminal() && !std::env::var_os("TERM").is_some_and(|kind| kind == "dumb"))
+                .then_some(Self)
         }
 
         pub(super) fn columns(&self) -> Option<u16> {

@@ -11,9 +11,6 @@ mod input;
 mod navigation;
 mod render;
 mod search;
-mod theme;
-
-use theme::{ColorScheme, Theme};
 
 /// Cached row data for lazy loading
 struct RowCache {
@@ -207,9 +204,7 @@ pub(crate) struct TuiState {
     copy_feedback: Option<(String, Instant)>, // Message and timestamp for copy feedback
     // Progress state
     progress: Option<ProgressInfo>, // Current operation progress
-    // Theme state
-    current_theme: Theme, // Current color theme
-    excel_colors: bool,   // Show workbook colors instead of monochrome cells.
+    excel_colors: bool,             // Show workbook colors instead of monochrome cells.
     original_colors_loaded: bool,
     // Config state
     config: crate::config::Config, // User configuration
@@ -278,7 +273,6 @@ impl TuiState {
             jump_input: String::new(),
             copy_feedback: None,
             progress: None,
-            current_theme: Self::parse_theme_name(&config.theme.default),
             excel_colors: false,
             original_colors_loaded: false,
             config: config.clone(),
@@ -290,18 +284,6 @@ impl TuiState {
         }
 
         Ok(state)
-    }
-
-    /// Parse theme name from config string
-    fn parse_theme_name(name: &str) -> Theme {
-        match name.to_lowercase().as_str() {
-            "dracula" => Theme::Dracula,
-            "solarized dark" | "solarizeddark" => Theme::SolarizedDark,
-            "solarized light" | "solarizedlight" => Theme::SolarizedLight,
-            "github dark" | "githubdark" => Theme::GitHubDark,
-            "nord" => Theme::Nord,
-            _ => Theme::Default, // Fallback to default for unknown themes
-        }
     }
 
     fn current_sheet_name(&self) -> &str {

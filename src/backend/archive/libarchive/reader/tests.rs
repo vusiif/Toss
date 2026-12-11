@@ -1,26 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
 
 use super::{Reader, live};
 use crate::backend::archive::types::ArchiveFormat;
-
-/// Serialises the tests that construct a `Reader`.
-///
-/// **Every test in this module must call [`exclusive`] first**, including
-/// those that never look at [`live`]. The counter is process-wide and
-/// `Reader::new` bumps it, so a `probe` test running alongside a cleanup
-/// test is enough for the latter to see a reader it did not create.
-///
-/// Rust runs tests on threads, which is why this failed on Linux and
-/// passed on Windows: the overlap is a matter of timing, and a
-/// timing-dependent assertion is no assertion at all.
-static GUARD: Mutex<()> = Mutex::new(());
-
-pub(super) fn exclusive() -> MutexGuard<'static, ()> {
-    GUARD
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 fn manifest(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
@@ -32,7 +13,6 @@ const NOT_AN_ARCHIVE: &str = "Cargo.toml";
 
 #[test]
 fn a_reader_is_released_after_a_successful_open() {
-    let _serial = exclusive();
     assert_eq!(live(), 0, "a previous test leaked a reader");
 
     {
@@ -50,7 +30,6 @@ fn a_reader_is_released_after_a_successful_open() {
 
 #[test]
 fn a_reader_is_released_after_a_failed_open() {
-    let _serial = exclusive();
     assert_eq!(live(), 0, "a previous test leaked a reader");
 
     {
@@ -78,7 +57,6 @@ fn a_reader_is_released_after_a_failed_open() {
 
 #[test]
 fn a_reader_refuses_a_path_it_cannot_open_without_panic() {
-    let _serial = exclusive();
     let mut reader = Reader::new().expect("libarchive allocates");
     reader.register(ArchiveFormat::Zip);
 
@@ -106,7 +84,6 @@ fn corpus(relative: &str) -> PathBuf {
 
 #[test]
 fn probe_identifies_every_container_v01_claims_to_read() {
-    let _serial = exclusive();
     // §18.1 names ZIP, 7z and the RAR family; RAR4 and RAR5 are one
     // format here even though libarchive reports two codes (§6).
     let cases = [
@@ -127,7 +104,6 @@ fn probe_identifies_every_container_v01_claims_to_read() {
 
 #[test]
 fn list_reports_every_member_with_a_usable_name() {
-    let _serial = exclusive();
     for name in [
         "valid/simple.zip",
         "valid/simple.7z",
@@ -148,7 +124,6 @@ fn list_reports_every_member_with_a_usable_name() {
 
 #[test]
 fn list_keeps_non_ascii_entry_names_intact() {
-    let _serial = exclusive();
     // The names are whatever the archive recorded; converting them
     // through `str` on the way out is exactly what must not happen (§22).
     let entries = Reader::list(&corpus("unicode/utf8-paths.zip")).expect("the archive lists");
@@ -166,7 +141,6 @@ fn list_keeps_non_ascii_entry_names_intact() {
 
 #[test]
 fn a_malformed_archive_is_reported_as_corrupt_rather_than_as_a_refusal() {
-    let _serial = exclusive();
     // §42: "recognised but invalid" is a different statement from
     // "unsupported", and routing must be able to tell them apart.
     for name in ["corrupt/malformed.zip", "corrupt/malformed.7z"] {
@@ -184,7 +158,6 @@ fn a_malformed_archive_is_reported_as_corrupt_rather_than_as_a_refusal() {
 
 #[test]
 fn a_file_that_is_not_an_archive_at_all_is_unsupported_not_corrupt() {
-    let _serial = exclusive();
     let err = Reader::probe(&manifest(NOT_AN_ARCHIVE)).expect_err("Cargo.toml is not an archive");
 
     assert!(
@@ -298,7 +271,6 @@ fn stored_zip(names: &[&str]) -> Vec<u8> {
 
 #[test]
 fn nested_members_without_directory_headers_share_the_prepared_parent() {
-    let _serial = exclusive();
     let scratch = Scratch::new("cached-parent");
     let archive = scratch.path().join("fixture.zip");
     let output_root = scratch.path().join("output");
@@ -321,7 +293,6 @@ fn nested_members_without_directory_headers_share_the_prepared_parent() {
 
 #[test]
 fn extraction_writes_every_member_the_archive_advertised() {
-    let _serial = exclusive();
     let scratch = Scratch::new("round-trip");
 
     let listed = Reader::list(&corpus("valid/simple.zip")).expect("lists");
@@ -353,7 +324,6 @@ fn extraction_writes_every_member_the_archive_advertised() {
 
 #[test]
 fn extracting_again_refuses_to_overwrite_what_is_already_there() {
-    let _serial = exclusive();
     let scratch = Scratch::new("conflict");
 
     Reader::extract(&request("valid/simple.zip", scratch.path()))
@@ -375,7 +345,6 @@ fn extracting_again_refuses_to_overwrite_what_is_already_there() {
 
 #[test]
 fn links_are_counted_rather_than_restored() {
-    let _serial = exclusive();
     let scratch = Scratch::new("symlink");
 
     let result = Reader::extract(&request("security/symlink.zip", scratch.path()))
@@ -402,7 +371,6 @@ fn links_are_counted_rather_than_restored() {
 
 #[test]
 fn a_member_that_climbs_out_of_the_output_root_never_reaches_the_filesystem() {
-    let _serial = exclusive();
     let scratch = Scratch::new("zip-slip");
 
     let hostile = stored_zip(&["../../toss-zip-slip-should-not-exist"]);
@@ -486,7 +454,6 @@ fn beside_output_root(case: &Path) -> Vec<PathBuf> {
 /// test for it (§29).
 #[test]
 fn the_whole_corpus_yields_a_defined_outcome() {
-    let _serial = exclusive();
     let mut checked = 0_usize;
 
     // Anything Toss claims to read must be identified as something other

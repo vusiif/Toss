@@ -1,6 +1,7 @@
 //! Keyboard-only audio controls. No window, detached input reader or TUI.
 //! Redirected/non-console stdin is left untouched for the blocking MF pump.
 use crate::core::error::TossError;
+use crate::platform::console::status::PlaybackStatus;
 use std::{
     collections::VecDeque,
     path::Path,
@@ -253,6 +254,7 @@ fn apply(
     path: &Path,
     duration: i64,
     volume: &mut Option<IMFSimpleAudioVolume>,
+    status: &mut PlaybackStatus,
 ) -> Result<bool, TossError> {
     match action {
         Action::Stop => return Ok(true),
@@ -271,7 +273,7 @@ fn apply(
             let now = super::backend::current_time(session, path)?;
             let target = now.saturating_add(SEEK_STEP * i64::from(direction)).max(0);
             if duration > 0 && target >= duration {
-                eprintln!("Audio: end of file");
+                status.show(format_args!("Audio: end of file"));
                 return Ok(true);
             }
             super::backend::seek_to(session, path, target)?;
@@ -300,7 +302,7 @@ fn apply(
             let actual = unsafe { service.GetMasterVolume() }.map_err(|err| {
                 TossError::other(format!("cannot read changed audio volume: {err}"))
             })?;
-            eprintln!("Audio: volume {:.0}%", actual * 100.0);
+            status.show(format_args!("Audio: volume {:.0}%", actual * 100.0));
         }
     }
     Ok(false)
@@ -324,6 +326,7 @@ pub(super) fn run_if_interactive(
     eprintln!(
         "Audio keys: Space pause/resume; Left/Right seek 5s; Up/Down volume; Esc/q/Ctrl+C quit."
     );
+    let mut playback_status = PlaybackStatus::open();
     let mut controls = Controls::new();
     let mut keys = Keys::default();
     let mut volume = None;
@@ -355,19 +358,23 @@ pub(super) fn run_if_interactive(
                     volume = Some(service);
                 }
                 if let Some(target) = target {
-                    eprintln!("Audio: seek {:.2} s", target as f64 / 10_000_000.0);
+                    playback_status.show(format_args!(
+                        "Audio: seek {:.2} s",
+                        target as f64 / 10_000_000.0
+                    ));
                 } else {
-                    eprintln!("Audio: playing");
+                    playback_status.show(format_args!("Audio: playing"));
                     if let Some(service) = volume.as_ref() {
                         // SAFETY: Read only the retained renderer service.
                         if let Ok(level) = unsafe { service.GetMasterVolume() } {
-                            eprintln!("Audio: volume {:.0}%", level * 100.0);
+                            playback_status
+                                .show(format_args!("Audio: volume {:.0}%", level * 100.0));
                         }
                     }
                 }
             }
             if kind == MESessionPaused.0 as u32 && controls.paused() {
-                eprintln!("Audio: paused");
+                playback_status.show(format_args!("Audio: paused"));
             }
         }
         for _ in 0..32 {
@@ -377,7 +384,9 @@ pub(super) fn run_if_interactive(
             if let Some((action, repeat)) = keys.action(record) {
                 for _ in 0..repeat {
                     if !controls.push(action) && !warned_queue {
-                        eprintln!("Warning: audio input is busy; repeated controls were limited");
+                        playback_status.warn(format_args!(
+                            "audio input is busy; repeated controls were limited"
+                        ));
                         warned_queue = true;
                     }
                 }
@@ -392,11 +401,19 @@ pub(super) fn run_if_interactive(
             ));
         }
         if let Some(action) = controls.next() {
-            match apply(action, &mut controls, session, path, duration, &mut volume) {
+            match apply(
+                action,
+                &mut controls,
+                session,
+                path,
+                duration,
+                &mut volume,
+                &mut playback_status,
+            ) {
                 Ok(true) => return Ok(true),
                 Ok(false) => {}
                 Err(err) => {
-                    eprintln!("Warning: audio control failed: {err}");
+                    playback_status.warn(format_args!("audio control failed: {err}"));
                     controls.pending = None;
                     controls.restore_pause = false;
                 }

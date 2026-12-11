@@ -15,20 +15,16 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 
-#[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use crate::backend::archive::types::{ArchiveError, ArchiveFormat};
 
 use super::raw;
 
-/// Readers currently alive, so tests can assert that both the success and the
-/// failure path really release one.
-///
-/// Present only in test builds: shipping a counter so the tests can count
-/// would be the wrong trade for a project that records binary size (§16).
 #[cfg(test)]
-static LIVE: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    // Reader owns a non-Send pointer, so construction and drop happen on
+    // the same thread. Parallel tests only observe their own readers.
+    static LIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// An open-for-reading libarchive archive.
 ///
@@ -85,7 +81,7 @@ impl Reader {
         })?;
 
         #[cfg(test)]
-        LIVE.fetch_add(1, Ordering::SeqCst);
+        LIVE.set(LIVE.get() + 1);
 
         Ok(Self { inner })
     }
@@ -551,7 +547,7 @@ fn entry_path(entry: *mut raw::ArchiveEntry) -> std::path::PathBuf {
 impl Drop for Reader {
     fn drop(&mut self) {
         #[cfg(test)]
-        LIVE.fetch_sub(1, Ordering::SeqCst);
+        LIVE.set(LIVE.get() - 1);
 
         // SAFETY: `inner` was created once by `archive_read_new` and is only
         // ever dropped through this type, which is not `Copy` and not `Clone`,
@@ -600,10 +596,10 @@ fn open_path(archive: *mut raw::Archive, path: &std::path::Path) -> std::os::raw
     }
 }
 
-/// How many readers are alive right now. Test builds only.
+/// How many readers are alive on the current test thread.
 #[cfg(test)]
 fn live() -> usize {
-    LIVE.load(Ordering::SeqCst)
+    LIVE.get()
 }
 
 #[cfg(test)]

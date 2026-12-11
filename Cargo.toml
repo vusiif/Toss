@@ -21,7 +21,7 @@ strip = "debuginfo"
 [features]
 default = []
 
-archive = ["dep:tempfile", "dep:libc", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys"]
+archive = ["dep:tempfile", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys"]
 # Enables the image viewer. On Windows that is WIC + GDI through the
 # `windows` dependency; everywhere else it is the portable viewer — bundled
 # codecs and a winit/softbuffer window — whose dependencies are gated to
@@ -47,6 +47,7 @@ image = [
 media = [
     "dep:windows",
     "windows/Win32_System_Console",
+    "dep:unicode-width",
     "dep:winit",
     "dep:softbuffer",
     "dep:ratatui",
@@ -54,7 +55,7 @@ media = [
 ]
 inspect = []
 hash = ["dep:sha2"]
-file-parts = ["hash", "dep:libc", "dep:serde", "dep:serde_json", "dep:tempfile"]
+file-parts = ["hash", "dep:libc", "dep:rustix", "dep:serde", "dep:serde_json", "dep:tempfile"]
 content-detection = ["dep:kindprobe"]
 spreadsheet = ["dep:toss-sheet", "quick-xml?/encoding"]
 # Enables Word document viewing via vendored doxx (WORD_VIEWER.md §3, §4.C).

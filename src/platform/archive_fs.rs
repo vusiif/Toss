@@ -102,25 +102,12 @@ mod native {
 #[cfg(unix)]
 mod native {
     use super::*;
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    fn path_c(path: &Path) -> io::Result<CString> {
-        CString::new(path.as_os_str().as_bytes())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"))
-    }
-    // statvfs integer widths vary across Unix targets.
     #[cfg(feature = "archive")]
-    #[allow(clippy::unnecessary_cast)]
     pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
-        let path = path_c(path)?;
-        let mut data = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-        // SAFETY: Path is a live C string; statvfs initializes data on success.
-        if unsafe { libc::statvfs(path.as_ptr(), data.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: statvfs returned success above.
-        let data = unsafe { data.assume_init() };
-        let unit = data.f_frsize as u64;
-        let available = (data.f_bavail as u64)
+        let data = rustix::fs::statvfs(path)?;
+        let unit = data.f_frsize;
+        let available = data
+            .f_bavail
             .checked_mul(unit)
             .ok_or_else(|| io::Error::other("filesystem space overflow"))?;
         if unit == 0 {
@@ -132,35 +119,10 @@ mod native {
         })
     }
     pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            let from = path_c(from)?;
-            let to = path_c(to)?;
-            // SAFETY: Live C strings, paths relative to the process directory;
-            // RENAME_NOREPLACE atomically refuses any pre-existing destination.
-            if unsafe {
-                libc::renameat2(
-                    libc::AT_FDCWD,
-                    from.as_ptr(),
-                    libc::AT_FDCWD,
-                    to.as_ptr(),
-                    libc::RENAME_NOREPLACE,
-                )
-            } != 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let from = path_c(from)?;
-            let to = path_c(to)?;
-            // SAFETY: Live C strings; RENAME_EXCL refuses an existing target.
-            if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
+            use rustix::fs::{CWD, RenameFlags, renameat_with};
+            renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {

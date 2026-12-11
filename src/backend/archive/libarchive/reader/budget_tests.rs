@@ -2,7 +2,6 @@ use super::*;
 use crate::backend::archive::{ArchiveInput, ExtractRequest, budget::ExtractionLimits};
 #[test]
 fn every_registered_format_enforces_actual_bytes_without_preflight() {
-    let _serial = super::tests::exclusive();
     let root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(".sandbox-test/reliability-20261102/native");
     std::fs::create_dir_all(&root).unwrap();

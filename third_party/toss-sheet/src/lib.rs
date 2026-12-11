@@ -1,5 +1,4 @@
 pub mod config;
-pub mod display;
 pub mod tui;
 pub mod workbook;
 

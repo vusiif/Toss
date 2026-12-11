@@ -45,7 +45,7 @@ pub fn view(_path: &Path) -> Result<(), TossError> {
 }
 
 #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
-pub fn view_bytes(bytes: Vec<u8>, source: &Path) -> Result<(), TossError> {
+pub fn view_bytes(bytes: std::sync::Arc<Vec<u8>>, source: &Path) -> Result<(), TossError> {
     let document = crate::backend::pdf::Document::from_bytes(bytes, source)?;
     #[cfg(windows)]
     {

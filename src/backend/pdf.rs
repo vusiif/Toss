@@ -58,11 +58,15 @@ impl Document {
         Self::from_bytes(bytes, path)
     }
 
-    pub(crate) fn from_bytes(bytes: Vec<u8>, path: &Path) -> Result<Self, TossError> {
+    pub(crate) fn from_bytes(
+        bytes: impl Into<Arc<Vec<u8>>>,
+        path: &Path,
+    ) -> Result<Self, TossError> {
+        let bytes = bytes.into();
         if bytes.len() as u64 > MAX_INPUT_BYTES {
             return Err(TossError::other("PDF exceeds the 128 MiB input limit"));
         }
-        let pdf = Pdf::new(Arc::new(bytes)).map_err(|err| match err {
+        let pdf = Pdf::new(bytes).map_err(|err| match err {
             LoadPdfError::Decryption(_) => TossError::other(
                 "password-protected PDF could not be opened; password entry is not supported",
             ),
@@ -177,6 +181,24 @@ pub(crate) mod tests {
 
     pub(crate) fn sample(pages: &[Page<'_>]) -> Document {
         Document::from_bytes(document(pages), Path::new("synthetic.pdf")).unwrap()
+    }
+
+    #[test]
+    fn repeated_previews_share_the_original_pdf_bytes() {
+        let bytes = Arc::new(document(&[Page {
+            width: 40,
+            height: 20,
+            options: "",
+            content: "1 0 0 rg 0 0 40 20 re f",
+        }]));
+        let path = Path::new("synthetic.pdf");
+        for _ in 0..2 {
+            let preview = Document::from_bytes(Arc::clone(&bytes), path).unwrap();
+            assert!(Arc::strong_count(&bytes) > 1);
+            assert_eq!(&preview.render(0).unwrap().pixels[..4], &[0, 0, 255, 255]);
+            drop(preview);
+            assert_eq!(Arc::strong_count(&bytes), 1);
+        }
     }
 
     #[test]

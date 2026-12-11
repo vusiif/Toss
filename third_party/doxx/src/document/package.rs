@@ -501,17 +501,17 @@ fn parse_root_rels_target(xml_bytes: &[u8]) -> Option<String> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
-                if e.local_name().as_ref() == b"Relationship" =>
+                if e.local_name().as_ref() == "Relationship" =>
             {
                 let mut is_doc = false;
                 let mut target = None;
                 for attr in e.attributes().flatten() {
-                    if attr.key.local_name().as_ref() == b"Type"
-                        && attr.value.as_ref() == OFFICE_DOC_REL.as_bytes()
+                    if attr.key.local_name().as_ref() == "Type"
+                        && attr.value.as_ref() == OFFICE_DOC_REL
                     {
                         is_doc = true;
-                    } else if attr.key.local_name().as_ref() == b"Target" {
-                        target = String::from_utf8(attr.value.into_owned()).ok();
+                    } else if attr.key.local_name().as_ref() == "Target" {
+                        target = Some(attr.value.into_owned());
                     }
                 }
                 if is_doc {
@@ -543,7 +543,7 @@ fn parse_document_rels(
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
-                if e.local_name().as_ref() == b"Relationship" =>
+                if e.local_name().as_ref() == "Relationship" =>
             {
                 let mut id = None;
                 let mut rel_type = None;
@@ -552,11 +552,11 @@ fn parse_document_rels(
 
                 for attr in e.attributes().flatten() {
                     match attr.key.local_name().as_ref() {
-                        b"Id" => id = String::from_utf8(attr.value.into_owned()).ok(),
-                        b"Type" => rel_type = String::from_utf8(attr.value.into_owned()).ok(),
-                        b"Target" => target = String::from_utf8(attr.value.into_owned()).ok(),
-                        b"TargetMode" => {
-                            if attr.value.as_ref() == b"External" {
+                        "Id" => id = Some(attr.value.into_owned()),
+                        "Type" => rel_type = Some(attr.value.into_owned()),
+                        "Target" => target = Some(attr.value.into_owned()),
+                        "TargetMode" => {
+                            if attr.value.as_ref() == "External" {
                                 is_external = true;
                             }
                         }

@@ -34,7 +34,7 @@ impl TuiState {
 
         let columns = self.visible_columns(viewport_width);
         self.render_table(frame, chunks[0], table_height, columns.clone());
-        self.render_status(frame, chunks[1], columns, &self.current_theme.colors());
+        self.render_status(frame, chunks[1], columns);
 
         // Render cell detail overlay if visible
         if self.show_cell_detail {
@@ -71,8 +71,6 @@ impl TuiState {
         // Clone headers to avoid borrow issues
         let headers = self.sheet_data.headers().to_vec();
 
-        // Get theme colors
-        let colors = self.current_theme.colors();
         let cell_base = if self.excel_colors {
             Style::default()
                 .fg(Color::Rgb(0, 0, 0))
@@ -153,20 +151,20 @@ impl TuiState {
                         // Highlight current search match (highest priority)
                         if is_current_match {
                             style = style
-                                .bg(colors.current_search_bg)
-                                .fg(colors.current_search_fg)
+                                .bg(Color::Yellow)
+                                .fg(Color::Black)
                                 .add_modifier(Modifier::BOLD);
                         }
                         // Highlight current cell
                         else if row_idx == self.cursor_row && col_idx == self.cursor_col {
                             style = style
-                                .bg(colors.current_cell_bg)
-                                .fg(colors.current_cell_fg)
+                                .bg(Color::Blue)
+                                .fg(Color::White)
                                 .add_modifier(Modifier::BOLD);
                         }
                         // Highlight other search matches
                         else if is_search_match {
-                            style = style.bg(colors.search_match_bg).fg(colors.search_match_fg);
+                            style = style.bg(Color::LightYellow).fg(Color::Black);
                         }
                         Cell::from(self.workbook.display_value(
                             origin.0 + row_idx,
@@ -225,7 +223,7 @@ impl TuiState {
                     .style(ui_style)
                     .padding(Padding::horizontal(1))
                     .borders(Borders::ALL)
-                    .border_style(Style::default().fg(colors.border_fg))
+                    .border_style(Style::default().fg(Color::White))
                     .title(table_title),
             );
 
@@ -347,13 +345,7 @@ impl TuiState {
         }
     }
 
-    fn render_status(
-        &mut self,
-        frame: &mut Frame,
-        area: Rect,
-        columns: std::ops::Range<usize>,
-        colors: &super::ColorScheme,
-    ) {
+    fn render_status(&mut self, frame: &mut Frame, area: Rect, columns: std::ops::Range<usize>) {
         let visible_col_start = columns.start;
         let visible_col_end = columns.end;
         // Status bar with current cell info
@@ -457,15 +449,12 @@ impl TuiState {
             )
         };
 
-        let mut status_style = Style::default().fg(colors.status_bar_fg);
-        if let Some(bg) = colors.status_bar_bg {
-            status_style = status_style.bg(bg);
-        }
+        let status_style = Style::default().fg(Color::White);
 
         let status = Paragraph::new(status_text).style(status_style).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(colors.border_fg))
+                .border_style(Style::default().fg(Color::White))
                 .title(format!(" {} ", current_cell_value)),
         );
 

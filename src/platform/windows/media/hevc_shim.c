@@ -10,7 +10,8 @@
  * opaque session the caller must pass to `toss_hevc_close` exactly once;
  * the BGRA pointer returned by `toss_hevc_next` belongs to the session and
  * stays valid until the next `toss_hevc_next` or the close, whichever
- * comes first. Single-threaded per session (Slice 2: no worker threads).
+ * comes first. The caller serializes access to each session. FFmpeg may
+ * use worker threads inside the decoder.
  *
  * Slice 2 added the two numbers presentation needs — a per-frame timestamp
  * and duration in 100-ns units inside `TossHevcFrame`, plus
@@ -271,8 +272,13 @@ TossHevc *toss_hevc_open(const char *utf8_path, int *err_out)
         *err_out = TOSS_HEVC_E_INTERNAL;
         goto fail;
     }
-    if (avcodec_parameters_to_context(h->ctx, h->fmt->streams[vi]->codecpar) < 0 ||
-        avcodec_open2(h->ctx, dec, NULL) < 0) {
+    if (avcodec_parameters_to_context(h->ctx, h->fmt->streams[vi]->codecpar) < 0) {
+        *err_out = TOSS_HEVC_E_RECOGNIZE;
+        goto fail;
+    }
+    /* Let FFmpeg choose a bounded worker count from the available CPUs. */
+    h->ctx->thread_count = 0;
+    if (avcodec_open2(h->ctx, dec, NULL) < 0) {
         *err_out = TOSS_HEVC_E_RECOGNIZE;
         goto fail;
     }
@@ -327,11 +333,12 @@ static int publish_frame(TossHevc *h, TossHevcFrame *out, const unsigned char **
  * AVERROR_EOF and never reaches here; anything else that stops a stream
  * after a successful open is damaged bytes, not an early end — so it is the
  * `-3` the boundary maps to CorruptInput, never a silent end-of-file. */
-static int midstream_error(TossHevc *h)
+static int midstream_error(TossHevc *h, int error)
 {
     h->finished = 1;
-    if (h->produced == 0) {
-        return tls_error_logs > 0 ? TOSS_HEVC_E_DATA : TOSS_HEVC_E_INTERNAL;
+    /* Decode errors can be logged on a worker instead of this thread. */
+    if (h->produced == 0 && error != AVERROR_INVALIDDATA && tls_error_logs == 0) {
+        return TOSS_HEVC_E_INTERNAL;
     }
     return TOSS_HEVC_E_DATA;
 }
@@ -358,12 +365,12 @@ int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
                     if (sret == AVERROR(EAGAIN)) {
                         /* Not accepted yet: drain below, retry next call. */
                     } else if (sret < 0 && sret != AVERROR_EOF) {
-                        return midstream_error(h);
+                        return midstream_error(h, sret);
                     } else {
                         h->flush_sent = 1;
                     }
                 } else if (ret < 0) {
-                    return midstream_error(h);
+                    return midstream_error(h, ret);
                 } else if (h->pkt->stream_index != h->vidx) {
                     /* Only the stream this decoder was opened on. Any other
                      * video stream in the container is somebody else's. */
@@ -384,7 +391,7 @@ int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
                         return 0;
                     }
                     if (ret < 0) {
-                        return midstream_error(h);
+                        return midstream_error(h, ret);
                     }
                 }
                 /* EAGAIN: the decoder would not take the packet yet. It is
@@ -408,7 +415,7 @@ int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
             return 0;
         }
         if (ret < 0) {
-            return midstream_error(h);
+            return midstream_error(h, ret);
         }
         if (!h->frame->data[0]) {
             av_frame_unref(h->frame);

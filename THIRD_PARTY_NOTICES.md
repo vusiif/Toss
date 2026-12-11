@@ -141,7 +141,7 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 | `docx-rs` | 0.4.18 | MIT | Word OpenXML parser | YES |
 | `ratatui` | 0.30.2 | MIT | Terminal UI framework for document viewer | YES |
 | `crossterm` | 0.29.0 | MIT | Terminal manipulation and event handling | YES |
-| `quick-xml` | 0.36.2 | MIT | Fast XML parser for document styling/properties | YES |
+| `quick-xml` | 0.42.0 | MIT | XML parser for OOXML relationships and equations | YES |
 | `image` | 0.25.10 | MIT OR Apache-2.0 | Pure-Rust image decoding (PNG, JPEG) for document images | YES |
 | `ratatui-image` | 11.1.0 | MIT | Terminal image widget and graphics protocol detection | YES |
 | `xml-rs` | 0.8.29 (adapted) | MIT | XML parser used by docx-rs | YES |

@@ -1,5 +1,7 @@
 use anyhow::Result;
+use quick_xml::escape::unescape;
 use quick_xml::events::Event;
+use quick_xml::name::QName;
 use quick_xml::Reader;
 
 /// Represents a mathematical equation extracted from a DOCX file
@@ -70,10 +72,9 @@ fn extract_text_from_omml(omml: &str) -> String {
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"m:t" => {
-                // Inside <m:t> tag, capture text
-                if let Ok(Event::Text(e)) = reader.read_event_into(&mut buf) {
-                    text.push_str(&e.unescape().unwrap_or_default());
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "m:t" => {
+                if let Ok(run) = read_xml_text(&mut reader, e.name(), true) {
+                    text.push_str(&run);
                 }
             }
             Ok(Event::Eof) => break,
@@ -107,7 +108,7 @@ fn parse_omml_element(xml: &str) -> Result<OmmlElement> {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name_ref = e.name();
-                let tag_name = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag_name = name_ref.into_inner();
 
                 match tag_name {
                     "m:sSup" => {
@@ -156,7 +157,7 @@ fn parse_superscript(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name_ref = e.name();
-                let tag = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag = name_ref.into_inner();
                 match tag {
                     "m:e" => {
                         let content = read_element_content(reader, "m:e")?;
@@ -171,7 +172,7 @@ fn parse_superscript(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
                     _ => {}
                 }
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"m:sSup" => break,
+            Ok(Event::End(ref e)) if e.name().as_ref() == "m:sSup" => break,
             Ok(Event::Eof) => break,
             Err(e) => anyhow::bail!("Superscript parse error: {}", e),
             _ => {}
@@ -195,7 +196,7 @@ fn parse_subscript(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name_ref = e.name();
-                let tag = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag = name_ref.into_inner();
                 match tag {
                     "m:e" => {
                         let content = read_element_content(reader, "m:e")?;
@@ -210,7 +211,7 @@ fn parse_subscript(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
                     _ => {}
                 }
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"m:sSub" => break,
+            Ok(Event::End(ref e)) if e.name().as_ref() == "m:sSub" => break,
             Ok(Event::Eof) => break,
             Err(e) => anyhow::bail!("Subscript parse error: {}", e),
             _ => {}
@@ -234,7 +235,7 @@ fn parse_fraction(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name_ref = e.name();
-                let tag = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag = name_ref.into_inner();
                 match tag {
                     "m:num" => {
                         let content = read_element_content(reader, "m:num")?;
@@ -247,7 +248,7 @@ fn parse_fraction(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
                     _ => {}
                 }
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"m:f" => break,
+            Ok(Event::End(ref e)) if e.name().as_ref() == "m:f" => break,
             Ok(Event::Eof) => break,
             Err(e) => anyhow::bail!("Fraction parse error: {}", e),
             _ => {}
@@ -273,16 +274,14 @@ fn parse_nary(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name_ref = e.name();
-                let tag = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag = name_ref.into_inner();
                 match tag {
                     "m:chr" => {
                         // Extract operator character from attribute
-                        if let Some(a) = e
-                            .attributes()
-                            .flatten()
-                            .find(|a| a.key.as_ref() == b"m:val")
+                        if let Some(a) =
+                            e.attributes().flatten().find(|a| a.key.as_ref() == "m:val")
                         {
-                            operator = String::from_utf8_lossy(&a.value).to_string();
+                            operator = a.value.as_ref().to_string();
                         }
                     }
                     "m:sub" => {
@@ -300,7 +299,7 @@ fn parse_nary(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
                     _ => {}
                 }
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"m:nary" => break,
+            Ok(Event::End(ref e)) if e.name().as_ref() == "m:nary" => break,
             Ok(Event::Eof) => break,
             Err(e) => anyhow::bail!("Nary parse error: {}", e),
             _ => {}
@@ -325,13 +324,13 @@ fn parse_delimiter(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name_ref = e.name();
-                let tag = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag = name_ref.into_inner();
                 if tag == "m:e" {
                     let xml_content = read_element_content(reader, "m:e")?;
                     content = Some(parse_omml_element(&xml_content)?);
                 }
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"m:d" => break,
+            Ok(Event::End(ref e)) if e.name().as_ref() == "m:d" => break,
             Ok(Event::Eof) => break,
             Err(e) => anyhow::bail!("Delimiter parse error: {}", e),
             _ => {}
@@ -351,12 +350,12 @@ fn parse_run(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"m:t" => {
-                if let Ok(Event::Text(e)) = reader.read_event_into(&mut buf) {
-                    text.push_str(&e.unescape().unwrap_or_default());
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "m:t" => {
+                if let Ok(run) = read_xml_text(reader, e.name(), true) {
+                    text.push_str(&run);
                 }
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"m:r" => break,
+            Ok(Event::End(ref e)) if e.name().as_ref() == "m:r" => break,
             Ok(Event::Eof) => break,
             Err(e) => anyhow::bail!("Run parse error: {}", e),
             _ => {}
@@ -367,48 +366,24 @@ fn parse_run(reader: &mut Reader<&[u8]>) -> Result<OmmlElement> {
     Ok(OmmlElement::Text(text))
 }
 
-/// Read content of an XML element as a string
+/// Read a text run before unescaping so spaces around references are retained.
+pub(crate) fn read_xml_text(
+    reader: &mut Reader<&[u8]>,
+    end: QName<'_>,
+    trim: bool,
+) -> Result<String> {
+    let escaped = reader.read_text(end)?.into_inner();
+    let escaped = if trim {
+        escaped.trim_matches([' ', '\t', '\r', '\n'])
+    } else {
+        &escaped
+    };
+    Ok(unescape(escaped).unwrap_or_default().into_owned())
+}
+
+/// Keep XML references escaped until the inner equation is parsed.
 fn read_element_content(reader: &mut Reader<&[u8]>, end_tag: &str) -> Result<String> {
-    let mut content = String::new();
-    let mut buf = Vec::new();
-    let mut depth = 1;
-    let end_tag_bytes = end_tag.as_bytes();
-
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) => {
-                content.push('<');
-                content.push_str(std::str::from_utf8(e.name().as_ref()).unwrap_or(""));
-                for a in e.attributes().flatten() {
-                    content.push(' ');
-                    content.push_str(std::str::from_utf8(a.key.as_ref()).unwrap_or(""));
-                    content.push_str("=\"");
-                    content.push_str(&String::from_utf8_lossy(&a.value));
-                    content.push('"');
-                }
-                content.push('>');
-                depth += 1;
-            }
-            Ok(Event::End(ref e)) => {
-                depth -= 1;
-                if depth == 0 && e.name().as_ref() == end_tag_bytes {
-                    break;
-                }
-                content.push_str("</");
-                content.push_str(std::str::from_utf8(e.name().as_ref()).unwrap_or(""));
-                content.push('>');
-            }
-            Ok(Event::Text(ref e)) => {
-                content.push_str(&e.unescape().unwrap_or_default());
-            }
-            Ok(Event::Eof) => break,
-            Err(e) => anyhow::bail!("Element content read error: {}", e),
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    Ok(content)
+    Ok(reader.read_text(QName(end_tag))?.into_inner().into_owned())
 }
 
 /// Render parsed OMML element to Unicode string
@@ -553,5 +528,14 @@ mod tests {
         let omml = r#"<m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f>"#;
         let eq = Equation::from_omml(omml.to_string()).unwrap();
         assert_eq!(eq.unicode, "½");
+    }
+
+    #[test]
+    fn equation_references_decode_once_after_reading_nested_markup() {
+        let omml = "<m:sSup><m:e><m:r><m:t>x &lt; y</m:t></m:r></m:e>\
+                    <m:sup><m:r><m:t>&#50;</m:t></m:r></m:sup></m:sSup>";
+        let equation = Equation::from_omml(omml.to_owned()).unwrap();
+        assert_eq!(equation.unicode, "x < y²");
+        assert_eq!(equation.fallback, "x < y2");
     }
 }

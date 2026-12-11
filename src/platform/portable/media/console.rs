@@ -2,7 +2,7 @@
 //! film on a machine with no display.
 //!
 //! The same shape as the Windows audio controls, down to the words: no
-//! window, no TUI, one line of keys and one line per thing that happens.
+//! window, no TUI, one line of keys and one replaceable status row.
 //! A stdin that is not a terminal (a pipe, a script) is left untouched and
 //! the file simply plays to its end.
 
@@ -14,6 +14,7 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers
 use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 
 use crate::core::log;
+use crate::platform::console::status::PlaybackStatus;
 
 use super::SEEK_STEP;
 use super::decoder::SECOND;
@@ -21,14 +22,6 @@ use super::engine::Engine;
 
 /// How often the end of playback is checked while waiting for a key.
 const POLL: Duration = Duration::from_millis(20);
-
-/// A status line. Raw mode turns off the terminal's own newline handling,
-/// so the carriage return is written out.
-fn say(message: std::fmt::Arguments<'_>) {
-    let mut stderr = std::io::stderr().lock();
-    let _ = write!(stderr, "{message}\r\n");
-    let _ = stderr.flush();
-}
 
 /// What a key asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,9 +73,11 @@ pub(super) fn run(engine: &Engine) {
         }
         return;
     }
-    say(format_args!(
-        "Audio keys: Space pause/resume; Left/Right seek 5s; Up/Down volume; Esc/q/Ctrl+C quit."
-    ));
+    // Raw mode turns off the terminal's own newline handling.
+    let _ = std::io::stderr().write_all(
+        b"Audio keys: Space pause/resume; Left/Right seek 5s; Up/Down volume; Esc/q/Ctrl+C quit.\r\n",
+    );
+    let mut status = PlaybackStatus::open();
 
     while !engine.finished() {
         match event::poll(POLL) {
@@ -101,17 +96,17 @@ pub(super) fn run(engine: &Engine) {
             Some(Action::Stop) => break,
             Some(Action::Toggle) => {
                 if engine.toggle_pause() {
-                    say(format_args!("Audio: paused"));
+                    status.show(format_args!("Audio: paused"));
                 } else {
-                    say(format_args!("Audio: playing"));
+                    status.show(format_args!("Audio: playing"));
                 }
             }
             Some(Action::Seek(delta)) => {
                 let target = engine.seek_by(delta);
                 if engine.duration().is_some_and(|duration| target >= duration) {
-                    say(format_args!("Audio: end of file"));
+                    status.show(format_args!("Audio: end of file"));
                 } else {
-                    say(format_args!(
+                    status.show(format_args!(
                         "Audio: seek {:.2} s",
                         target as f64 / SECOND as f64
                     ));
@@ -119,7 +114,7 @@ pub(super) fn run(engine: &Engine) {
             }
             Some(Action::Volume(steps)) => {
                 let level = engine.change_volume(steps);
-                say(format_args!("Audio: volume {:.0}%", level * 100.0));
+                status.show(format_args!("Audio: volume {:.0}%", level * 100.0));
             }
             None => {}
         }

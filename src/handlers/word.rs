@@ -9,6 +9,8 @@
 //! Zero disk configuration files created, zero history files, no clipboard touches.
 
 use std::path::Path;
+#[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
+use std::sync::Arc;
 
 use crate::core::error::TossError;
 
@@ -71,7 +73,7 @@ pub fn view(path: &Path, legacy_input: bool) -> Result<(), TossError> {
             .map_err(std::io::Error::other)
         };
         #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
-        let mut cached_pdf: Option<Vec<u8>> = None;
+        let mut cached_pdf = None;
         #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
         let source_metadata =
             std::fs::metadata(path).map_err(|err| TossError::from_io(path, err))?;
@@ -86,10 +88,11 @@ pub fn view(path: &Path, legacy_input: bool) -> Result<(), TossError> {
                 ));
             }
             if cached_pdf.is_none() {
-                cached_pdf =
-                    Some(crate::backend::word_pdf::convert(path).map_err(std::io::Error::other)?);
+                let bytes =
+                    crate::backend::word_pdf::convert(path).map_err(std::io::Error::other)?;
+                cached_pdf = Some(Arc::new(bytes));
             }
-            crate::platform::pdf::view_bytes(cached_pdf.as_ref().unwrap().clone(), path)
+            crate::platform::pdf::view_bytes(Arc::clone(cached_pdf.as_ref().unwrap()), path)
                 .map_err(std::io::Error::other)
         };
         #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]

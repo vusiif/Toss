@@ -102,20 +102,9 @@ fn monochrome_keeps_cursor_and_search_highlights() {
     app.cursor_col = 1;
     app.search_matches = vec![(1, 1)];
     app.current_match_index = Some(0);
-    let colors = app.current_theme.colors();
     let b = render(&mut app);
-    expect(
-        &b,
-        "RGB_MARK",
-        colors.current_cell_fg,
-        colors.current_cell_bg,
-    );
-    expect(
-        &b,
-        "THEME_MARK",
-        colors.current_search_fg,
-        colors.current_search_bg,
-    );
+    expect(&b, "RGB_MARK", Color::White, Color::Blue);
+    expect(&b, "THEME_MARK", Color::Black, Color::Yellow);
     expect(&b, "PLAIN_MARK", Color::White, Color::Black);
 }
 
@@ -275,8 +264,8 @@ fn grid_keeps_scrolled_cursor_visible_in_small_viewports() {
     expect(
         terminal.backend().buffer(),
         "PLAIN_MARK",
-        app.current_theme.colors().current_cell_fg,
-        app.current_theme.colors().current_cell_bg,
+        Color::White,
+        Color::Blue,
     );
     for size in [(1, 1), (6, 5), (20, 8)] {
         let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
@@ -421,16 +410,15 @@ fn cursor_and_search_remain_readable_over_original_colors() {
     let mut app = app("Colors", false);
     app.cursor_col = 1;
     let b = render(&mut app);
-    let c = app.current_theme.colors();
-    expect(&b, "RGB_MARK", c.current_cell_fg, c.current_cell_bg);
+    expect(&b, "RGB_MARK", Color::White, Color::Blue);
     app.search_matches = vec![(0, 1), (1, 1)];
     app.current_match_index = Some(1);
     let b = render(&mut app);
-    expect(&b, "RGB_MARK", c.current_cell_fg, c.current_cell_bg);
-    expect(&b, "THEME_MARK", c.current_search_fg, c.current_search_bg);
+    expect(&b, "RGB_MARK", Color::White, Color::Blue);
+    expect(&b, "THEME_MARK", Color::Black, Color::Yellow);
     app.cursor_col = 0;
     let b = render(&mut app);
-    expect(&b, "RGB_MARK", c.search_match_fg, c.search_match_bg);
+    expect(&b, "RGB_MARK", Color::Black, Color::LightYellow);
 }
 #[test]
 fn switching_sheets_replaces_styles_and_offset_no_header_coordinates() {

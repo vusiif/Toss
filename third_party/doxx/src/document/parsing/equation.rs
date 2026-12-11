@@ -5,6 +5,8 @@
 
 use anyhow::Result;
 
+use crate::equation::read_xml_text;
+
 /// Equation type and context information
 #[derive(Debug, Clone)]
 pub(crate) struct EquationInfo {
@@ -42,67 +44,58 @@ pub(crate) fn extract_inline_equation_positions_from_xml(
     let mut in_paragraph = false;
     let mut in_math = false;
     let mut in_math_para = false; // Track if we're in a display equation
-    let mut in_text_run = false;
     let mut current_paragraph_index = 0;
     let mut current_paragraph_content: Vec<ParagraphContent> = Vec::new();
-    let mut current_text = String::new();
     let mut current_omml = String::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"w:p" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "w:p" => {
                 in_paragraph = true;
                 current_paragraph_index += 1;
                 current_paragraph_content.clear();
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"w:p" => {
+            Ok(Event::End(ref e)) if e.name().as_ref() == "w:p" => {
                 in_paragraph = false;
                 if !current_paragraph_content.is_empty() {
                     paragraphs.insert(current_paragraph_index, current_paragraph_content.clone());
                 }
             }
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"m:oMathPara" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "m:oMathPara" => {
                 in_math_para = true;
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"m:oMathPara" => {
+            Ok(Event::End(ref e)) if e.name().as_ref() == "m:oMathPara" => {
                 in_math_para = false;
             }
             Ok(Event::Start(ref e))
-                if e.name().as_ref() == b"m:oMath" && in_paragraph && !in_math_para =>
+                if e.name().as_ref() == "m:oMath" && in_paragraph && !in_math_para =>
             {
                 // Inline equation (not wrapped in oMathPara)
                 in_math = true;
                 current_omml.clear();
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"m:oMath" && in_math => {
+            Ok(Event::End(ref e)) if e.name().as_ref() == "m:oMath" && in_math => {
                 in_math = false;
                 let (latex, fallback) = parse_simple_omml(&current_omml);
                 current_paragraph_content
                     .push(ParagraphContent::InlineEquation { latex, fallback });
                 current_omml.clear();
             }
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"w:t" && in_paragraph && !in_math => {
-                in_text_run = true;
-                current_text.clear();
-            }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"w:t" && in_text_run => {
-                in_text_run = false;
-                if !current_text.is_empty() {
-                    current_paragraph_content.push(ParagraphContent::Text(current_text.clone()));
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "w:t" && in_paragraph && !in_math => {
+                let text = read_xml_text(&mut reader, e.name(), false)?;
+                if !text.is_empty() {
+                    current_paragraph_content.push(ParagraphContent::Text(text));
                 }
-            }
-            Ok(Event::Text(ref e)) if in_text_run => {
-                current_text.push_str(&e.unescape().unwrap_or_default());
             }
             // Capture OMML content for inline equations
             Ok(Event::Start(ref e)) if in_math => {
                 let name_ref = e.name();
-                let tag_name = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag_name = name_ref.into_inner();
                 current_omml.push('<');
                 current_omml.push_str(tag_name);
                 for a in e.attributes().flatten() {
-                    let key = std::str::from_utf8(a.key.as_ref()).unwrap_or("");
-                    let value = String::from_utf8_lossy(&a.value);
+                    let key = a.key.into_inner();
+                    let value = a.value.as_ref();
                     current_omml.push(' ');
                     current_omml.push_str(key);
                     current_omml.push_str("=\"");
@@ -110,22 +103,26 @@ pub(crate) fn extract_inline_equation_positions_from_xml(
                     current_omml.push('"');
                 }
                 current_omml.push('>');
+                if tag_name == "m:t" {
+                    current_omml.push_str(&read_xml_text(&mut reader, name_ref, false)?);
+                    current_omml.push_str("</m:t>");
+                }
             }
             Ok(Event::End(ref e)) if in_math => {
                 let name_ref = e.name();
-                let tag_name = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag_name = name_ref.into_inner();
                 current_omml.push_str("</");
                 current_omml.push_str(tag_name);
                 current_omml.push('>');
             }
             Ok(Event::Empty(ref e)) if in_math => {
                 let name_ref = e.name();
-                let tag_name = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag_name = name_ref.into_inner();
                 current_omml.push('<');
                 current_omml.push_str(tag_name);
                 for a in e.attributes().flatten() {
-                    let key = std::str::from_utf8(a.key.as_ref()).unwrap_or("");
-                    let value = String::from_utf8_lossy(&a.value);
+                    let key = a.key.into_inner();
+                    let value = a.value.as_ref();
                     current_omml.push(' ');
                     current_omml.push_str(key);
                     current_omml.push_str("=\"");
@@ -135,7 +132,7 @@ pub(crate) fn extract_inline_equation_positions_from_xml(
                 current_omml.push_str("/>");
             }
             Ok(Event::Text(ref e)) if in_math => {
-                current_omml.push_str(&e.unescape().unwrap_or_default());
+                current_omml.push_str(e.as_ref());
             }
             Ok(Event::Eof) => break,
             Err(e) => {
@@ -168,20 +165,20 @@ pub(crate) fn extract_equations_from_xml(document_xml: &str) -> Result<Vec<Equat
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"w:p" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "w:p" => {
                 current_paragraph_index += 1;
             }
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"m:oMathPara" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "m:oMathPara" => {
                 in_math_para = true;
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"m:oMathPara" => {
+            Ok(Event::End(ref e)) if e.name().as_ref() == "m:oMathPara" => {
                 in_math_para = false;
             }
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"m:oMath" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "m:oMath" => {
                 in_math = true;
                 current_omml.clear();
             }
-            Ok(Event::End(ref e)) if e.name().as_ref() == b"m:oMath" => {
+            Ok(Event::End(ref e)) if e.name().as_ref() == "m:oMath" => {
                 in_math = false;
 
                 // Parse the collected OMML to LaTeX
@@ -200,14 +197,14 @@ pub(crate) fn extract_equations_from_xml(document_xml: &str) -> Result<Vec<Equat
             }
             Ok(Event::Start(ref e)) if in_math => {
                 let name_ref = e.name();
-                let tag_name = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag_name = name_ref.into_inner();
                 current_omml.push('<');
                 current_omml.push_str(tag_name);
 
                 // Capture attributes (e.g., m:chr m:val="∑")
                 for a in e.attributes().flatten() {
-                    let key = std::str::from_utf8(a.key.as_ref()).unwrap_or("");
-                    let value = String::from_utf8_lossy(&a.value);
+                    let key = a.key.into_inner();
+                    let value = a.value.as_ref();
                     current_omml.push(' ');
                     current_omml.push_str(key);
                     current_omml.push_str("=\"");
@@ -215,10 +212,14 @@ pub(crate) fn extract_equations_from_xml(document_xml: &str) -> Result<Vec<Equat
                     current_omml.push('"');
                 }
                 current_omml.push('>');
+                if tag_name == "m:t" {
+                    current_omml.push_str(&read_xml_text(&mut reader, name_ref, true)?);
+                    current_omml.push_str("</m:t>");
+                }
             }
             Ok(Event::End(ref e)) if in_math => {
                 let name_ref = e.name();
-                let tag_name = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag_name = name_ref.into_inner();
                 current_omml.push_str("</");
                 current_omml.push_str(tag_name);
                 current_omml.push('>');
@@ -226,14 +227,14 @@ pub(crate) fn extract_equations_from_xml(document_xml: &str) -> Result<Vec<Equat
             Ok(Event::Empty(ref e)) if in_math => {
                 // Handle self-closing tags like <m:type m:val="noBar"/>
                 let name_ref = e.name();
-                let tag_name = std::str::from_utf8(name_ref.as_ref()).unwrap_or("");
+                let tag_name = name_ref.into_inner();
                 current_omml.push('<');
                 current_omml.push_str(tag_name);
 
                 // Capture attributes
                 for a in e.attributes().flatten() {
-                    let key = std::str::from_utf8(a.key.as_ref()).unwrap_or("");
-                    let value = String::from_utf8_lossy(&a.value);
+                    let key = a.key.into_inner();
+                    let value = a.value.as_ref();
                     current_omml.push(' ');
                     current_omml.push_str(key);
                     current_omml.push_str("=\"");
@@ -243,7 +244,7 @@ pub(crate) fn extract_equations_from_xml(document_xml: &str) -> Result<Vec<Equat
                 current_omml.push_str("/>");
             }
             Ok(Event::Text(ref e)) if in_math => {
-                current_omml.push_str(&e.unescape().unwrap_or_default());
+                current_omml.push_str(e.as_ref());
             }
             Ok(Event::Eof) => break,
             Err(e) => {
@@ -600,4 +601,29 @@ fn extract_text(omml: &str, tag: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_word_text_and_math_keep_spaces_around_references() {
+        let xml = "<w:p><w:r><w:t xml:space=\"preserve\"> A &amp; B </w:t></w:r>\
+                   <m:oMath><m:r><m:t>&#960; &lt; 4</m:t></m:r></m:oMath></w:p>";
+        let paragraphs = extract_inline_equation_positions_from_xml(xml).unwrap();
+        let [ParagraphContent::Text(text), ParagraphContent::InlineEquation { latex, fallback }] =
+            paragraphs[&1].as_slice()
+        else {
+            panic!("expected text followed by an inline equation");
+        };
+        assert_eq!(text, " A & B ");
+        assert_eq!(latex, "\\pi  < 4");
+        assert_eq!(fallback, "π < 4");
+
+        let equations = extract_equations_from_xml(xml).unwrap();
+        assert_eq!(equations.len(), 1);
+        assert_eq!(equations[0].latex, *latex);
+        assert_eq!(equations[0].fallback, *fallback);
+    }
 }

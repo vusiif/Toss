@@ -33,10 +33,8 @@ const XZ_OPTIONS: &[&str] = &[
 const LIBARCHIVE_OPTIONS: &[&str] = &[
     "-DBUILD_SHARED_LIBS=OFF",
     "-DCMAKE_BUILD_TYPE=Release",
-    // Everything below is switched off on purpose (§3): a format Toss does
-    // not use still has to be configured, compiled and audited. Enabling a
-    // format because libarchive happens to offer it is precisely what the
-    // feature-admission test forbids (§37).
+    // Build only the library, without its tests, command-line tools, or
+    // optional dependencies outside Toss's archive support.
     "-DENABLE_TEST=OFF",
     "-DENABLE_TAR=OFF",
     "-DENABLE_CPIO=OFF",
@@ -366,56 +364,17 @@ fn build_libarchive(cmake: &str, manifest: &Path, out: &Path, zlib: &Path, lzma:
     // contains them, which is exactly how the first attempt failed on a
     // clean configure.
     let native_include = out.join("native").join("include");
+    // Link to the vendored static codecs, whose paths depend on OUT_DIR.
+    let codecs = [
+        flag("ZLIB_INCLUDE_DIR", &native_include),
+        flag("ZLIB_LIBRARY", zlib),
+        flag("LIBLZMA_INCLUDE_DIR", &native_include),
+        flag("LIBLZMA_LIBRARY", lzma),
+    ];
+    let mut options = LIBARCHIVE_OPTIONS.to_vec();
+    options.extend(codecs.iter().map(String::as_str));
 
-    configure(
-        cmake,
-        &source,
-        &build,
-        &[
-            "-DBUILD_SHARED_LIBS=OFF",
-            "-DCMAKE_BUILD_TYPE=Release",
-            // Everything below is switched off on purpose (§3): a format Toss
-            // does not use still has to be configured, compiled and audited.
-            // Enabling a format because libarchive happens to offer it is
-            // precisely what the feature-admission test forbids (§37).
-            "-DENABLE_TEST=OFF",
-            "-DENABLE_TAR=OFF",
-            "-DENABLE_CPIO=OFF",
-            "-DENABLE_CAT=OFF",
-            "-DENABLE_UNZIP=OFF",
-            "-DENABLE_EXPAT=OFF",
-            "-DENABLE_LIBXML2=OFF",
-            "-DENABLE_WIN32_XMLLITE=OFF",
-            "-DENABLE_OPENSSL=OFF",
-            "-DENABLE_MBEDTLS=OFF",
-            "-DENABLE_Nettle=OFF",
-            "-DENABLE_CNG=OFF",
-            "-DENABLE_ACL=OFF",
-            "-DENABLE_XATTR=OFF",
-            "-DENABLE_ICONV=OFF",
-            "-DENABLE_LZO=OFF",
-            "-DENABLE_LIBB2=OFF",
-            "-DENABLE_LZ4=OFF",
-            "-DENABLE_PCREPOSIX=OFF",
-            "-DENABLE_PCRE2POSIX=OFF",
-            "-DENABLE_BZip2=OFF",
-            "-DENABLE_ZSTD=OFF",
-            // Left ON on purpose. libarchive's CMakeLists spells the disabled
-            // branch as a FATAL_ERROR saying libgcc not found — twice, at lines
-            // 1334 and 1396 — so turning it off fails the configure.
-            "-DENABLE_LIBGCC=ON",
-            // The two codecs this milestone actually needs (§18.1): Deflate
-            // for ZIP entries, LZMA/LZMA2 for 7z entries. Pointed at the
-            // vendored static libraries so no import library and no DLL is
-            // ever pulled in (§44).
-            "-DENABLE_ZLIB=ON",
-            "-DENABLE_LZMA=ON",
-            &flag("ZLIB_INCLUDE_DIR", &native_include),
-            &flag("ZLIB_LIBRARY", zlib),
-            &flag("LIBLZMA_INCLUDE_DIR", &native_include),
-            &flag("LIBLZMA_LIBRARY", lzma),
-        ],
-    );
+    configure(cmake, &source, &build, &options);
     target(cmake, &build, "archive_static");
 
     locate(
