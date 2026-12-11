@@ -109,12 +109,8 @@ impl ArchiveDir {
         })
     }
 
-    pub(super) fn read_file(&self, name: &OsStr) -> io::Result<File> {
-        let file = self.open_member(name, FILE_GENERIC_READ, FILE_OPEN, FILE_NON_DIRECTORY_FILE)?;
-        if is_reparse(&file.metadata()?) {
-            return Err(invalid_member());
-        }
-        Ok(file)
+    pub(super) fn open_read_handle(&self, name: &OsStr) -> io::Result<File> {
+        self.open_member(name, FILE_GENERIC_READ, FILE_OPEN, FILE_NON_DIRECTORY_FILE)
     }
 
     pub fn create_file(&self, name: &OsStr) -> io::Result<File> {
@@ -301,7 +297,7 @@ fn invalid_directory_data() -> io::Error {
     )
 }
 
-fn is_reparse(metadata: &Metadata) -> bool {
+pub(super) fn is_reparse(metadata: &Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 

@@ -70,7 +70,7 @@ impl ArchiveDir {
         })
     }
 
-    pub(super) fn read_file(&self, name: &OsStr) -> io::Result<File> {
+    pub(super) fn open_read_handle(&self, name: &OsStr) -> io::Result<File> {
         validate_name(name)?;
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         Ok(File::from(openat(&*self.0, name, flags, Mode::empty())?))

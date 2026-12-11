@@ -45,8 +45,12 @@ impl ArchiveDir {
         let (Some(name), Some(parent)) = (relative.file_name(), relative.parent()) else {
             return Err(invalid_member());
         };
-        let file = self.descend(parent, false)?.read_file(name)?;
+        let file = self.descend(parent, false)?.open_read_handle(name)?;
         let metadata = file.metadata()?;
+        #[cfg(windows)]
+        if windows::is_reparse(&metadata) {
+            return Err(invalid_member());
+        }
         if !metadata.is_file() || metadata.len() != expected_len {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "source changed"));
         }
@@ -77,6 +81,26 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::{Read, Write};
+
+    #[test]
+    fn reading_an_archive_member_checks_its_type_and_length() {
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("member"), b"data").unwrap();
+        fs::create_dir(source.path().join("directory")).unwrap();
+        let root = ArchiveDir::open(source.path()).unwrap();
+
+        assert_eq!(
+            root.open_file(Path::new("member"), 3).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(root.open_file(Path::new("directory"), 0).is_err());
+        let mut bytes = Vec::new();
+        root.open_file(Path::new("member"), 4)
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, b"data");
+    }
 
     #[test]
     fn a_cached_child_keeps_its_directory_when_an_ancestor_moves() {
@@ -120,6 +144,33 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read(pinned.join("output")).unwrap(), b"created");
         assert!(!parent.join("child/output").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reading_an_archive_member_rejects_a_symlink_to_a_matching_file() {
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("member"), b"data").unwrap();
+        std::os::unix::fs::symlink("member", source.path().join("link")).unwrap();
+        let root = ArchiveDir::open(source.path()).unwrap();
+
+        assert!(root.open_file(Path::new("link"), 4).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires permission to create Windows file symlinks"]
+    fn opening_a_windows_archive_member_rejects_a_file_symlink() {
+        let source = tempfile::tempdir().unwrap();
+        let file = source.path().join("member");
+        fs::write(&file, b"data").unwrap();
+        std::os::windows::fs::symlink_file(&file, source.path().join("link")).unwrap();
+        let root = ArchiveDir::open(source.path()).unwrap();
+
+        assert_eq!(
+            root.open_file(Path::new("link"), 4).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     #[cfg(unix)]
