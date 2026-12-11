@@ -16,13 +16,17 @@ use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::core::error::TossError;
 use crate::platform::portable::display::{self, NoDisplay};
+use crate::platform::raster::ViewerConsole;
 
 use super::view::{Effect, Key, View};
 
 /// Show `view` in a window and return when it closes.
 pub(super) fn run(view: View) -> Result<(), TossError> {
+    let (source, index, image) = view.current();
+    let console = ViewerConsole::open(source, index, image);
     let mut app = App {
         view,
+        console,
         window: None,
         error: None,
         cursor: (0, 0),
@@ -43,6 +47,7 @@ struct Shown {
 
 struct App {
     view: View,
+    console: ViewerConsole,
     window: Option<Shown>,
     error: Option<TossError>,
     cursor: (i32, i32),
@@ -118,6 +123,8 @@ impl App {
             Effect::Redraw => shown.window.request_redraw(),
             Effect::Retitle => {
                 shown.window.set_title(&self.view.title());
+                let (source, index, image) = self.view.current();
+                self.console.update(source, index, image);
                 shown.window.request_redraw();
             }
             Effect::Close => self.close(event_loop),
@@ -221,8 +228,13 @@ impl ApplicationHandler for App {
                     Logical::Character("1") => Key::ActualSize,
                     _ => return,
                 };
-                let effect = self.view.key(key);
-                self.apply(effect, event_loop);
+                match self.view.key(key) {
+                    Ok(effect) => self.apply(effect, event_loop),
+                    Err(err) => {
+                        let (source, index, image) = self.view.current();
+                        self.console.navigation_error(&err, source, index, image);
+                    }
+                }
             }
             _ => {}
         }

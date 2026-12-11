@@ -6,7 +6,7 @@
 //! the Toss-owned rules in `platform::image` (`zoom`, `pan`, `nav`). Keeping
 //! it free of winit types is what lets every rule be tested headless.
 
-use crate::core::log;
+use crate::core::error::TossError;
 use crate::platform::image::{pan, zoom};
 use crate::platform::raster::{DecodeFn, Decoded, Source};
 
@@ -73,6 +73,10 @@ impl View {
 
     pub(super) fn image(&self) -> &Decoded {
         &self.image
+    }
+
+    pub(super) fn current(&self) -> (&Source, usize, &Decoded) {
+        (&self.source, self.index, &self.image)
     }
 
     pub(super) fn image_size(&self) -> (u32, u32) {
@@ -148,38 +152,33 @@ impl View {
         Effect::Redraw
     }
 
-    pub(super) fn key(&mut self, key: Key) -> Effect {
+    pub(super) fn key(&mut self, key: Key) -> Result<Effect, TossError> {
         match key {
             Key::Next => self.browse(true),
             Key::Previous => self.browse(false),
-            Key::Close => Effect::Close,
+            Key::Close => Ok(Effect::Close),
             Key::Fit => {
                 self.auto_fit = true;
                 self.resize(self.client);
-                Effect::Redraw
+                Ok(Effect::Redraw)
             }
             Key::ActualSize => {
                 self.auto_fit = false;
                 if self.zoom == 1.0 && self.origin == (0, 0) && self.drag.is_none() {
-                    return Effect::Nothing;
+                    return Ok(Effect::Nothing);
                 }
                 self.zoom = 1.0;
                 self.origin = pan::positioned((0, 0), drawn_size(&self.image, 1.0), self.client);
                 self.drag = None;
-                Effect::Redraw
+                Ok(Effect::Redraw)
             }
         }
     }
 
     /// Pixels, index, zoom and title change together, and only on success.
-    fn browse(&mut self, forward: bool) -> Effect {
-        let (index, image) = match self.source.adjacent(self.index, forward, self.decode) {
-            Ok(Some(next)) => next,
-            Ok(None) => return Effect::Nothing,
-            Err(err) => {
-                log::error(format!("could not open the adjacent page: {err}"));
-                return Effect::Nothing;
-            }
+    fn browse(&mut self, forward: bool) -> Result<Effect, TossError> {
+        let Some((index, image)) = self.source.adjacent(self.index, forward, self.decode)? else {
+            return Ok(Effect::Nothing);
         };
         self.index = index;
         self.image = image;
@@ -189,8 +188,7 @@ impl View {
         self.drag = None;
         self.auto_fit = true;
         self.resize(self.client);
-        self.source.announce(self.index, &self.image);
-        Effect::Retitle
+        Ok(Effect::Retitle)
     }
 
     /// Draw the current state into a `size` framebuffer.
@@ -236,14 +234,14 @@ mod tests {
         assert!(view.zoom > 0.5 && !view.auto_fit);
         view.resize((320, 200));
         assert!(view.zoom < 1.0, "a manual zoom survives a resize");
-        assert_eq!(view.key(Key::Fit), Effect::Redraw);
+        assert_eq!(view.key(Key::Fit).unwrap(), Effect::Redraw);
         assert_eq!(view.zoom, 1.0);
     }
 
     #[test]
     fn dragging_pans_only_while_the_button_is_held() {
         let mut view = view(&["panel.png"]);
-        view.key(Key::ActualSize);
+        view.key(Key::ActualSize).unwrap();
         assert_eq!(view.moved((10, 10)), Effect::Nothing);
         view.press((50, 50));
         assert_eq!(view.moved((20, 30)), Effect::Redraw);
@@ -256,13 +254,13 @@ mod tests {
     fn browsing_skips_unreadable_entries_wraps_and_resets_the_view() {
         let mut view = view(&["odd.png", "truncated.png", "panel.png"]);
         view.wheel(240, (0, 0));
-        assert_eq!(view.key(Key::Next), Effect::Retitle);
+        assert_eq!(view.key(Key::Next).unwrap(), Effect::Retitle);
         assert_eq!(view.index, 2, "the broken picture is skipped");
         assert!(view.auto_fit);
         assert_eq!(view.title(), "panel.png");
-        view.key(Key::Next);
+        view.key(Key::Next).unwrap();
         assert_eq!(view.index, 0, "browsing wraps");
-        assert_eq!(view.key(Key::Close), Effect::Close);
+        assert_eq!(view.key(Key::Close).unwrap(), Effect::Close);
     }
 
     #[test]

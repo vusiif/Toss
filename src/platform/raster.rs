@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::core::error::TossError;
 use crate::core::{info, log};
+use crate::platform::console::status::StatusLine;
 use crate::platform::image::nav;
 
 /// An image in memory: 32 bits per pixel, top-down, no row padding.
@@ -113,20 +114,19 @@ pub(crate) fn summary_with(
     write_field(&mut text, "Dimensions", dimensions(image));
     write_field(&mut text, "Size", image_size(bytes));
 
+    write_controls(&mut text, controls);
+    text
+}
+
+fn write_controls(text: &mut String, controls: &[(&str, &str)]) {
     text.push_str("\nControls\n");
     for (key, action) in controls {
         writeln!(text, "  {key:<12}{action}").expect("formatting controls into a String");
     }
-
-    text
 }
 
-/// The line printed when browsing lands on another picture.
-///
-/// The same four facts as [`summary`]'s header, one line, appended — because
-/// the console is append-only by choice (§12): no rewriting, no clearing, no
-/// status line.
-pub(crate) fn announce(path: &Path, image: &Decoded, bytes: Option<u64>) -> String {
+/// The current picture's name, format, dimensions, and size on one line.
+fn picture_status(path: &Path, image: &Decoded, bytes: Option<u64>) -> String {
     format!(
         "→ {} ({}, {}, {})",
         picture_name(path),
@@ -257,16 +257,15 @@ impl Source {
         }
     }
 
-    /// Tell the console which entry is on screen now.
-    pub(crate) fn announce(&self, index: usize, image: &Decoded) {
+    fn current_status(&self, index: usize, image: &Decoded) -> String {
         match self {
             Self::Images(images) => {
                 let path = &images[index];
                 let bytes = std::fs::metadata(path).ok().map(|meta| meta.len());
-                log::out(&announce(path, image, bytes));
+                picture_status(path, image, bytes)
             }
             #[cfg(feature = "pdf")]
-            Self::Pdf(document) => log::out(&format!("→ Page {} / {}", index + 1, document.len())),
+            Self::Pdf(document) => format!("→ Page {} / {}", index + 1, document.len()),
         }
     }
 
@@ -276,11 +275,65 @@ impl Source {
     }
 }
 
+/// Console output for one native viewer window. Redirected stdout stays a
+/// plain-text transcript, while a terminal gets a replaceable current row.
+pub(crate) struct ViewerConsole(Option<StatusLine>);
+
+impl ViewerConsole {
+    pub(crate) fn open(source: &Source, index: usize, image: &Decoded) -> Self {
+        let mut line = StatusLine::open();
+        let header = match source {
+            Source::Images(_) if line.is_some() => {
+                let mut text = String::from("Toss — Image Viewer\n");
+                write_controls(&mut text, &WINDOW_CONTROLS);
+                text
+            }
+            Source::Images(images) => {
+                let path = &images[index];
+                let bytes = std::fs::metadata(path).ok().map(|meta| meta.len());
+                summary(path, image, bytes)
+            }
+            #[cfg(feature = "pdf")]
+            Source::Pdf(document) => pdf_summary(document.path(), document.len(), true),
+        };
+        log::out(&header);
+        if let Some(line) = &mut line {
+            line.show(&source.current_status(index, image));
+        }
+        Self(line)
+    }
+
+    pub(crate) fn update(&mut self, source: &Source, index: usize, image: &Decoded) {
+        let text = source.current_status(index, image);
+        if let Some(line) = &mut self.0 {
+            line.show(&text);
+        } else {
+            log::out(&text);
+        }
+    }
+
+    pub(crate) fn navigation_error(
+        &mut self,
+        err: &TossError,
+        source: &Source,
+        index: usize,
+        image: &Decoded,
+    ) {
+        if let Some(line) = &mut self.0 {
+            line.clear();
+        }
+        log::error(format_args!("could not open the adjacent page: {err}"));
+        if let Some(line) = &mut self.0 {
+            line.show(&source.current_status(index, image));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::{Decoded, announce, format_name, pixel_buffer, pixel_layout, summary};
+    use super::{Decoded, format_name, picture_status, pixel_buffer, pixel_layout, summary};
 
     /// A picture as the decoder would hand it over, sized but not filled:
     /// `summary` reads the dimensions and never the pixels.
@@ -349,7 +402,7 @@ mod tests {
 
     #[test]
     fn a_step_announces_the_picture_it_landed_on() {
-        let line = announce(Path::new("photos/odd.bmp"), &picture(9, 4), Some(166));
+        let line = picture_status(Path::new("photos/odd.bmp"), &picture(9, 4), Some(166));
 
         assert_eq!(line, "→ odd.bmp (BMP, 9 × 4, 166 bytes)");
     }

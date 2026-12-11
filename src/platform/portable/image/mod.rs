@@ -11,8 +11,6 @@ mod terminal;
 mod view;
 mod window;
 
-use std::path::Path;
-
 use crate::core::error::TossError;
 use crate::core::log;
 use crate::platform::image::ViewRequest;
@@ -35,8 +33,15 @@ pub fn view(request: &ViewRequest) -> Result<(), TossError> {
     };
     let image = decode::decode(path)?;
     let surface = surface()?;
-    let bytes = std::fs::metadata(path).ok().map(|meta| meta.len());
-    log::out(&describe(path, &image, bytes, surface));
+    if matches!(surface, Surface::Terminal) {
+        let bytes = std::fs::metadata(path).ok().map(|meta| meta.len());
+        log::out(&raster::summary_with(
+            path,
+            &image,
+            bytes,
+            &terminal::CONTROLS,
+        ));
+    }
     show(
         surface,
         Source::Images(request.images.clone()),
@@ -50,11 +55,9 @@ pub fn view(request: &ViewRequest) -> Result<(), TossError> {
 pub fn view_pdf(document: crate::backend::pdf::Document) -> Result<(), TossError> {
     let page = document.render(0)?;
     let surface = surface()?;
-    log::out(&raster::pdf_summary(
-        document.path(),
-        document.len(),
-        matches!(surface, Surface::Window),
-    ));
+    if matches!(surface, Surface::Terminal) {
+        log::out(&raster::pdf_summary(document.path(), document.len(), false));
+    }
     let image = Decoded {
         width: page.width,
         height: page.height,
@@ -72,13 +75,6 @@ fn surface() -> Result<Surface, TossError> {
         Err(display::NoDisplay(reason)) => Err(TossError::not_implemented(format!(
             "image viewing here: no display ({reason}) and no terminal to draw in"
         ))),
-    }
-}
-
-fn describe(path: &Path, image: &Decoded, bytes: Option<u64>, surface: Surface) -> String {
-    match surface {
-        Surface::Window => raster::summary(path, image, bytes),
-        Surface::Terminal => raster::summary_with(path, image, bytes, &terminal::CONTROLS),
     }
 }
 

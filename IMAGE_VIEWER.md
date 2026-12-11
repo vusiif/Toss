@@ -687,55 +687,35 @@ that broke §24), but giving the console something worth showing.
 ```text
 Toss — Image Viewer
 
-File        panel.png
-Format      PNG
-Dimensions  320 × 200
-Size        747 bytes
-
 Controls
-  Wheel       Zoom
+  Wheel       Zoom around cursor
   Left drag   Pan
   Left/Right  Previous / next image
-  Alt+F4      Close
+  F           Restore automatic fit
+  1           Actual size (100%)
+  Esc         Close
+
+→ panel.png (PNG, 320 × 200, 747 bytes)
 ```
 
 Rules it follows, each one a constraint that already existed elsewhere:
 
-- **Printed once, as ordinary stdout.** No clearing, no cursor addressing,
-  no redrawing, no status line — and no terminal library. A redirect or a
-  script reads plain text (§25), so there is only ever one interaction
-  model. The print happens after the decode succeeds and before the message
-  loop takes the thread, which is also why a failure *before* that line — a
-  corrupt image, a bad command line — still reports on the console the user
-  was given.
+- **One current row in an interactive terminal.** The viewer writes the controls
+  once after decoding. Browsing replaces the current row with the displayed
+  image's name, format, dimensions and size. The PDF viewer uses that row for
+  the current page and page count. Closing a window moves the cursor to the
+  next line.
+- **Plain text when redirected.** Redirected stdout keeps the opening summary
+  and one plain-text line per successful navigation (§25).
 - **Only what Toss already knows.** The name from the path, the format from
   the extension that classified the file (§6.2: reporting a decision, not
   running a second detector), the dimensions from the decoder that just ran,
   the size from metadata. Bit depth, colour space, alpha and EXIF arrive
   when image metadata becomes a Toss capability of its own, not to fill a
   screen (`Toss_AGENTS.md` §40).
-- **Only controls that work.** §10 forbids advertising what is not built,
-  and a console the user reads is a README: `Fit`, actual size and Esc are
-  not printed because they do not exist yet, and a test asserts their
-  absence — so implementing one later is a deliberate act rather than an
-  oversight.
-- **The same text everywhere.** Dropping a file on `toss.exe` and running it
-  from `cmd` or PowerShell print identically: no launch detection, no
-  branching on where the console came from. The shell case keeps waiting for
-  Toss and reading its exit code — §6's measured reason for staying CUI.
-- **Browsing appends; it does not rewrite.** Every arrow step adds one line
-  — `→ name (format, dimensions, size)` — built from the same four facts as
-  the header, after the window has already moved:
-
-  ```text
-  → small.gif (GIF, 5 × 3, 51 bytes)
-  → unicode ….png (PNG, 3 × 3, 85 bytes)
-  ```
-
-  The controls are printed once because arrows do not change them; the
-  terminal grows the way a log does, so "what is on screen now" is the last
-  line and everything above it is how the session got there. A step that
-  decodes nothing prints nothing, because nothing changed.
+- **Only implemented controls.** The controls list follows the keys handled
+  by the viewer (§10). A failed step keeps the last successfully decoded
+  image or page on screen.
 
 On the dropped-file path the console closes with the process; on the shell
 path it was the user's terminal all along. Neither case is special-cased,
@@ -769,7 +749,7 @@ pan         left-drag, mouse captured, bounds decided by platform::image::pan
 previous    left/right arrows, wrapping, stepping over pictures that will
 next        not decode; the window, title and console follow each landing
 close       title-bar cross, Alt+F4, an outside WM_CLOSE — exit 0
-console     the §12 summary once, then one "→ ..." line per step, append-only
+console     §12 controls and a current row in an interactive terminal
 refusals    exit 2 / 3 / 4 / 6, measured as real processes on both platforms
 sizing      a window never larger than half the screen, per axis
 foreground  the viewer asks for the foreground, focus included

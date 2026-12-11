@@ -28,6 +28,8 @@ archive = ["dep:tempfile", "dep:libc", "dep:rustix", "dep:sevenz-rust2", "dep:wi
 # non-Windows targets below, so neither side builds the other's stack.
 image = [
     "dep:windows",
+    "windows/Win32_System_Console",
+    "dep:unicode-width",
     "dep:image-codecs",
     "dep:winit",
     "dep:softbuffer",
@@ -95,6 +97,7 @@ hayro = { version = "=0.9.0", optional = true }
 zip = { version = "=8.6.0", default-features = false, features = ["deflate"], optional = true }
 percent-encoding = { version = "2.3", optional = true }
 quick-xml = { version = "=0.42.0", features = ["serialize"], optional = true }
+unicode-width = { version = "0.2", optional = true }
 
 # Target-gated rather than a plain dependency: `windows` does not compile on
 # non-Windows targets, so a `[dependencies]` entry here would break the Linux

@@ -63,16 +63,18 @@ pub(super) fn run(mut view: View) -> Result<(), TossError> {
         .map(|(key, action)| format!("{key}: {action}"))
         .collect::<Vec<_>>()
         .join("  ·  ");
+    let mut navigation_error = None;
 
     loop {
         let title = view.title();
+        let hint = navigation_error.as_deref().unwrap_or(footer.as_str());
         terminal
             .draw(|frame| {
                 let [picture, status] =
                     Layout::vertical([Constraint::Min(1), Constraint::Length(1)])
                         .areas(frame.area());
                 frame.render_stateful_widget(StatefulImage::new(), picture, &mut protocol);
-                frame.render_widget(Paragraph::new(format!("{title}  —  {footer}")), status);
+                frame.render_widget(Paragraph::new(format!("{title}  —  {hint}")), status);
             })
             .map_err(failed)?;
 
@@ -89,9 +91,13 @@ pub(super) fn run(mut view: View) -> Result<(), TossError> {
             _ => continue,
         };
         match view.key(key) {
-            Effect::Close => return Ok(()),
-            Effect::Retitle => protocol = picker.new_resize_protocol(flatten(view.image())),
-            Effect::Nothing | Effect::Redraw => {}
+            Ok(Effect::Close) => return Ok(()),
+            Ok(Effect::Retitle) => {
+                navigation_error = None;
+                protocol = picker.new_resize_protocol(flatten(view.image()));
+            }
+            Ok(Effect::Nothing | Effect::Redraw) => {}
+            Err(err) => navigation_error = Some(format!("Could not open the adjacent page: {err}")),
         }
     }
 }

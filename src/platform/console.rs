@@ -2,6 +2,9 @@
 //! viewer, and keep a console Toss alone owns open long enough to read a
 //! failure.
 
+#[cfg(feature = "image")]
+pub(crate) mod status;
+
 /// Reuse or allocate a console for a terminal-driven file viewer.
 #[cfg(all(
     windows,

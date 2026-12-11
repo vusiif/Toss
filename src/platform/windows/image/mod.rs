@@ -6,8 +6,8 @@ mod viewer;
 use windows::core::Error;
 
 use crate::core::error::TossError;
-use crate::core::log;
 use crate::platform::image::ViewRequest;
+#[cfg(feature = "pdf")]
 use crate::platform::raster;
 
 /// Show `request` in a native window.
@@ -27,23 +27,12 @@ pub fn view(request: &ViewRequest) -> Result<(), TossError> {
     // renders, and neither holds the other's types (IMAGE_VIEWER.md §2).
     let image = decode::decode(path)?;
 
-    // The console beside the viewer is not a side effect to suppress but the
-    // half that carries the facts and the controls, while the window carries
-    // the pixels. One plain write to stdout, before the message loop takes
-    // the thread: no cursor addressing, no redrawing, no second interaction
-    // model — a redirect or a script reads ordinary text (§25), and the same
-    // text appears whether the console was created by dropping a file on
-    // `toss.exe` or borrowed from the shell that launched it.
-    let bytes = std::fs::metadata(path).ok().map(|meta| meta.len());
-    log::out(&raster::summary(path, &image, bytes));
-
     viewer::run(request, image)
 }
 
 #[cfg(feature = "pdf")]
 pub fn view_pdf(document: crate::backend::pdf::Document) -> Result<(), TossError> {
     let image = document.render(0)?;
-    log::out(&raster::pdf_summary(document.path(), document.len(), true));
     viewer::run_source(
         raster::Source::Pdf(document),
         0,

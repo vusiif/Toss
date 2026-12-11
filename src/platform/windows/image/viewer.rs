@@ -33,9 +33,8 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use self::paint::{drawn_size, render};
 use crate::core::error::TossError;
-use crate::core::log;
 use crate::platform::image::{ViewRequest, pan, zoom};
-use crate::platform::raster::{Decoded, Source};
+use crate::platform::raster::{Decoded, Source, ViewerConsole};
 
 /// Class name for every window this process creates.
 const CLASS_NAME: PCWSTR = w!("TossImageViewer");
@@ -57,6 +56,7 @@ struct ViewerState {
     image: Decoded,
     /// The source owns image order or PDF pages; the window keeps its cursor.
     source: Source,
+    console: ViewerConsole,
     index: usize,
     zoom: f64,
     auto_fit: bool,
@@ -105,6 +105,7 @@ pub fn run(request: &ViewRequest, image: Decoded) -> Result<(), TossError> {
 }
 
 pub(super) fn run_source(source: Source, index: usize, image: Decoded) -> Result<(), TossError> {
+    let console = ViewerConsole::open(&source, index, &image);
     // Before anything that could depend on it: the API only accepts the
     // setting ahead of first use, so it has to be first. A failure is not
     // fatal — a manifest may already have set it, and the window then simply
@@ -128,6 +129,7 @@ pub(super) fn run_source(source: Source, index: usize, image: Decoded) -> Result
     let mut state = Box::new(ViewerState {
         image,
         source,
+        console,
         index,
         zoom: 1.0,
         auto_fit: true,
@@ -703,7 +705,9 @@ fn browse(state: &mut ViewerState, window: HWND, forward: bool) -> Option<HSTRIN
         Ok(None) => return None,
         Err(err) => {
             // Keep the current page and its title when the requested page fails.
-            log::error(format!("could not open the adjacent page: {err}"));
+            state
+                .console
+                .navigation_error(&err, &state.source, state.index, &state.image);
             return None;
         }
     };
@@ -717,7 +721,9 @@ fn browse(state: &mut ViewerState, window: HWND, forward: bool) -> Option<HSTRIN
     state.auto_fit = true;
     resize_view(state, window);
 
-    state.source.announce(state.index, &state.image);
+    state
+        .console
+        .update(&state.source, state.index, &state.image);
     Some(HSTRING::from(state.source.title(state.index)))
 }
 
