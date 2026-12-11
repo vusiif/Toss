@@ -24,7 +24,7 @@ jobs:
           path: |
             .native-cache
             target/el8
-          key: el8-${{ hashFiles('Cargo.lock', 'build.rs', 'scripts/linux/builder.Dockerfile') }}
+          key: el8-${{ hashFiles('Cargo.lock', 'build.rs', 'build_support/**', 'scripts/linux/builder.Dockerfile') }}
           restore-keys: el8-
 
       - name: Build the EL8 builder image

@@ -980,6 +980,16 @@ filesystem traversal through links
 
 Do not silently weaken this rule for compatibility.
 
+The archive backends open the selected source or empty extraction staging
+directory once. They resolve child names relative to an open directory, using
+`openat` on Unix and `NtCreateFile` with a root directory handle on Windows.
+Directory enumeration uses the same open directory. The filesystem layer
+opens each descendant without following a symbolic link or reparse point.
+Extraction creates each file exclusively and can reuse the open parent for
+adjacent members. If an open directory is moved, its handle still identifies
+that directory. The caller owns the staging directory and final publication.
+[Windows native file open API](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile)
+
 ---
 
 # 18. Archive Bomb / Resource Protection
@@ -2713,6 +2723,7 @@ security/  4     symlink traversal absolute-path drive-path
 | absolute path | `security/absolute-path.zip` end-to-end, plus a check that the named target does not exist at the filesystem root |
 | drive / UNC path | `security/drive-path.zip` end-to-end; policy unit tests for `Prefix` |
 | symlink escape | `security/symlink.zip`: counted, never created (§17) |
+| concurrent directory replacement | the filesystem test moves an open directory or its ancestor, creates a replacement and checks which directory receives writes |
 | silent overwrite | extraction and packing both refuse with exit 1 and leave the first result byte-identical (§27) — unit and e2e |
 | corrupt input | `malformed.zip`, `malformed.7z`, `truncated.zip`, `corrupt-member.zip` must all fail on full consumption; corrupt exits **6**, unsupported exits **3**, and the two must not collapse (§24, §42) |
 | Unicode filenames | `utf8-paths.zip`, `unicode-rar5.rar`, plus a round trip that packs and re-extracts a directory whose name is Chinese and contains an emoji |

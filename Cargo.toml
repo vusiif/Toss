@@ -21,7 +21,7 @@ strip = "debuginfo"
 [features]
 default = []
 
-archive = ["dep:tempfile", "dep:libc", "dep:sevenz-rust2"]
+archive = ["dep:tempfile", "dep:libc", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys"]
 # Enables the image viewer. On Windows that is WIC + GDI through the
 # `windows` dependency; everywhere else it is the portable viewer — bundled
 # codecs and a winit/softbuffer window — whose dependencies are gated to
@@ -115,6 +115,7 @@ quick-xml = { version = "=0.42.0", features = ["serialize"], optional = true }
 # emitted, without the types and features their declarations name, wherever
 # P7-A passes null for them.
 [target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 windows = { version = "0.101", optional = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -135,6 +136,7 @@ wordf = { git = "https://github.com/vusiif/WorDF.git", rev = "550fb3b929e7efcaf4
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
+rustix = { version = "1.1", features = ["fs"], optional = true }
 
 # The portable image viewer (platform/portable/image). Every system library
 # underneath is loaded at run time — X11, Wayland and xkbcommon through

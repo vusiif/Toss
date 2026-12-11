@@ -256,12 +256,12 @@ cargo fmt --check
 The Windows executable is `target\release\toss.exe`. The repository configures
 static CRT linking for the Windows MSVC target. Native builds require the MSVC
 C/C++ build tools and CMake; the HEVC fallback additionally needs NASM and the
-MSYS2 bash/make tools used by `build.rs`. First builds may take several minutes.
+MSYS2 bash/make tools used by `build_support/ffmpeg/windows.rs`. First builds may take several minutes.
 Cargo dependencies must be downloaded before using `--offline`.
 
-Features include `archive`, `image`, `media`, `inspect`, `word`, `pdf`,
-`word-pdf` and `spreadsheet`. The `full` feature enables the complete current set. Feature names
-alone do not promise every planned command is implemented.
+Features include `archive`, `image`, `media`, `inspect`, `hash`, `file-parts`,
+`content-detection`, `word`, `pdf`, `word-pdf`, `spreadsheet` and `epub`. The
+`full` feature enables all of them.
 
 ## Development and verification
 

@@ -34,5 +34,8 @@ pub mod epub;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 
+#[cfg(feature = "word")]
+pub mod word_cfb;
+
 #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
 pub mod word_pdf;

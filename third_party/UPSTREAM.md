@@ -83,5 +83,5 @@ the feature-admission test exists to stop (Toss_AGENTS.md §49).
   (ARCHIVE_BACKEND.md §26, §27). Measured deltas are in
   ARCHIVE_BACKEND.md, "Dependency decision record", and in
   TOSS_PROJECT_MASTER_CONTEXT §7.4–§7.6 for the FFmpeg closure.
-- FFmpeg build flags live in `build.rs` only — never as ad-hoc edits or
-  patches inside this tree.
+- FFmpeg build flags live in `build_support/ffmpeg/windows.rs` and
+  `build_support/ffmpeg/unix.rs`. Keep the upstream tree verbatim.

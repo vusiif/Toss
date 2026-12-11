@@ -169,18 +169,19 @@ unsafe extern "C" {
     /// null or a handle only [`archive_write_free`] may take back.
     pub fn archive_write_new() -> *mut Archive;
 
-    /// Select the container format before anything is opened. Must be called
-    /// prior to `archive_write_open_filename`, or libarchive refuses to write.
+    /// Select the container format before opening the output.
     pub fn archive_write_set_format_7zip(archive: *mut Archive) -> c_int;
 
-    pub fn archive_write_open_filename(archive: *mut Archive, filename: *const c_char) -> c_int;
+    pub fn archive_write_set_bytes_in_last_block(archive: *mut Archive, bytes: c_int) -> c_int;
 
-    /// Wide-character form, Windows only — the same reason as
-    /// [`archive_read_open_filename_w`]: a destination Toss was handed may be
-    /// WTF-16 rather than UTF-8, and a pack that refused such a path would be
-    /// refusing work §22 says Toss must do (§22).
-    #[cfg(windows)]
-    pub fn archive_write_open_filename_w(archive: *mut Archive, filename: *const u16) -> c_int;
+    pub fn archive_write_open2(
+        archive: *mut Archive,
+        context: *mut c_void,
+        open: Option<unsafe extern "C" fn(*mut Archive, *mut c_void) -> c_int>,
+        write: unsafe extern "C" fn(*mut Archive, *mut c_void, *const c_void, usize) -> isize,
+        close: Option<unsafe extern "C" fn(*mut Archive, *mut c_void) -> c_int>,
+        free: Option<unsafe extern "C" fn(*mut Archive, *mut c_void) -> c_int>,
+    ) -> c_int;
 
     /// Write one member's header. The entry is borrowed: it stays owned by
     /// whoever created it and is not retained by the writer.

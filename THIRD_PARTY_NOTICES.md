@@ -75,7 +75,7 @@ dependency-gate decision tied to a real capability need, made then —
 not a side effect of Toss's own license.
 
 Enforcement is implemented and runs on every build that compiles the
-FFmpeg closure: after configure, `build.rs` (`assert_ffmpeg_license`)
+FFmpeg closure: after configure, `build_support/ffmpeg/mod.rs` (`assert_ffmpeg_license`)
 reads the produced `config.h` — the artifact configure actually wrote,
 not the flags we think we passed — and fails the build if `CONFIG_GPL 1`
 or `CONFIG_NONFREE 1` is present, or if either is not declared `0`. The
@@ -230,8 +230,8 @@ without overclaiming:
 | Version | 9.1 (verbatim release tarball, `third_party/ffmpeg/`) |
 | Upstream | FFmpeg project — licenses preserved upstream, tree never edited |
 | License of the built closure | **LGPL-2.1-or-later** — GPL components off, nonfree off (§2) |
-| Configure line (Windows) | lives in `build.rs` (`FFMPEG_OPTIONS`); capability = hevc decoder + matroska/mov demuxers + file protocol + swscale, from `--disable-everything` up |
-| Configure line (Linux and other Unix) | lives in `build.rs` (`FFMPEG_UNIX_OPTIONS`); there is no system media framework to lean on, so FFmpeg is the whole player: h264/hevc/vp8/vp9/mpeg4 video, aac/mp3/flac/opus/vorbis/ac3/dca/pcm audio, mov/matroska/avi/mp3/flac/wav demuxers, file protocol, swscale + swresample, from `--disable-everything --disable-autodetect` up. No AV1. Patent-encumbered decoders (H.264, HEVC, AAC, AC-3, DTS) are included by decision; patent licensing is separate from copyright licensing and is the distributor's to assess |
+| Configure line (Windows) | `FFMPEG_OPTIONS` in `build_support/ffmpeg/windows.rs`; enables the HEVC decoder, Matroska and MOV demuxers, file protocol and swscale from `--disable-everything` |
+| Configure line (Linux and other Unix) | `FFMPEG_UNIX_OPTIONS` in `build_support/ffmpeg/unix.rs`; FFmpeg provides h264/hevc/vp8/vp9/mpeg4 video, aac/mp3/flac/opus/vorbis/ac3/dca/pcm audio, mov/matroska/avi/mp3/flac/wav demuxers, file protocol, swscale + swresample, from `--disable-everything --disable-autodetect` up. No AV1. Patent-encumbered decoders (H.264, HEVC, AAC, AC-3, DTS) are included by decision; patent licensing is separate from copyright licensing and is the distributor's to assess |
 | Build mode | Windows: MSVC static (`--toolchain=msvc`). Unix: `configure` + `make`, static `.a` with `-fPIC`, plus Toss's own `media_shim.c`. Both ASM on (NASM required), driven by `build.rs` into `.native-cache`, only with the `media` feature; the same `config.h` license assertion runs on both |
 | Distribution | LGPL source obligations apply at release time; re-checked in the pre-release audit (§1) |
 
@@ -243,7 +243,7 @@ without overclaiming:
   their own (`third_party/libarchive/COPYING`, `third_party/zlib/README`,
   `third_party/xz/COPYING`, `third_party/ffmpeg/COPYING.LGPLv2.1`,
   `LICENSE` for GPLv3), and the crate texts are staged under
-  `docs/release-licenses/` for packing.
+  `scripts/release-licenses/` for packing.
 - Not the audit itself, and not a legal verdict — the bounded engineering
   audit (clause-level evidence and the open decisions) is
   `docs/LICENSE_AUDIT_REPORT.md`; the notices file intended to ship with
@@ -276,7 +276,7 @@ wording for each item: `docs/LICENSE_AUDIT_REPORT.md` §6–§7.
 3. **Ship with the exe**: `LICENSE`, this file, the notices file built
    from `docs/RELEASE_NOTICES_DRAFT.md`, and
    `third_party/ffmpeg/COPYING.LGPLv2.1`.
-4. **Include the staged crate texts** from `docs/release-licenses/`
+4. **Include the staged crate texts** from `scripts/release-licenses/`
    (windows-rs + proc-macro2 family MIT/Apache-2.0, unicode-ident
    Unicode License v3).
 5. **Notices must reproduce** the libarchive `COPYING` block, the zlib
@@ -286,6 +286,6 @@ wording for each item: `docs/LICENSE_AUDIT_REPORT.md` §6–§7.
    lives.
 7. **Tie source to the binary**: record the release tag/commit next to
    the exe's SHA-256 (`docs/logs/release-candidate.sha256`).
-8. **Re-run** the license invariant (automatic in `build.rs`), the
+8. **Re-run** the license invariant (automatic in `build_support/ffmpeg/mod.rs`), the
    `avcodec.lib` symbol grep for GPL/IJG-sensitive objects, and items 3–5
    if any build input changed.

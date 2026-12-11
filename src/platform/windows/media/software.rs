@@ -30,6 +30,9 @@
 //! v1 is silent video only: no audio stream is opened, `Up`/`Down` do
 //! nothing, and the console says so plainly rather than implying sound.
 
+mod paint;
+mod playback;
+
 use std::mem::size_of;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -38,9 +41,8 @@ use windows::Win32::Foundation::{
     ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLACK_BRUSH, BeginPaint, DIB_RGB_COLORS, EndPaint,
-    FillRect, GetDC, GetStockObject, HALFTONE, HBRUSH, HDC, InvalidateRect, PAINTSTRUCT, RGBQUAD,
-    ReleaseDC, SRCCOPY, SetBrushOrgEx, SetStretchBltMode, StretchDIBits, UpdateWindow,
+    BLACK_BRUSH, BeginPaint, EndPaint, GetStockObject, HBRUSH, InvalidateRect, PAINTSTRUCT,
+    UpdateWindow,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -50,14 +52,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-    GetClientRect, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HWND_NOTOPMOST,
-    HWND_TOPMOST, IDC_ARROW, IsWindow, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage,
+    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST,
+    IDC_ARROW, IsWindow, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage,
     RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_DESTROY, WM_KEYDOWN,
     WM_NCDESTROY, WM_PAINT, WM_QUIT, WM_TIMER, WNDCLASS_STYLES, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use self::paint::{present, render};
+use self::playback::{decode_pending, on_tick, promote, request_seek};
 use super::libav::HevcReader;
 use crate::core::error::TossError;
 use crate::core::log;
@@ -537,152 +541,6 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-/// Promote the decoded-ahead picture to visible, swapping the two buffers so
-/// both allocations are reused rather than freed and remade.
-fn promote(state: &mut SoftwareState) {
-    std::mem::swap(&mut state.visible, &mut state.pending);
-    state.visible_valid = true;
-    state.pending_valid = false;
-}
-
-/// Decode the next picture into the `pending` buffer.
-///
-/// `Ok(true)` means `pending` now holds a picture; `Ok(false)` is the clean
-/// end of the file.
-fn decode_pending(state: &mut SoftwareState) -> Result<bool, TossError> {
-    let Some(frame) = state.reader.next_frame()? else {
-        return Ok(false);
-    };
-    state.pending.set_pixels(
-        frame.data,
-        frame.width,
-        frame.height,
-        frame.pts_100ns,
-        frame.duration_100ns,
-    )?;
-    state.pending_valid = true;
-    Ok(true)
-}
-
-/// Advance the clock, service any seek, then show every due picture within a
-/// budget. Returns `true` when the window should close.
-fn on_tick(state: &mut SoftwareState, window: HWND) -> bool {
-    let now = Instant::now();
-    let elapsed = now.duration_since(state.last_tick);
-    state.last_tick = now;
-    state.clock.advance(elapsed);
-
-    // A pending seek is serviced first, and even while paused, so the sought
-    // picture appears without resuming and Esc stays responsive throughout.
-    if state.seeking.is_some() {
-        return service_seek(state, window);
-    }
-
-    if state.exhausted {
-        let end = units(state.visible.pts.saturating_add(state.visible.dur.max(0)));
-        return state.clock.media >= end;
-    }
-    if state.clock.paused {
-        return false;
-    }
-
-    let mut budget = MAX_FRAMES_PER_TICK;
-    while budget > 0 {
-        if !state.pending_valid {
-            match decode_pending(state) {
-                Ok(true) => {}
-                Ok(false) => {
-                    state.exhausted = true;
-                    break;
-                }
-                Err(err) => {
-                    state.error = Some(err);
-                    return true;
-                }
-            }
-        }
-        if !due(state.clock.media, state.pending.pts) {
-            break;
-        }
-        promote(state);
-        present(state, window);
-        budget -= 1;
-    }
-
-    false
-}
-
-/// Do a bounded slice of a pending seek. Returns `true` only on a fatal error.
-///
-/// The key handler never decodes: it records the target and returns, and this
-/// runs a few preroll pictures per tick until the first picture at or after
-/// the target is shown. A long GOP therefore never blocks the queue.
-fn service_seek(state: &mut SoftwareState, window: HWND) -> bool {
-    let (target, started) = match &state.seeking {
-        Some(seek) => (seek.target, seek.started),
-        None => return false,
-    };
-
-    if !started {
-        if let Err(err) = state.reader.seek(target) {
-            state.error = Some(err);
-            state.seeking = None;
-            return true;
-        }
-        if let Some(seek) = state.seeking.as_mut() {
-            seek.started = true;
-        }
-    }
-
-    let mut budget = MAX_PREROLL_PER_TICK;
-    while budget > 0 {
-        budget -= 1;
-        match decode_pending(state) {
-            Ok(true) => {}
-            Ok(false) => {
-                // Landed past the end: quiet EOF. Leave the last visible
-                // picture on screen and let the exhausted rule close us.
-                state.pending_valid = false;
-                state.exhausted = true;
-                state.clock.seek_to(units(target));
-                state.seeking = None;
-                return false;
-            }
-            Err(err) => {
-                state.error = Some(err);
-                state.seeking = None;
-                return true;
-            }
-        }
-        let pts = state.pending.pts;
-        let dur = state.pending.dur.max(0);
-        if frame_before(pts, dur, target) {
-            continue; // preroll: decoded only to reach the target
-        }
-        promote(state);
-        state.exhausted = false;
-        state.clock.seek_to(units(target.max(pts)));
-        state.seeking = None;
-        present(state, window);
-        return false;
-    }
-
-    false // budget spent; carry on next tick
-}
-
-/// Record a seek the timer will service. No Win32 and no decoding here.
-fn request_seek(state: &mut SoftwareState, target: i64) {
-    let ceiling = if state.duration > 0 {
-        state.duration
-    } else {
-        i64::MAX
-    };
-    state.seeking = Some(PendingSeek {
-        target: target.clamp(0, ceiling),
-        started: false,
-    });
-}
-
 /// Answer one key press. Returns what the window procedure should do next;
 /// no window is destroyed and no long work is done inside here.
 fn handle_key(state: &mut SoftwareState, window: HWND, key: u16) -> KeyAction {
@@ -787,125 +645,6 @@ fn apply_fullscreen(window: HWND, plan: FullscreenPlan) {
     }
 }
 
-/// Draw the current picture now, drawing straight to the window's DC.
-///
-/// Deliberately *not* `InvalidateRect` + `UpdateWindow`: the latter sends a
-/// `WM_PAINT` synchronously, re-entering the window procedure while the
-/// caller holds a mutable borrow of the state. Drawing here re-enters
-/// nothing, so the visible picture is exactly the one the clock has reached —
-/// never the decoded-ahead one in `pending`.
-fn present(state: &SoftwareState, window: HWND) {
-    if !state.visible_valid || state.visible.pixels.is_empty() {
-        return;
-    }
-
-    // SAFETY: `window` is live for this call; `GetDC` returns a DC the paired
-    // `ReleaseDC` gives back, and `render` only reads `state`.
-    unsafe {
-        let dc = GetDC(Some(window));
-        if !dc.is_invalid() {
-            render(state, window, dc);
-            let _ = ReleaseDC(Some(window), dc);
-        }
-    }
-}
-
-/// Paint the *visible* buffer into `dc`, letterboxed, over a black client.
-fn render(state: &SoftwareState, window: HWND, dc: HDC) {
-    let mut client = RECT::default();
-    // SAFETY: writable out-storage; the window is live for this message.
-    unsafe {
-        let _ = GetClientRect(window, &mut client);
-    }
-
-    // Clear the whole client black first: after a resize or a fullscreen
-    // round trip the letterbox margins move, and stale video pixels there
-    // must not survive. The class brush only erases newly-exposed regions,
-    // which is not enough once the picture has shrunk.
-    //
-    // SAFETY: `dc` is valid for this call; the stock black brush is immortal.
-    unsafe {
-        let black = HBRUSH(GetStockObject(BLACK_BRUSH).0);
-        let _ = FillRect(dc, &client, black);
-    }
-
-    if !state.visible_valid || state.visible.pixels.is_empty() {
-        return;
-    }
-
-    let frame_width = state.visible.width as i32;
-    let frame_height = state.visible.height as i32;
-    if frame_width <= 0 || frame_height <= 0 {
-        return;
-    }
-
-    let client_width = (client.right - client.left).max(1);
-    let client_height = (client.bottom - client.top).max(1);
-
-    // Aspect-preserving fit, centred: the largest rectangle of the frame's
-    // shape that fits the client, with black bars where it does not.
-    let scale = f64::min(
-        f64::from(client_width) / f64::from(frame_width),
-        f64::from(client_height) / f64::from(frame_height),
-    );
-    let draw_width = ((f64::from(frame_width) * scale).round() as i32).max(1);
-    let draw_height = ((f64::from(frame_height) * scale).round() as i32).max(1);
-    let x = (client_width - draw_width) / 2;
-    let y = (client_height - draw_height) / 2;
-
-    let info = bitmap_info(state.visible.width, state.visible.height);
-
-    // SAFETY: `dc` came from `BeginPaint` or `GetDC` on this window and stays
-    // valid for the call; `info` describes `pixels`, which lives as long as
-    // the state; `StretchDIBits` reads the buffer during the call and keeps
-    // no pointer.
-    unsafe {
-        // Averaging only when shrinking: enlarging has no samples to drop,
-        // and the viewer's lesson is that HALFTONE smears an enlarged edge.
-        if draw_width < frame_width || draw_height < frame_height {
-            let _ = SetStretchBltMode(dc, HALFTONE);
-            let _ = SetBrushOrgEx(dc, 0, 0, None);
-        }
-        let _ = StretchDIBits(
-            dc,
-            x,
-            y,
-            draw_width,
-            draw_height,
-            0,
-            0,
-            frame_width,
-            frame_height,
-            Some(state.visible.pixels.as_ptr().cast()),
-            &info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
-    }
-}
-
-/// The `BITMAPINFO` describing a BGRA8 buffer to GDI.
-///
-/// The negative height means top-down, the order swscale writes and GDI
-/// would otherwise flip. Same header the viewer asserts directly.
-fn bitmap_info(width: u32, height: u32) -> BITMAPINFO {
-    BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width as i32,
-            biHeight: -(height as i32),
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            biSizeImage: 0,
-            ..BITMAPINFOHEADER::default()
-        },
-        // 32-bit BI_RGB reads no colour table; one placeholder satisfies the
-        // struct's shape and nothing consults it.
-        bmiColors: [RGBQUAD::default()],
-    }
-}
-
 /// Install the window procedure under `CLASS_NAME`, tolerating the class
 /// already existing (a second attempt in the same process).
 fn register_class(path: &Path, instance: HINSTANCE) -> Result<(), TossError> {
@@ -952,185 +691,4 @@ fn title_of(path: &Path) -> HSTRING {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A headless model of the window's promotion rule, built from the very
-    /// same `Clock`, `due` and `frame_before` the window uses. It exists so
-    /// the pacing, pause and lookahead behaviour is proved without Win32.
-    struct Model {
-        clock: Clock,
-        upcoming: std::collections::VecDeque<(i64, i64)>,
-        pending: Option<(i64, i64)>,
-        visible_pts: Option<i64>,
-        displayed: Vec<i64>,
-    }
-
-    impl Model {
-        fn new(pictures: &[(i64, i64)]) -> Self {
-            let mut model = Model {
-                clock: Clock::default(),
-                upcoming: pictures.iter().copied().collect(),
-                pending: None,
-                visible_pts: None,
-                displayed: Vec::new(),
-            };
-            model.refill_pending();
-            if let Some((pts, _)) = model.pending {
-                model.clock.seek_to(units(pts));
-            }
-            model.promote();
-            model
-        }
-
-        fn refill_pending(&mut self) {
-            if self.pending.is_none() {
-                self.pending = self.upcoming.pop_front();
-            }
-        }
-
-        fn promote(&mut self) {
-            while let Some((pts, _)) = self.pending {
-                if !due(self.clock.media, pts) {
-                    break;
-                }
-                self.visible_pts = Some(pts);
-                self.displayed.push(pts);
-                self.pending = None;
-                self.refill_pending();
-            }
-        }
-
-        fn tick(&mut self, elapsed: Duration) {
-            self.clock.advance(elapsed);
-            self.promote();
-        }
-    }
-
-    #[test]
-    fn units_are_one_hundred_nanoseconds() {
-        assert_eq!(units(10_000_000), Duration::from_secs(1));
-        assert_eq!(units(1_000_000), Duration::from_millis(100));
-        assert_eq!(units(50_000_000), Duration::from_secs(5));
-        assert_eq!(units(-5), Duration::ZERO);
-    }
-
-    #[test]
-    fn the_clock_freezes_while_paused_and_jumps_on_seek() {
-        let mut clock = Clock::default();
-        clock.advance(Duration::from_millis(30));
-        assert_eq!(clock.media, Duration::from_millis(30));
-
-        clock.paused = true;
-        clock.advance(Duration::from_millis(70));
-        assert_eq!(
-            clock.media,
-            Duration::from_millis(30),
-            "a paused clock must not advance"
-        );
-
-        clock.paused = false;
-        clock.advance(Duration::from_millis(5));
-        assert_eq!(clock.media, Duration::from_millis(35));
-
-        clock.seek_to(Duration::from_millis(1));
-        assert_eq!(clock.media, Duration::from_millis(1));
-    }
-
-    #[test]
-    fn the_lookahead_is_not_shown_before_its_pts_and_pause_freezes_it() {
-        // Three pictures 100 ms apart: 0, 100 ms, 200 ms.
-        let mut model = Model::new(&[
-            (0, 1_000_000),
-            (1_000_000, 1_000_000),
-            (2_000_000, 1_000_000),
-        ]);
-
-        assert_eq!(
-            model.displayed,
-            vec![0],
-            "only the first picture is due at 0"
-        );
-        assert_eq!(model.visible_pts, Some(0));
-
-        // The second picture is decoded ahead (`pending`) but must stay
-        // hidden until the clock reaches it.
-        assert_eq!(model.pending, Some((1_000_000, 1_000_000)));
-        model.tick(Duration::from_millis(10));
-        assert_eq!(model.displayed, vec![0], "10 ms is before the 100 ms PTS");
-        assert_eq!(
-            model.visible_pts,
-            Some(0),
-            "repaint keeps the visible picture"
-        );
-
-        model.tick(Duration::from_millis(90));
-        assert_eq!(model.displayed, vec![0, 1_000_000], "due at 100 ms");
-
-        // Pausing must freeze promotion even if wall time passes.
-        model.clock.paused = true;
-        model.tick(Duration::from_millis(5_000));
-        assert_eq!(
-            model.displayed,
-            vec![0, 1_000_000],
-            "a paused clock promotes nothing"
-        );
-        assert_eq!(model.visible_pts, Some(1_000_000));
-
-        model.clock.paused = false;
-        model.tick(Duration::from_millis(100));
-        assert_eq!(model.displayed, vec![0, 1_000_000, 2_000_000]);
-    }
-
-    #[test]
-    fn preroll_keeps_only_the_picture_covering_the_target() {
-        // Wholly before the 500 ms target: discarded.
-        assert!(frame_before(0, 1_000_000, 5_000_000));
-        assert!(frame_before(4_500_000, 400_000, 5_000_000)); // ends at 4.9M
-        assert!(frame_before(4_000_000, 1_000_000, 5_000_000)); // ends exactly at 5M
-        // Covering the target, or landing on/after it: kept.
-        assert!(!frame_before(4_500_000, 1_000_000, 5_000_000)); // 4.5M..5.5M covers 5M
-        assert!(!frame_before(5_000_000, 1_000_000, 5_000_000)); // starts at 5M
-        assert!(!frame_before(6_000_000, 1_000_000, 5_000_000)); // starts after it
-    }
-
-    #[test]
-    fn growing_a_frame_buffer_reserves_rather_than_aborts() {
-        let mut frame = Frame::default();
-        frame
-            .set_pixels(&[0u8; 16], 2, 2, 0, 1_000_000)
-            .expect("small buffer");
-        assert_eq!(frame.pixels.len(), 16);
-        // Shrinking then growing reuses the same allocation without error.
-        frame
-            .set_pixels(&[0u8; 4], 1, 1, 1, 1_000_000)
-            .expect("shrink");
-        assert_eq!(frame.pixels.len(), 4);
-        frame
-            .set_pixels(&[7u8; 64], 4, 4, 2, 1_000_000)
-            .expect("grow again");
-        assert_eq!(frame.pixels.len(), 64);
-        assert!(frame.pixels.iter().all(|&byte| byte == 7));
-    }
-
-    /// The direct software path, on a real desktop.
-    ///
-    /// Ignored rather than run by default: it opens a window and pumps a
-    /// message loop until the one-second fixture ends, which no headless CI
-    /// runner can do (the same reason the MF lifecycle test is ignored).
-    /// There is no env var or CLI flag that selects software playback in
-    /// production — this entry calls the function the fallback chain calls,
-    /// so what it proves is the real path with no override.
-    #[test]
-    #[ignore = "opens a real window: run on a desktop with `cargo test -- --ignored`"]
-    fn software_path_plays_the_hevc_fixture_to_its_end() {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("corpus")
-            .join("media")
-            .join("hevc.mkv");
-
-        let outcome = play(&fixture);
-        assert!(outcome.is_ok(), "software playback failed: {outcome:?}");
-    }
-}
+mod tests;

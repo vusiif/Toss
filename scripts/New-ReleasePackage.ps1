@@ -465,7 +465,7 @@ $sourceHashes = [System.Collections.Generic.Dictionary[string, string]]::new([Sy
 # Freshness is measured against real cargo build inputs only: code,
 # manifests, vendored native trees, cargo config. A doc edit (README-style
 # *.md, logs) does not invalidate the executable; a source edit does.
-$buildInputPattern = '^(src|tests|benches|examples|third_party|\.cargo)/|^(build\.rs|Cargo\.toml|Cargo\.lock|rust-toolchain|rust-toolchain\.toml)$'
+$buildInputPattern = '^(src|tests|benches|examples|third_party|build_support|\.cargo)/|^(build\.rs|Cargo\.toml|Cargo\.lock|rust-toolchain|rust-toolchain\.toml)$'
 $newestInputUtc = [System.DateTime]::MinValue
 $newestInputPath = ''
 $newestBuildInputUtc = [System.DateTime]::MinValue

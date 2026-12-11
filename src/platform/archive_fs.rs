@@ -8,6 +8,11 @@ pub struct DiskSpace {
     pub allocation_unit: u64,
 }
 
+#[cfg(feature = "archive")]
+mod directory;
+#[cfg(feature = "archive")]
+pub use directory::{ArchiveDir, MemberKind, MemberMetadata};
+
 #[cfg(windows)]
 mod native {
     use super::*;

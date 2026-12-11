@@ -1,0 +1,180 @@
+use super::*;
+
+/// A headless model of the window's promotion rule, built from the very
+/// same `Clock`, `due` and `frame_before` the window uses. It exists so
+/// the pacing, pause and lookahead behaviour is proved without Win32.
+struct Model {
+    clock: Clock,
+    upcoming: std::collections::VecDeque<(i64, i64)>,
+    pending: Option<(i64, i64)>,
+    visible_pts: Option<i64>,
+    displayed: Vec<i64>,
+}
+
+impl Model {
+    fn new(pictures: &[(i64, i64)]) -> Self {
+        let mut model = Model {
+            clock: Clock::default(),
+            upcoming: pictures.iter().copied().collect(),
+            pending: None,
+            visible_pts: None,
+            displayed: Vec::new(),
+        };
+        model.refill_pending();
+        if let Some((pts, _)) = model.pending {
+            model.clock.seek_to(units(pts));
+        }
+        model.promote();
+        model
+    }
+
+    fn refill_pending(&mut self) {
+        if self.pending.is_none() {
+            self.pending = self.upcoming.pop_front();
+        }
+    }
+
+    fn promote(&mut self) {
+        while let Some((pts, _)) = self.pending {
+            if !due(self.clock.media, pts) {
+                break;
+            }
+            self.visible_pts = Some(pts);
+            self.displayed.push(pts);
+            self.pending = None;
+            self.refill_pending();
+        }
+    }
+
+    fn tick(&mut self, elapsed: Duration) {
+        self.clock.advance(elapsed);
+        self.promote();
+    }
+}
+
+#[test]
+fn units_are_one_hundred_nanoseconds() {
+    assert_eq!(units(10_000_000), Duration::from_secs(1));
+    assert_eq!(units(1_000_000), Duration::from_millis(100));
+    assert_eq!(units(50_000_000), Duration::from_secs(5));
+    assert_eq!(units(-5), Duration::ZERO);
+}
+
+#[test]
+fn the_clock_freezes_while_paused_and_jumps_on_seek() {
+    let mut clock = Clock::default();
+    clock.advance(Duration::from_millis(30));
+    assert_eq!(clock.media, Duration::from_millis(30));
+
+    clock.paused = true;
+    clock.advance(Duration::from_millis(70));
+    assert_eq!(
+        clock.media,
+        Duration::from_millis(30),
+        "a paused clock must not advance"
+    );
+
+    clock.paused = false;
+    clock.advance(Duration::from_millis(5));
+    assert_eq!(clock.media, Duration::from_millis(35));
+
+    clock.seek_to(Duration::from_millis(1));
+    assert_eq!(clock.media, Duration::from_millis(1));
+}
+
+#[test]
+fn the_lookahead_is_not_shown_before_its_pts_and_pause_freezes_it() {
+    // Three pictures 100 ms apart: 0, 100 ms, 200 ms.
+    let mut model = Model::new(&[
+        (0, 1_000_000),
+        (1_000_000, 1_000_000),
+        (2_000_000, 1_000_000),
+    ]);
+
+    assert_eq!(
+        model.displayed,
+        vec![0],
+        "only the first picture is due at 0"
+    );
+    assert_eq!(model.visible_pts, Some(0));
+
+    // The second picture is decoded ahead (`pending`) but must stay
+    // hidden until the clock reaches it.
+    assert_eq!(model.pending, Some((1_000_000, 1_000_000)));
+    model.tick(Duration::from_millis(10));
+    assert_eq!(model.displayed, vec![0], "10 ms is before the 100 ms PTS");
+    assert_eq!(
+        model.visible_pts,
+        Some(0),
+        "repaint keeps the visible picture"
+    );
+
+    model.tick(Duration::from_millis(90));
+    assert_eq!(model.displayed, vec![0, 1_000_000], "due at 100 ms");
+
+    // Pausing must freeze promotion even if wall time passes.
+    model.clock.paused = true;
+    model.tick(Duration::from_millis(5_000));
+    assert_eq!(
+        model.displayed,
+        vec![0, 1_000_000],
+        "a paused clock promotes nothing"
+    );
+    assert_eq!(model.visible_pts, Some(1_000_000));
+
+    model.clock.paused = false;
+    model.tick(Duration::from_millis(100));
+    assert_eq!(model.displayed, vec![0, 1_000_000, 2_000_000]);
+}
+
+#[test]
+fn preroll_keeps_only_the_picture_covering_the_target() {
+    // Wholly before the 500 ms target: discarded.
+    assert!(frame_before(0, 1_000_000, 5_000_000));
+    assert!(frame_before(4_500_000, 400_000, 5_000_000)); // ends at 4.9M
+    assert!(frame_before(4_000_000, 1_000_000, 5_000_000)); // ends exactly at 5M
+    // Covering the target, or landing on/after it: kept.
+    assert!(!frame_before(4_500_000, 1_000_000, 5_000_000)); // 4.5M..5.5M covers 5M
+    assert!(!frame_before(5_000_000, 1_000_000, 5_000_000)); // starts at 5M
+    assert!(!frame_before(6_000_000, 1_000_000, 5_000_000)); // starts after it
+}
+
+#[test]
+fn growing_a_frame_buffer_reserves_rather_than_aborts() {
+    let mut frame = Frame::default();
+    frame
+        .set_pixels(&[0u8; 16], 2, 2, 0, 1_000_000)
+        .expect("small buffer");
+    assert_eq!(frame.pixels.len(), 16);
+    // Shrinking then growing reuses the same allocation without error.
+    frame
+        .set_pixels(&[0u8; 4], 1, 1, 1, 1_000_000)
+        .expect("shrink");
+    assert_eq!(frame.pixels.len(), 4);
+    frame
+        .set_pixels(&[7u8; 64], 4, 4, 2, 1_000_000)
+        .expect("grow again");
+    assert_eq!(frame.pixels.len(), 64);
+    assert!(frame.pixels.iter().all(|&byte| byte == 7));
+}
+
+/// The direct software path, on a real desktop.
+///
+/// Ignored rather than run by default: it opens a window and pumps a
+/// message loop until the one-second fixture ends, which no headless CI
+/// runner can do (the same reason the MF lifecycle test is ignored).
+/// There is no env var or CLI flag that selects software playback in
+/// production — this entry calls the function the fallback chain calls,
+/// so what it proves is the real path with no override.
+#[test]
+#[ignore = "opens a real window: run on a desktop with `cargo test -- --ignored`"]
+fn software_path_plays_the_hevc_fixture_to_its_end() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("corpus")
+        .join("media")
+        .join("hevc.mkv");
+
+    let outcome = play(&fixture);
+    assert!(outcome.is_ok(), "software playback failed: {outcome:?}");
+}

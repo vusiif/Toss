@@ -93,6 +93,7 @@ typedef struct TossStream {
     AVCodecContext *ctx; /* NULL when the stream is absent or disabled */
     int index;
     int done; /* the decoder has returned end-of-stream after a flush */
+    int flush_sent; /* the decoder accepted the end-of-stream packet */
     long long last_pts;
     long long last_dur;
 } TossStream;
@@ -444,7 +445,8 @@ static int publish_audio(TossMedia *h, TossMediaChunk *out)
 {
     const AVFrame *frame = h->frame;
     int channels = frame->ch_layout.nb_channels;
-    if (frame->nb_samples <= 0 || frame->sample_rate <= 0 || channels <= 0) {
+    if (frame->nb_samples <= 0 || frame->sample_rate <= 0 || channels <= 0 ||
+        !frame->extended_data || !frame->extended_data[0]) {
         return TOSS_MEDIA_E_DATA;
     }
 
@@ -476,7 +478,7 @@ static int publish_audio(TossMedia *h, TossMediaChunk *out)
     }
 
     int capacity = swr_get_out_samples(h->swr, frame->nb_samples);
-    if (sound_room(h, capacity) < 0) {
+    if (capacity < 0 || (capacity > 0 && sound_room(h, capacity) < 0)) {
         return TOSS_MEDIA_E_INTERNAL;
     }
 
@@ -593,9 +595,7 @@ int toss_media_next(TossMedia *h, TossMediaChunk *out)
             int ret = avcodec_receive_frame(stream->ctx, h->frame);
             if (ret == AVERROR(EAGAIN)) {
                 h->draining = NULL;
-                if (h->flushing) {
-                    /* Nothing more to feed it: an empty-handed decoder in
-                     * flush mode is finished. */
+                if (stream->flush_sent) {
                     stream->done = 1;
                 }
                 continue;
@@ -613,7 +613,8 @@ int toss_media_next(TossMedia *h, TossMediaChunk *out)
                 h->draining = NULL;
                 continue;
             }
-            int code = stream == &h->video ? publish_video(h, out) : publish_audio(h, out);
+            int code = !h->frame->data[0] ? TOSS_MEDIA_E_DATA :
+                       stream == &h->video ? publish_video(h, out) : publish_audio(h, out);
             av_frame_unref(h->frame);
             if (code == TOSS_MEDIA_E_DATA) {
                 int verdict = bad_data(h);
@@ -646,6 +647,20 @@ int toss_media_next(TossMedia *h, TossMediaChunk *out)
                  * not play: that is damage, not a short film. */
                 return h->produced == 0 ? TOSS_MEDIA_E_DATA : 0;
             }
+            if (!stream->flush_sent) {
+                int ret = avcodec_send_packet(stream->ctx, NULL);
+                if (ret == AVERROR_EOF) {
+                    stream->done = 1;
+                    continue;
+                }
+                if (ret < 0 && ret != AVERROR(EAGAIN)) {
+                    h->finished = 1;
+                    return TOSS_MEDIA_E_DATA;
+                }
+                /* If the decoder still has queued frames, receive those
+                 * first and retry the flush packet when it asks for input. */
+                stream->flush_sent = ret == 0;
+            }
             h->draining = stream;
             continue;
         }
@@ -653,12 +668,6 @@ int toss_media_next(TossMedia *h, TossMediaChunk *out)
         int ret = av_read_frame(h->fmt, h->pkt);
         if (ret == AVERROR_EOF) {
             h->flushing = 1;
-            if (h->video.ctx) {
-                avcodec_send_packet(h->video.ctx, NULL);
-            }
-            if (h->audio.ctx) {
-                avcodec_send_packet(h->audio.ctx, NULL);
-            }
             continue;
         }
         if (ret < 0) {
@@ -718,6 +727,8 @@ int toss_media_seek(TossMedia *h, long long pos_100ns)
     av_frame_unref(h->frame);
     h->video.done = 0;
     h->audio.done = 0;
+    h->video.flush_sent = 0;
+    h->audio.flush_sent = 0;
     h->video.last_pts = pos_100ns;
     h->audio.last_pts = pos_100ns;
     h->video.last_dur = 0;

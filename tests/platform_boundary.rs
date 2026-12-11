@@ -13,7 +13,14 @@ use std::path::{Path, PathBuf};
 
 /// Layers that must stay free of platform specifics (`Toss_AGENTS.md` §12,
 /// and §6 of the Phase 6 guide, plus `detection` for the same reason).
-const PORTABLE_DIRS: [&str; 4] = ["src/core", "src/handlers", "src/dispatch", "src/detection"];
+const PORTABLE_DIRS: &[&str] = &[
+    "src/backend",
+    "src/cli",
+    "src/core",
+    "src/detection",
+    "src/dispatch",
+    "src/handlers",
+];
 
 /// The capability facade. It may name the platform module — that is what a
 /// facade is for — but it may not carry a platform *type*.
@@ -38,6 +45,12 @@ const WINDOWS_TYPES: &[&str] = &[
     "IMF",
     "CreateWindowExW",
     "StretchDIBits",
+    "kernel32",
+    "extern \"system\"",
+    "GetConsoleWindow",
+    "GetStdHandle",
+    "AllocConsole",
+    "AttachConsole",
 ];
 
 /// References to the platform implementation itself, which the facade needs

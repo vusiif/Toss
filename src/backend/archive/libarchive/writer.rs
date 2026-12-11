@@ -9,21 +9,25 @@
 //! creation and extraction under one abstraction; the caller only decides
 //! *which file* to produce (§21).
 
-use std::ffi::CStr;
-use std::io::Read;
+use std::ffi::{CStr, c_void};
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::mem::DropGuard;
 use std::os::raw::{c_long, c_uint};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::directory_walk::{io_failure, walk_tree};
+use super::directory_walk::{directory_failure, io_failure, walk_tree};
 use super::raw;
 use crate::backend::archive::types::ArchiveError;
+use crate::platform::archive_fs::{ArchiveDir, MemberKind};
 
 /// Owned handle for a libarchive writer.
 pub struct Writer {
     inner: NonNull<raw::Archive>,
+    // The address passed to libarchive stays valid through archive_write_free.
+    file: NonNull<File>,
     /// Kept so a failed write can name the destination it could not produce.
     output: PathBuf,
 }
@@ -54,17 +58,44 @@ impl Writer {
                 )));
             }
 
-            let opened = open_path(inner.as_ptr(), &output);
+            let file = match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&output)
+            {
+                Ok(file) => NonNull::from(Box::leak(Box::new(file))),
+                Err(err) => {
+                    raw::archive_write_free(inner.as_ptr());
+                    return Err(match err.kind() {
+                        io::ErrorKind::AlreadyExists => ArchiveError::OutputConflict(output),
+                        _ => io_failure(&output, &err),
+                    });
+                }
+            };
+            raw::archive_write_set_bytes_in_last_block(inner.as_ptr(), 1);
+            let opened = raw::archive_write_open2(
+                inner.as_ptr(),
+                file.as_ptr().cast(),
+                None,
+                write_block,
+                None,
+                None,
+            );
             if opened < 0 {
                 let detail = error_string(inner.as_ptr());
                 raw::archive_write_free(inner.as_ptr());
+                drop(Box::from_raw(file.as_ptr()));
                 return Err(ArchiveError::BackendFailure(format!(
                     "cannot create {}: {detail}",
                     output.display()
                 )));
             }
 
-            Ok(Self { inner, output })
+            Ok(Self {
+                inner,
+                file,
+                output,
+            })
         }
     }
 
@@ -137,13 +168,16 @@ impl Writer {
     /// byte for byte — otherwise every run would differ by directory order
     /// alone and no diff of two outputs could be trusted.
     pub fn add_tree(&self, source: &Path) -> Result<(u64, u64), ArchiveError> {
-        walk_tree(source, |path, relative, metadata| {
-            let modified = modified_from(metadata);
-            if metadata.is_dir() {
+        let root = ArchiveDir::open(source).map_err(|err| directory_failure(source, &err))?;
+        walk_tree(&root, source, |relative, metadata| {
+            let modified = metadata.modified.and_then(modified_from);
+            if metadata.kind == MemberKind::Directory {
                 self.add_directory(relative, modified)
             } else {
-                let mut stream = std::fs::File::open(path).map_err(|err| io_failure(path, &err))?;
-                self.add_file(relative, &mut stream, metadata.len(), modified)
+                let mut stream = root
+                    .open_file(relative, metadata.len)
+                    .map_err(|err| io_failure(&source.join(relative), &err))?;
+                self.add_file(relative, &mut stream, metadata.len, modified)
                     .map(|_| ())
             }
         })
@@ -218,6 +252,7 @@ impl Drop for Writer {
         // an error path — still flushes.
         unsafe {
             raw::archive_write_free(self.inner.as_ptr());
+            drop(Box::from_raw(self.file.as_ptr()));
         }
     }
 }
@@ -275,33 +310,52 @@ unsafe fn set_entry_name(entry: *mut raw::ArchiveEntry, path: &Path) -> Result<(
     }
 }
 
-fn open_path(archive: *mut raw::Archive, output: &Path) -> std::os::raw::c_int {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-
-        let mut wide: Vec<u16> = output.as_os_str().encode_wide().collect();
-        wide.push(0);
-
-        // SAFETY: `archive` is a live writer and `wide` is NUL-terminated and
-        // outlives the call.
-        unsafe { raw::archive_write_open_filename_w(archive, wide.as_ptr()) }
+unsafe extern "C" fn write_block(
+    _: *mut raw::Archive,
+    context: *mut c_void,
+    buffer: *const c_void,
+    len: usize,
+) -> isize {
+    if len == 0 {
+        return 0;
     }
-
-    #[cfg(not(windows))]
-    {
-        use std::os::unix::ffi::OsStrExt;
-
-        let mut bytes = output.as_os_str().as_bytes().to_vec();
-        if bytes.contains(&0) {
-            return -30; // ARCHIVE_FATAL — checked below, never unwrapped.
-        }
-        bytes.push(0);
-
-        // SAFETY: `archive` is a live writer and `bytes` is NUL-terminated
-        // and outlives the call.
-        unsafe { raw::archive_write_open_filename(archive, bytes.as_ptr().cast()) }
+    let Ok(written) = isize::try_from(len) else {
+        return -1;
+    };
+    // SAFETY: The writer owns the file until libarchive closes and frees it.
+    // Libarchive owns the readable buffer for the duration of this call.
+    let (file, bytes) = unsafe {
+        (
+            &mut *context.cast::<File>(),
+            std::slice::from_raw_parts(buffer.cast(), len),
+        )
+    };
+    match file.write_all(bytes) {
+        Ok(()) => written,
+        Err(_) => -1,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn fallback_writer_creates_and_preserves_an_existing_archive() {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("归档.7z");
+    let mut writer = Writer::seven_zip(path.clone()).unwrap();
+    writer
+        .add_file(Path::new("entry.txt"), &mut &b"hello"[..], 5, None)
+        .unwrap();
+    writer.finish().unwrap();
+    drop(writer);
+    let original = std::fs::read(&path).unwrap();
+    let entries = super::reader::Reader::list(&path).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path, Path::new("entry.txt"));
+    assert!(matches!(
+        Writer::seven_zip(path.clone()),
+        Err(ArchiveError::OutputConflict(_))
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
 }
 
 /// When this entry was last modified, as `(seconds, nanos)` since the epoch.
@@ -309,8 +363,7 @@ fn open_path(archive: *mut raw::Archive, output: &Path) -> std::os::raw::c_int {
 /// Absent rather than defaulted to "now": a timestamp Toss does not know is
 /// better left unset than invented (§30). A time before the epoch has no
 /// `duration_since` answer and is left unset too, rather than wrapping.
-fn modified_from(metadata: &std::fs::Metadata) -> Option<(i64, c_long)> {
-    let modified = metadata.modified().ok()?;
+fn modified_from(modified: SystemTime) -> Option<(i64, c_long)> {
     let since_epoch = modified.duration_since(UNIX_EPOCH).ok()?;
 
     Some((

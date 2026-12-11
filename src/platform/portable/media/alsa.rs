@@ -150,14 +150,21 @@ pub(super) struct Output {
 // a time, which `&mut self` on every call enforces.
 unsafe impl Send for Output {}
 
+pub(super) trait PlaybackDevice: Send {
+    fn write(&mut self, samples: &[u8]) -> Result<(), String>;
+    fn delay_frames(&mut self) -> i64;
+    fn pause(&mut self, paused: bool);
+    fn reset(&mut self);
+    fn drain(&mut self);
+}
+
 impl Output {
     /// Open the default playback device, or say in a sentence why this
     /// machine cannot play sound.
     pub(super) fn open() -> Result<Self, String> {
         let api = Api::load()?;
         let mut pcm: *mut c_void = std::ptr::null_mut();
-        // SAFETY: `pcm` is a valid out-parameter and the device name is a
-        // constant, NUL-terminated string.
+        // SAFETY: `pcm` is a valid out-parameter and the name is NUL-terminated.
         let code = unsafe { (api.open)(&mut pcm, c"default".as_ptr(), SND_PCM_STREAM_PLAYBACK, 0) };
         let Some(pcm) = NonNull::new(pcm).filter(|_| code >= 0) else {
             return Err(format!("no sound device ({})", api.describe(code)));
@@ -184,11 +191,13 @@ impl Output {
         }
         Ok(output)
     }
+}
 
+impl PlaybackDevice for Output {
     /// Play `samples` (whole frames), blocking until the device has taken
     /// them all. An underrun is recovered from silently — a gap in sound is
     /// a moment, not a reason to stop the film.
-    pub(super) fn write(&mut self, samples: &[u8]) -> Result<(), String> {
+    fn write(&mut self, samples: &[u8]) -> Result<(), String> {
         let mut rest = &samples[..samples.len() - samples.len() % FRAME_BYTES];
         while !rest.is_empty() {
             let frames = (rest.len() / FRAME_BYTES) as c_ulong;
@@ -217,7 +226,7 @@ impl Output {
 
     /// Sample frames written but not yet heard. Zero when the device cannot
     /// say (it has underrun, or is a sink that keeps no time).
-    pub(super) fn delay_frames(&mut self) -> i64 {
+    fn delay_frames(&mut self) -> i64 {
         let mut frames: c_long = 0;
         // SAFETY: the handle is open and `frames` is a valid out-parameter.
         let code = unsafe { (self.api.delay)(self.pcm.as_ptr(), &mut frames) };
@@ -233,14 +242,14 @@ impl Output {
 
     /// Hold or release the device. Hardware that cannot pause simply plays
     /// out the little it holds, which the clock accounts for.
-    pub(super) fn pause(&mut self, paused: bool) {
+    fn pause(&mut self, paused: bool) {
         // SAFETY: the handle is open.
         unsafe { (self.api.pause)(self.pcm.as_ptr(), c_int::from(paused)) };
     }
 
     /// Throw away what the device holds and make it ready for new sound —
     /// what a seek needs.
-    pub(super) fn reset(&mut self) {
+    fn reset(&mut self) {
         // SAFETY: the handle is open; both calls are valid in any state.
         unsafe {
             (self.api.drop)(self.pcm.as_ptr());
@@ -250,7 +259,7 @@ impl Output {
 
     /// Block until everything written has been heard, then make the device
     /// ready again (a seek back from the end plays more).
-    pub(super) fn drain(&mut self) {
+    fn drain(&mut self) {
         // SAFETY: as in `reset`.
         unsafe {
             (self.api.drain)(self.pcm.as_ptr());

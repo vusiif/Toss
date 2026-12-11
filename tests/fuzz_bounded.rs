@@ -23,7 +23,7 @@
 //! successful decode opens a window, and a test that opens a window hangs
 //! the suite (STATUS §3.12); their classification paths are unit-tested in
 //! `src/detection`, and any mutation whose header would classify as image
-//! or media is skipped by [`routed_kind`] rather than fed to the process.
+//! or media is skipped by [`would_open_window`] before invoking automatic mode.
 //!
 //! Every temporary file lives in a scratch directory owned by the test and
 //! removed on drop; corpus files are only ever read.
@@ -116,13 +116,31 @@ fn assert_defined(label: &str, output: &Output) {
     );
 }
 
-/// Header bytes [`routed_kind`] refuses to feed the process, copied from
-/// the signatures `src/detection` matches (a mismatch here can only make
-/// the harness skip more, never less — and `detection`'s own tests own the
-/// classification rules).
-fn would_classify_as_image_or_media(path: &Path, header: &[u8]) -> bool {
-    // Extension decides first (§6.2): `.zip` never reaches the sniffer, and
-    // the file names this harness writes are always `.dat` or `.zip`.
+/// Keep automated runs headless when confirmed content overrides the suffix.
+fn would_open_window(path: &Path, header: &[u8]) -> bool {
+    #[cfg(feature = "content-detection")]
+    if kindprobe::detect_path_core(path, &kindprobe::DetectOptions::default()).is_ok_and(|result| {
+        matches!(
+            result.format_id,
+            Some(
+                "jpeg"
+                    | "png"
+                    | "bmp"
+                    | "gif"
+                    | "mp4"
+                    | "mkv"
+                    | "webm"
+                    | "avi"
+                    | "mov"
+                    | "mp3"
+                    | "flac"
+                    | "wav"
+                    | "pdf"
+            )
+        )
+    }) {
+        return true;
+    }
     let extension = path
         .extension()
         .and_then(|ext| ext.to_str())
@@ -131,7 +149,7 @@ fn would_classify_as_image_or_media(path: &Path, header: &[u8]) -> bool {
         Some("zip" | "7z" | "rar") => return false, // archive handler: no window
         Some(
             "jpg" | "jpeg" | "png" | "bmp" | "gif" | "mp4" | "mkv" | "webm" | "avi" | "mov" | "mp3"
-            | "flac" | "wav",
+            | "flac" | "wav" | "pdf",
         ) => return true, // would route to a window
         _ => {}
     }
@@ -140,7 +158,8 @@ fn would_classify_as_image_or_media(path: &Path, header: &[u8]) -> bool {
         || header.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
         || header.starts_with(b"GIF87a")
         || header.starts_with(b"GIF89a")
-        || header.starts_with(b"BM");
+        || header.starts_with(b"BM")
+        || header.starts_with(b"%PDF-");
     if image {
         return true;
     }
@@ -151,22 +170,6 @@ fn would_classify_as_image_or_media(path: &Path, header: &[u8]) -> bool {
         || header.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])
         || header.starts_with(b"fLaC")
         || header.starts_with(b"ID3")
-}
-
-/// What the real classifier would decide, used only to keep window-opening
-/// inputs out of the process fuzz.
-fn routed_kind(path: &Path, bytes: &[u8]) -> &'static str {
-    if would_classify_as_image_or_media(path, bytes) {
-        "image-or-media"
-    } else if path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "zip" | "7z" | "rar"))
-    {
-        "archive"
-    } else {
-        "unknown"
-    }
 }
 
 fn corpus(relative: &str) -> PathBuf {
@@ -373,46 +376,62 @@ fn deterministic_hostile_entry_names_never_escape_the_output_root() {
 
 /// Deterministic byte mutation of a real archive through the real command
 /// line: routing, probing and extraction must stay defined for every
-/// seed. The mutated files are named `.zip` (extension decides first, so
-/// they can never be sniffed as image or media) or `.dat` (pure sniffing).
+/// seed. Named files exercise extension hints; `.dat` exercises content detection.
 #[test]
 fn deterministic_byte_mutations_keep_routing_defined() {
     let scratch = Scratch::new("bytes");
-    let base = std::fs::read(corpus("archive/valid/simple.zip")).expect("sample readable");
     let mut rng = Rng::new(0x5EED_0002);
-    let mut skipped = 0_u64;
+    let mut samples: Vec<_> = [
+        ("zip", "archive/valid/simple.zip"),
+        ("7z", "archive/valid/simple.7z"),
+        ("rar", "archive/valid/simple-rar5.rar"),
+        ("doc", "../fixtures/word-legacy/nested_tables.doc"),
+        (
+            "xlsx",
+            "../../third_party/toss-sheet/tests/fixtures/basic.xlsx",
+        ),
+    ]
+    .into_iter()
+    .map(|(extension, fixture)| {
+        (
+            extension,
+            std::fs::read(corpus(fixture)).expect("sample readable"),
+        )
+    })
+    .collect();
+    let package =
+        |names: &[&str]| stored_zip(&names.iter().map(|name| (*name).into()).collect::<Vec<_>>());
+    samples.extend([
+        (
+            "docx",
+            package(&["[Content_Types].xml", "_rels/.rels", "word/document.xml"]),
+        ),
+        (
+            "epub",
+            package(&["mimetype", "META-INF/container.xml", "book.opf"]),
+        ),
+        (
+            "pdf",
+            b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n".to_vec(),
+        ),
+    ]);
 
-    for index in 0..16 {
-        let bytes = mutate(&mut rng, &base);
-        let label = format!("byte mutation {index} ({} B)", bytes.len());
-
-        // Extension-first routing: an archive, whatever the bytes became.
-        let zip_path = scratch.join(format!("mut-{index}.zip"));
-        std::fs::write(&zip_path, &bytes).expect("mutation written");
-        let output = run_toss(&[zip_path.as_path()]);
-        assert_defined(&label, &output);
-
-        // Sniff-first routing: no extension, so detection reads the header.
-        // Skipped when the mutated header would classify as image or media —
-        // a successful decode opens a window (see the module docs).
-        let dat_path = scratch.join(format!("mut-{index}.dat"));
-        std::fs::write(&dat_path, &bytes).expect("mutation written");
-        if routed_kind(&dat_path, &bytes) == "image-or-media" {
-            skipped += 1;
-        } else {
-            let output = run_toss(&[dat_path.as_path()]);
-            assert_defined(&label, &output);
+    for (extension, base) in samples {
+        for index in 0..8 {
+            let bytes = mutate(&mut rng, &base);
+            for suffix in [extension, "dat"] {
+                let name = format!("mut-{extension}-{index}-{suffix}.{suffix}");
+                let path = scratch.join(&name);
+                std::fs::write(&path, &bytes).expect("mutation written");
+                let output = if would_open_window(&path, &bytes) {
+                    run_toss(&[Path::new("info"), path.as_path()])
+                } else {
+                    run_toss(&[path.as_path()])
+                };
+                assert_defined(&name, &output);
+            }
         }
-
-        let _ = std::fs::remove_file(&zip_path);
-        let _ = std::fs::remove_file(&dat_path);
-        let _ = std::fs::remove_dir_all(scratch.join(format!("mut-{index}")));
     }
-
-    assert!(
-        skipped < 16,
-        "every mutation was skipped: the guard is broken, not the code"
-    );
 }
 
 /// Deterministic argument-vector mutation. Every path-shaped argument is
@@ -442,6 +461,16 @@ fn deterministic_argument_vectors_stay_defined() {
         &["play", "toss-fuzz-missing-4"],
         &["hash", "toss-fuzz-missing-5"],
         &["info", "toss-fuzz-missing-6"],
+        &["split", "toss-fuzz-input", "0", "toss-fuzz-output"],
+        &["join", "toss-fuzz-manifest", "toss-fuzz-output"],
+        &[
+            "view",
+            "toss-fuzz-missing.xlsx",
+            "--sheet",
+            "Data",
+            "--format",
+            "json",
+        ],
         &["toss-fuzz-missing-7", "toss-fuzz-missing-8"],
         &["--", "--help"],
         &["view", "--"],
@@ -539,7 +568,7 @@ fn fuzz_round() {
         let bytes = mutate(&mut rng, &base);
         let zip_path = scratch.join(format!("round-{index}.zip"));
         std::fs::write(&zip_path, &bytes).expect("mutation written");
-        if routed_kind(&zip_path, &bytes) == "archive" {
+        if !would_open_window(&zip_path, &bytes) {
             let output = run_toss(&[zip_path.as_path()]);
             assert_defined(&format!("fuzz_round zip {index}"), &output);
             codes[output.status.code().unwrap_or(0) as usize] += 1;
@@ -550,10 +579,14 @@ fn fuzz_round() {
 
         let dat_path = scratch.join(format!("round-{index}.dat"));
         std::fs::write(&dat_path, &bytes).expect("mutation written");
-        let output = run_toss(&[dat_path.as_path()]);
-        assert_defined(&format!("fuzz_round dat {index}"), &output);
-        codes[output.status.code().unwrap_or(0) as usize] += 1;
-        counted += 1;
+        if !would_open_window(&dat_path, &bytes) {
+            let output = run_toss(&[dat_path.as_path()]);
+            assert_defined(&format!("fuzz_round dat {index}"), &output);
+            codes[output.status.code().unwrap_or(0) as usize] += 1;
+            counted += 1;
+        } else {
+            skipped += 1;
+        }
 
         let _ = std::fs::remove_file(&zip_path);
         let _ = std::fs::remove_file(&dat_path);

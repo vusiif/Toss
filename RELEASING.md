@@ -150,7 +150,7 @@ never overwritten, merged or deleted; a failed run leaves its
 After the build (or when `-ExecutablePath` is supplied in fixture mode), the
 executable's mtime must be **at least as new as the newest cargo build
 input** in the source inventory (`src/`, `tests/`, `benches/`, `examples/`,
-`third_party/`, `.cargo/`, `build.rs`, `Cargo.toml`, `Cargo.lock`,
+`third_party/`, `build_support/`, `.cargo/`, `build.rs`, `Cargo.toml`, `Cargo.lock`,
 `rust-toolchain*`); otherwise the run fails with exit 4 and names both
 files. A changed source file therefore cannot quietly ship yesterday's
 binary, while a documentation edit does not force a bogus rebuild.

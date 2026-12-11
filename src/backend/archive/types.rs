@@ -107,6 +107,7 @@ pub struct ArchiveProbe {
 /// [`ExtractRequest::output_root`] is chosen by Toss (§21), not by the
 /// backend: the backend is told where to write and never decides from the
 /// archive's own names.
+/// Supply an existing, empty staging directory under the caller's control.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractRequest {
     pub input: ArchiveInput,

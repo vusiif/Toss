@@ -920,6 +920,20 @@ Invoke-Test 'packager_rejects_stale_executable' {
     Assert ($res.Text -match 'stale') 'diagnostic says the executable is stale'
 }
 
+Invoke-Test 'packager_rejects_executable_older_than_build_support' {
+    $repo = Join-Path $runRoot 'build support repo'
+    New-FixtureRepo -Dir $repo
+    $exe = Join-Path $runRoot 'build support exe\toss.exe'
+    New-FakeExe -Path $exe
+    $inputPath = 'build_support/ffmpeg/windows.rs'
+    New-FixtureFile -Base $repo -Rel $inputPath -Text "pub fn build() {}`n"
+    (Get-Item -LiteralPath (Join-Path $repo $inputPath)).LastWriteTimeUtc =
+        (Get-Item -LiteralPath $exe).LastWriteTimeUtc.AddSeconds(2)
+    $res = Invoke-Packager -PackArgs @('-RepoRoot', $repo, '-ExecutablePath', $exe)
+    Assert-Exit -Got $res.Exit -Want 4 -Text $res.Text -What 'stale executable after build support change'
+    Assert ($res.Text -match [regex]::Escape($inputPath)) 'diagnostic identifies the changed build input'
+}
+
 # T11: a non-PE executable is rejected.
 Invoke-Test 'packager_rejects_non_pe_executable' {
     $repo = Join-Path $runRoot 'badpe repo'

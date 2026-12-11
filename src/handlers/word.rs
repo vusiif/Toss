@@ -37,7 +37,7 @@ pub fn view(path: &Path, legacy_input: bool) -> Result<(), TossError> {
 
     #[cfg(feature = "word")]
     {
-        ensure_console();
+        crate::platform::console::ensure();
 
         use std::io::IsTerminal;
         let interactive = std::io::stdout().is_terminal();
@@ -156,27 +156,3 @@ fn translate_doxx_error(err: doxx::document::DocumentError, path: &Path) -> Toss
         context: err.to_string(),
     }
 }
-
-#[cfg(all(feature = "word", windows))]
-fn ensure_console() {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetConsoleWindow() -> *mut std::ffi::c_void;
-        fn AllocConsole() -> i32;
-        fn AttachConsole(dw_process_id: u32) -> i32;
-    }
-
-    // SAFETY: Attaching to or allocating a Windows console window via Win32 kernel32
-    // does not mutate arbitrary memory or violate Rust invariants.
-    unsafe {
-        if GetConsoleWindow().is_null() {
-            const ATTACH_PARENT_PROCESS: u32 = 0xFFFFFFFF;
-            if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
-                AllocConsole();
-            }
-        }
-    }
-}
-
-#[cfg(all(feature = "word", not(windows)))]
-fn ensure_console() {}

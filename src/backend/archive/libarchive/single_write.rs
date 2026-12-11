@@ -5,14 +5,18 @@ use std::path::{Path, PathBuf};
 use sevenz_rust2::{ArchiveEntry, ArchiveWriter, EncoderMethod, SourceReader};
 
 use super::super::types::{ArchiveError, CreateRequest, CreateResult};
-use super::directory_walk::{io_failure, walk_tree};
+use super::directory_walk::{directory_failure, io_failure, walk_tree};
+use crate::platform::archive_fs::{ArchiveDir, MemberKind};
 
 pub(super) fn create(request: &CreateRequest) -> Result<CreateResult, ArchiveError> {
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&request.output)
-        .map_err(|err| io_failure(&request.output, &err))?;
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::AlreadyExists => ArchiveError::OutputConflict(request.output.clone()),
+            _ => io_failure(&request.output, &err),
+        })?;
     let (file, entries, skipped) = write_tree(BufWriter::with_capacity(64 * 1024, file), request)?;
     let bytes_written = file
         .get_ref()
@@ -35,35 +39,33 @@ fn write_tree<W: Write + Seek>(
     writer.set_content_methods(vec![EncoderMethod::LZMA.into()]);
     let mut entries = Vec::new();
     let mut readers = Vec::new();
-    let (written, skipped) = walk_tree(&request.source, |path, relative, metadata| {
+    let root = ArchiveDir::open(&request.source)
+        .map_err(|err| directory_failure(&request.source, &err))?;
+    let (written, skipped) = walk_tree(&root, &request.source, |relative, metadata| {
         let name = member_name(relative)?;
-        let mut entry = if metadata.is_dir() {
+        let mut entry = if metadata.kind == MemberKind::Directory {
             ArchiveEntry::new_directory(&name)
         } else {
             ArchiveEntry::new_file(&name)
         };
-        if let Ok(modified) = metadata.modified()
+        if let Some(modified) = metadata.modified
             && let Ok(time) = modified.try_into()
         {
             entry.last_modified_date = time;
             entry.has_last_modified_date = true;
         }
-        if metadata.is_file() && metadata.len() != 0 {
+        if metadata.kind == MemberKind::File && metadata.len != 0 {
             entries.push(entry);
             readers.push(SourceReader::new(MemberReader {
-                path: path.to_owned(),
+                root: root.clone(),
+                relative: relative.to_owned(),
                 file: None,
-                remaining: metadata.len(),
+                remaining: metadata.len,
             }));
         } else {
-            if metadata.is_file() {
-                MemberReader {
-                    path: path.to_owned(),
-                    file: None,
-                    remaining: 0,
-                }
-                .read(&mut [0])
-                .map_err(|err| io_failure(path, &err))?;
+            if metadata.kind == MemberKind::File {
+                root.open_file(relative, 0)
+                    .map_err(|err| io_failure(&request.source.join(relative), &err))?;
             }
             writer
                 .push_archive_entry::<io::Empty>(entry, None)
@@ -105,7 +107,8 @@ fn write_failure(request: &CreateRequest, error: sevenz_rust2::Error) -> Archive
 
 // A solid block can contain thousands of files. Open at first read and close at EOF.
 struct MemberReader {
-    path: PathBuf,
+    root: ArchiveDir,
+    relative: PathBuf,
     file: Option<File>,
     remaining: u64,
 }
@@ -116,11 +119,7 @@ impl Read for MemberReader {
             return Ok(0);
         }
         if self.file.is_none() {
-            let metadata = self.path.symlink_metadata()?;
-            if !metadata.is_file() || metadata.len() != self.remaining {
-                return Err(self.changed());
-            }
-            self.file = Some(File::open(&self.path)?);
+            self.file = Some(self.root.open_file(&self.relative, self.remaining)?);
         }
         let file = self.file.as_mut().expect("member is open");
         let count = loop {
@@ -144,7 +143,7 @@ impl MemberReader {
     fn changed(&self) -> io::Error {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("{}: source changed", self.path.display()),
+            format!("{}: source changed", self.relative.display()),
         )
     }
 }
@@ -190,10 +189,12 @@ mod tests {
     #[test]
     fn reject_source_length_changes_during_read() {
         for later_size in [1, 4] {
-            let mut source = tempfile::NamedTempFile::new_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let mut source = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
             source.write_all(b"abc").unwrap();
             let mut reader = MemberReader {
-                path: source.path().to_owned(),
+                root: ArchiveDir::open(directory.path()).unwrap(),
+                relative: source.path().file_name().unwrap().into(),
                 file: None,
                 remaining: 3,
             };

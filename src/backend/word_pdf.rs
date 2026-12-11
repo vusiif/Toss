@@ -33,8 +33,10 @@ pub fn worker(path: &Path) -> Result<(), TossError> {
         ));
     }
     let bytes = read_limited(file, MAX_INPUT).map_err(|e| TossError::from_io(path, e))?;
-    if wordf::format::detect_format_magic(&bytes) == Some(wordf::InputFormat::Docx) {
-        validate_package(&bytes)?;
+    match wordf::format::detect_format_magic(&bytes) {
+        Some(wordf::InputFormat::Docx) => validate_package(&bytes)?,
+        Some(wordf::InputFormat::Doc) => super::word_cfb::validate(path, &bytes)?,
+        _ => (),
     }
     let pdf = wordf::convert(&bytes, &wordf::ConversionOptions::default())
         .map_err(|e| TossError::other(format!("Word conversion failed: {e}")))?
@@ -64,19 +66,20 @@ fn validate_package(bytes: &[u8]) -> Result<(), TossError> {
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(invalid)?;
         let name = doxx::document::package::sanitize_zip_path(entry.name())
-            .map_err(|e| TossError::other(e.to_string()))?;
-        if !names.insert(name.to_ascii_lowercase()) {
-            return Err(TossError::other(
-                "DOCX conversion package has duplicate part names",
-            ));
-        }
-        let limit = if name.eq_ignore_ascii_case("word/document.xml") {
+            .map_err(|e| TossError::other(e.to_string()))?
+            .to_ascii_lowercase();
+        let limit = if name == "word/document.xml" {
             16 * 1024 * 1024
         } else if name.ends_with(".xml") || name.ends_with(".rels") {
             2 * 1024 * 1024
         } else {
             20 * 1024 * 1024
         };
+        if !names.insert(name) {
+            return Err(TossError::other(
+                "DOCX conversion package has duplicate part names",
+            ));
+        }
         let remaining = (64 * 1024 * 1024u64).saturating_sub(total);
         let count = std::io::copy(
             &mut Read::by_ref(&mut entry).take(limit.min(remaining) + 1),
@@ -230,12 +233,12 @@ mod tests {
         let body = b"<document/>";
         assert!(validate_package(&package(&[("word/document.xml", body)])).is_ok());
         let oversized = vec![b'x'; 2 * 1024 * 1024 + 1];
-        let error = validate_package(&package(&[
-            ("word/document.xml", body),
-            ("word/charts/chart1.xml", &oversized),
-        ]))
-        .unwrap_err();
-        assert!(error.to_string().contains("budget"));
+        for name in ["word/charts/chart1.xml", "word/styles.XML", "_rels/.RELS"] {
+            let error =
+                validate_package(&package(&[("word/document.xml", body), (name, &oversized)]))
+                    .unwrap_err();
+            assert!(error.to_string().contains("budget"));
+        }
         assert!(
             validate_package(&package(&[
                 ("word/document.xml", body),

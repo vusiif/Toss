@@ -27,9 +27,8 @@ use super::types::ArchiveError;
 /// Returns the destination to write to, or [`ArchiveError::UnsafePath`] if
 /// the member is trying to leave `root`.
 ///
-/// Lexical only: it walks `Component`s rather than touching the filesystem,
-/// so it cannot be fooled by a symlink that already exists — that second
-/// half of §17 is enforced by never creating links in the first place.
+/// This check works on path components. The extractor opens those components
+/// beneath the staging directory and refuses to follow links (§17).
 pub fn destination(root: &Path, entry: &Path) -> Result<PathBuf, ArchiveError> {
     let rejected = || ArchiveError::UnsafePath(entry.to_path_buf());
 

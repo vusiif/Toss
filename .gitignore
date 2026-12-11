@@ -27,6 +27,7 @@ doc/
 # doc/ and *.md files — those belong to upstream, not to this project, and a
 # release whose source is half-ignored is not reproducible.
 !third_party/**
+/third_party/toss-sheet/target/
 
 # RustRover / IntelliJ volatile state
 # (.idea/.gitignore already covers shelf/, workspace.xml, httpRequests/, queries/,

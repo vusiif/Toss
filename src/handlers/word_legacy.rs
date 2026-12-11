@@ -1,15 +1,14 @@
 //! Legacy Word 97–2003 adapter. No Office automation or helper executable.
 
 use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::path::Path;
 
 use doxx::document::*;
 
+use crate::backend::word_cfb;
 use crate::core::error::TossError;
 
-const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_STREAMS: usize = 10_000;
 const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NESTING: usize = 32;
 
@@ -38,24 +37,12 @@ fn load_with_retention(
 ) -> Result<Document, TossError> {
     let file = File::open(path).map_err(|e| TossError::from_io(path, e))?;
     let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES + 1)
+    file.take(word_cfb::MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| TossError::from_io(path, e))?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(corrupt(path, "legacy DOC file exceeds 64 MiB input limit"));
-    }
     // Bound the declared streams before the parser reads them into memory.
     // This is an input/stream budget, not a bound on total process RSS.
-    let compound = cfb::CompoundFile::open(Cursor::new(bytes.as_slice()))
-        .map_err(|e| corrupt(path, format!("invalid legacy DOC container: {e}")))?;
-    let mut total = 0u64;
-    for (index, entry) in compound.walk().enumerate() {
-        total = total.saturating_add(entry.len());
-        if index >= MAX_STREAMS || total > MAX_FILE_BYTES {
-            return Err(corrupt(path, "legacy DOC stream budget exceeded"));
-        }
-    }
-    drop(compound);
+    word_cfb::validate(path, &bytes)?;
     let source = rwml::Document::open(&bytes).map_err(|e| match e {
         rwml::Error::UnsupportedVersion(_) | rwml::Error::Encrypted { .. } => {
             TossError::other(format!("cannot read this legacy DOC: {e}"))
@@ -434,6 +421,7 @@ mod tests {
     use super::*;
     use doxx::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use doxx::{AppOptions, image, tempfile};
+    use std::io::Cursor;
 
     mod fixtures {
         include!(concat!(

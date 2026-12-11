@@ -119,9 +119,10 @@ fn probe(path: &Path, hint: Option<Kind>) -> Option<Kind> {
         && (result.inspection != Inspection::Complete
             || result.identification == Identification::ContainerOnly)
     {
-        // A container signature cannot authorize extraction of an unconfirmed
-        // Office package. A named Word/workbook file can still report parser errors.
+        // Leave a named ZIP to the archive backend when deeper inspection was
+        // inconclusive. Named Office files keep their read-only routes.
         return Some(match hint {
+            Some(Kind::Archive) if result.container_id == Some("zip") => Kind::Archive,
             Some(kind @ (Kind::Document | Kind::LegacyDocument | Kind::Workbook | Kind::Epub)) => {
                 kind
             }

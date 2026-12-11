@@ -182,7 +182,7 @@ pub(super) fn run(
         SetWindowLongPtrW(
             window.handle,
             GWLP_USERDATA,
-            std::ptr::from_ref(&*state).addr() as isize,
+            std::ptr::from_mut(&mut *state).expose_provenance() as isize,
         );
         // SAFETY: the timer dies with the window; zero means it was never
         // installed, which is a real failure rather than a detail to ignore.
@@ -296,8 +296,9 @@ unsafe extern "system" fn window_proc(
             // that blocks stops repainting, which is the whole reason this
             // window exists.
             WM_TIMER if slot != 0 => {
-                let state = &mut *(slot as *mut PlayerState);
-                pump(state, window);
+                if pump(&mut *(slot as *mut PlayerState)) {
+                    let _ = DestroyWindow(window);
+                }
                 LRESULT(0)
             }
             // D2's controls, one match on the virtual-key code. Every
@@ -306,46 +307,47 @@ unsafe extern "system" fn window_proc(
             // so this is the same route the event pump uses, and `run`
             // reports whatever was left there.
             WM_KEYDOWN if slot != 0 => {
-                let state = &mut *(slot as *mut PlayerState);
+                let state = slot as *mut PlayerState;
                 let key = wparam.0 as u16;
-                match key {
+                let outcome = match key {
                     // Play/pause: VT_EMPTY on Start means "from here", and
                     // `paused` remembers which half of the toggle the next
                     // press is for.
                     k if k == VK_SPACE.0 => {
+                        let state = &mut *state;
                         let outcome = if state.paused {
                             super::backend::resume(&state.session, &state.path)
                         } else {
                             super::backend::pause(&state.session, &state.path)
                         };
-                        match outcome {
-                            Ok(()) => state.paused = !state.paused,
-                            Err(err) => fail(state, window, err),
+                        if outcome.is_ok() {
+                            state.paused = !state.paused;
                         }
+                        outcome
                     }
                     // Seek by the fixed step, from where the clock is now.
                     // A step is added in 100-ns units; the backend clamps
                     // the result at zero, and running off the end is MF's
                     // answer to give.
                     k if k == VK_RIGHT.0 || k == VK_LEFT.0 => {
+                        let state = &*state;
                         let direction = if key == VK_RIGHT.0 { 1 } else { -1 };
                         let current = super::backend::current_time(&state.session, &state.path);
-                        let outcome = current.and_then(|now| {
+                        current.and_then(|now| {
                             super::backend::seek_to(
                                 &state.session,
                                 &state.path,
-                                (now + SEEK_STEP * direction).min(state.duration),
+                                now.saturating_add(SEEK_STEP.saturating_mul(direction))
+                                    .min(state.duration),
                             )
-                        });
-                        if let Err(err) = outcome {
-                            fail(state, window, err);
-                        }
+                        })
                     }
                     // Volume by a tenth of full scale, clamped in the
                     // backend. There is no on-screen readout: D2 ruled out
                     // an OSD, and the console line that could carry it
                     // belongs to the companion milestone, not this one.
                     k if k == VK_UP.0 || k == VK_DOWN.0 => {
+                        let state = &*state;
                         let direction = if key == VK_UP.0 { 1.0_f32 } else { -1.0_f32 };
                         let level = super::backend::volume(&state.session, &state.path);
                         let outcome = level.and_then(|level| {
@@ -363,16 +365,14 @@ unsafe extern "system" fn window_proc(
                         // and the console companion will have a place to say
                         // so when it exists.
                         let _ = outcome;
+                        Ok(())
                     }
-                    // Fullscreen: cover the screen, or give back the exact
                     // Fullscreen is the renderer's own (MEDIA_PLAYBACK.md
                     // §9): MF scales the picture to the display and owns
                     // the chrome while it does. A source with no video has
                     // no display control, and the backend treats that as a
                     // no-op — D2 lists fullscreen against *video*.
-                    KEY_FULLSCREEN => {
-                        toggle_fullscreen(window, state);
-                    }
+                    KEY_FULLSCREEN => toggle_fullscreen(window, state),
                     // Stop and leave — `DefWindowProc` would do the same
                     // for the cross, and `play` closes the session on the
                     // way out either way. Esc is D2's named exit.
@@ -380,9 +380,14 @@ unsafe extern "system" fn window_proc(
                         // This is the window the key arrived at, live for the
                         // whole loop; the same handle every arm here uses.
                         let _ = DestroyWindow(window);
+                        return LRESULT(0);
                     }
                     // Every other key belongs to whoever else wants it.
                     _ => return DefWindowProcW(window, message, wparam, lparam),
+                };
+                if let Err(err) = outcome {
+                    (*state).error = Some(err);
+                    let _ = DestroyWindow(window);
                 }
                 LRESULT(0)
             }
@@ -402,17 +407,6 @@ unsafe extern "system" fn window_proc(
         }
     }
 }
-/// Record a failure this procedure cannot return, and take the window down
-/// so `run` can report it — the same escape hatch the event pump uses.
-fn fail(state: &mut PlayerState, window: HWND, err: TossError) {
-    state.error = Some(err);
-    // SAFETY: the window is the one this message arrived at, live for the
-    // whole loop.
-    unsafe {
-        let _ = DestroyWindow(window);
-    }
-}
-/// F: cover the screen, or hand back the window's previous shape exactly.
 /// F: cover the screen, or hand the window back exactly where it was.
 ///
 /// This is the application's half of full screen, spelled out by the same
@@ -425,69 +419,44 @@ fn fail(state: &mut PlayerState, window: HWND, err: TossError) {
 /// A file with no video finds nothing to switch (the backend reports that
 /// as a plain "done"), so the window is left exactly as it was — D2 lists
 /// fullscreen against *video*.
-fn toggle_fullscreen(window: HWND, state: &mut PlayerState) {
-    // Ask the renderer whether full screen is on; the answer decides the
-    // direction. A failure here is a real one and ends the play.
-    let turning_on = match super::backend::fullscreen_active(&state.session, &state.path) {
-        Ok(active) => !active, // TEMP
-        Err(err) => {
-            fail(state, window, err);
-            return;
-        }
-    };
-
-    // SAFETY: `window` is the handle this message arrived on; the calls read
-    // and set its geometry and z-order, and none of them retain a pointer.
+unsafe fn toggle_fullscreen(window: HWND, state: *mut PlayerState) -> Result<(), TossError> {
+    // SAFETY: The slot points to the state owned by `run`. Copy the data used
+    // below before calling the renderer or any API that can send messages.
     unsafe {
+        let session = (*state).session.clone();
+        let path = (*state).path.clone();
+        let turning_on = !super::backend::fullscreen_active(&session, &path)?;
         if turning_on {
             let mut rect = RECT::default();
             let _ = GetWindowRect(window, &mut rect);
-            state.saved_rect = (rect.left, rect.top, rect.right, rect.bottom);
-
-            match super::backend::set_fullscreen(&state.session, &state.path, true) {
-                Ok(true) => {
-                    // Cover the monitor, above other windows, and take the
-                    // focus — all three are in the same document, because a
-                    // full-screen window that misses a click or the keyboard
-                    // is not full screen to the person using it.
-                    let _ = SetWindowPos(
-                        window,
-                        Some(HWND_TOPMOST),
-                        0,
-                        0,
-                        GetSystemMetrics(SM_CXSCREEN),
-                        GetSystemMetrics(SM_CYSCREEN),
-                        Default::default(),
-                    );
-                    let _ = SetForegroundWindow(window);
-                }
-                // No video: no switch, no geometry change.
-                Ok(false) => {} // TEMP
-                Err(err) => {
-                    fail(state, window, err);
-                }
+            if super::backend::set_fullscreen(&session, &path, true)? {
+                (*state).saved_rect = (rect.left, rect.top, rect.right, rect.bottom);
+                let _ = SetWindowPos(
+                    window,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    GetSystemMetrics(SM_CXSCREEN),
+                    GetSystemMetrics(SM_CYSCREEN),
+                    Default::default(),
+                );
+                let _ = SetForegroundWindow(window);
             }
         } else {
-            let (left, top, right, bottom) = state.saved_rect;
-
-            match super::backend::set_fullscreen(&state.session, &state.path, false) {
-                Ok(_) => {
-                    let _ = SetWindowPos(
-                        window,
-                        Some(HWND_NOTOPMOST),
-                        left,
-                        top,
-                        right - left,
-                        bottom - top,
-                        Default::default(),
-                    );
-                }
-                Err(err) => {
-                    fail(state, window, err);
-                }
-            }
+            let (left, top, right, bottom) = (*state).saved_rect;
+            super::backend::set_fullscreen(&session, &path, false)?;
+            let _ = SetWindowPos(
+                window,
+                Some(HWND_NOTOPMOST),
+                left,
+                top,
+                right.saturating_sub(left),
+                bottom.saturating_sub(top),
+                Default::default(),
+            );
         }
     }
+    Ok(())
 }
 /// Consume every event MF is willing to hand over right now.
 ///
@@ -500,13 +469,13 @@ fn toggle_fullscreen(window: HWND, state: &mut PlayerState) {
 /// `GetEvent` with `NO_WAIT` returning an error means *nothing is waiting*,
 /// which is the answer most timer ticks get; the failures that matter arrive
 /// as events with a failing **status**, which is the branch below.
-fn pump(state: &mut PlayerState, window: HWND) {
+fn pump(state: &mut PlayerState) -> bool {
     loop {
         // SAFETY: the session is owned by `state`, which outlives this call,
         // and the event handed back is owned by this loop until it drops.
         let event = match unsafe { state.session.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
             Ok(event) => event,
-            Err(_) => return,
+            Err(_) => return false,
         };
         // SAFETY: both calls only read the event. `GetType` answers which
         // event this is; `GetStatus`'s `Result` is whether the *read*
@@ -518,35 +487,24 @@ fn pump(state: &mut PlayerState, window: HWND) {
                 Ok(kind) => kind,
                 Err(err) => {
                     state.error = Some(super::failed(&state.path, "read a media event", err));
-                    let _ = DestroyWindow(window);
-                    return;
+                    return true;
                 }
             };
             let status = match event.GetStatus() {
                 Ok(status) => status,
                 Err(err) => {
                     state.error = Some(super::failed(&state.path, "read an event's status", err));
-                    let _ = DestroyWindow(window);
-                    return;
+                    return true;
                 }
             };
             (kind, status)
         };
         if status.is_err() {
             state.error = Some(super::from_hresult(&state.path, "play the file", status));
-            // SAFETY: the window is the one this pump was given, live for
-            // the whole loop; destroying it is what ends that loop.
-            unsafe {
-                let _ = DestroyWindow(window);
-            };
-            return;
+            return true;
         }
         if kind == MEEndOfPresentation.0 as u32 {
-            // SAFETY: as above — the normal end of the presentation.
-            unsafe {
-                let _ = DestroyWindow(window);
-            };
-            return;
+            return true;
         }
     }
 }

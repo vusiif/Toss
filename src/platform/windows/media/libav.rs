@@ -130,7 +130,7 @@ impl HevcReader {
     ///
     /// The path crosses as UTF-8 (§22): a Windows path's bytes are already
     /// what FFmpeg wants, and an interior NUL is refused rather than
-    /// truncated — the same rule `backend::wide_path` applies to MF.
+    /// truncated, as in the Media Foundation source resolver.
     pub(super) fn open(path: &Path) -> Result<Self, TossError> {
         init_logging();
 

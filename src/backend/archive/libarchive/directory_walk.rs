@@ -1,46 +1,63 @@
-use std::fs::{self, Metadata};
 use std::path::Path;
 
 use super::super::types::ArchiveError;
+use crate::platform::archive_fs::{ArchiveDir, MemberKind, MemberMetadata};
 
 pub(super) fn walk_tree(
+    root: &ArchiveDir,
     source: &Path,
-    mut member: impl FnMut(&Path, &Path, &Metadata) -> Result<(), ArchiveError>,
+    mut member: impl FnMut(&Path, &MemberMetadata) -> Result<(), ArchiveError>,
 ) -> Result<(u64, u64), ArchiveError> {
     let mut counts = (0, 0);
-    visit(source, source, &mut counts, &mut member)?;
+    visit(root, source, Path::new(""), &mut counts, &mut member)?;
     Ok(counts)
 }
 
 fn visit(
-    root: &Path,
-    directory: &Path,
+    directory: &ArchiveDir,
+    source: &Path,
+    prefix: &Path,
     counts: &mut (u64, u64),
-    member: &mut impl FnMut(&Path, &Path, &Metadata) -> Result<(), ArchiveError>,
+    member: &mut impl FnMut(&Path, &MemberMetadata) -> Result<(), ArchiveError>,
 ) -> Result<(), ArchiveError> {
-    let read = fs::read_dir(directory).map_err(|err| io_failure(directory, &err))?;
-    let mut children = collect_entries(directory, read)?;
-    children.sort_by_key(|entry| entry.file_name());
+    let current = source.join(prefix);
+    let read = directory
+        .names()
+        .map_err(|err| io_failure(&current, &err))?;
+    let mut children = collect_entries(&current, read)?;
+    children.sort_unstable();
 
-    for child in children {
-        let path = child.path();
-        let Ok(relative) = path.strip_prefix(root) else {
-            continue;
-        };
-        let metadata = path
-            .symlink_metadata()
+    for name in children {
+        let relative = prefix.join(&name);
+        let path = source.join(&relative);
+        let metadata = directory
+            .member_metadata(&name)
             .map_err(|err| io_failure(&path, &err))?;
-        if metadata.is_symlink() || !metadata.is_dir() && !metadata.is_file() {
-            counts.1 += 1;
-            continue;
-        }
-        member(&path, relative, &metadata)?;
-        if metadata.is_dir() {
-            visit(root, &path, counts, member)?;
+        match metadata.kind {
+            MemberKind::Directory => {
+                let child = directory
+                    .child(&name, false)
+                    .map_err(|err| directory_failure(&path, &err))?;
+                member(&relative, &metadata)?;
+                visit(&child, source, &relative, counts, member)?;
+            }
+            MemberKind::File => member(&relative, &metadata)?,
+            MemberKind::Other => {
+                counts.1 += 1;
+                continue;
+            }
         }
         counts.0 += 1;
     }
     Ok(())
+}
+
+pub(super) fn directory_failure(path: &Path, err: &std::io::Error) -> ArchiveError {
+    if err.kind() == std::io::ErrorKind::InvalidInput {
+        ArchiveError::UnsafePath(path.to_path_buf())
+    } else {
+        io_failure(path, err)
+    }
 }
 
 /// Read every directory entry, preserving mid-iteration errors and context.

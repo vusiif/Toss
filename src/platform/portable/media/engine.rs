@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use crate::core::error::TossError;
 use crate::core::log;
 
-use super::alsa::Output;
+use super::alsa::{Output, PlaybackDevice};
 use super::decoder::{Chunk, Decoder, FRAME_BYTES, RATE, SECOND};
 
 /// Pictures kept decoded ahead of the one on screen.
@@ -196,24 +196,37 @@ impl Shared {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn wait_until_audio<'a>(
+        &self,
+        guard: MutexGuard<'a, State>,
+        ticks: i64,
+    ) -> MutexGuard<'a, State> {
+        let duration = Duration::from_nanos((ticks as u64).saturating_mul(100));
+        self.wake
+            .wait_timeout(guard, duration)
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .0
+    }
+
     fn sound_plays(&self, state: &State) -> bool {
         self.has_audio && !state.audio_dead
     }
 
-    /// Whether the decode thread should produce another chunk.
-    fn wants_more(&self, state: &State) -> bool {
-        let sound = self.sound_plays(state);
-        let video_need = self.has_video && state.video.len() < VIDEO_TARGET;
-        let audio_need = sound && state.audio_queued < AUDIO_TARGET;
+    fn video_full(&self, state: &State) -> bool {
         let frame_bytes = state
             .video
             .back()
             .map_or(1, |frame| frame.pixels.len().max(1));
         let frame_limit =
             (VIDEO_LIMIT_BYTES / frame_bytes).clamp(VIDEO_TARGET + 1, VIDEO_LIMIT_FRAMES);
-        let video_full = state.video.len() >= frame_limit;
-        let audio_full = state.audio_queued >= AUDIO_LIMIT;
-        (video_need || audio_need) && !video_full && !audio_full
+        state.video.len() >= frame_limit
+    }
+
+    /// Whether the decode thread should produce another chunk.
+    fn wants_more(&self, state: &State) -> bool {
+        let video_need = self.has_video && state.video.len() < VIDEO_TARGET;
+        let audio_need = self.sound_plays(state) && state.audio_queued < AUDIO_TARGET;
+        (video_need || audio_need) && !self.video_full(state) && state.audio_queued < AUDIO_LIMIT
     }
 
     fn finished(&self, state: &State) -> bool {
@@ -251,6 +264,10 @@ impl Engine {
     /// will receive disabled; `output` is the sound device when the file
     /// has sound and the machine can play it.
     pub(super) fn start(decoder: Decoder, output: Option<Output>) -> Self {
+        Self::start_with_output(decoder, output)
+    }
+
+    fn start_with_output(decoder: Decoder, output: Option<impl PlaybackDevice + 'static>) -> Self {
         let info = decoder.info();
         let has_audio = info.audio && output.is_some();
         let mut state = State {
@@ -575,7 +592,7 @@ fn decode_loop(shared: &Shared, mut decoder: Decoder) {
     }
 }
 
-fn sound_loop(shared: &Shared, mut output: Output) {
+fn sound_loop(shared: &Shared, mut output: impl PlaybackDevice) {
     let mut generation = 0;
     let mut held = false;
     let mut expected_end: Option<i64> = None;
@@ -604,33 +621,65 @@ fn sound_loop(shared: &Shared, mut output: Output) {
                         output.pause(false);
                         held = false;
                     }
-                    if let Some(sound) = state.audio.pop_front() {
+                    if let Some(next) = state.audio.front()
+                        && matches!(state.clock, Clock::Wall { .. })
+                    {
+                        let until_due = next.pts.saturating_sub(state.position());
+                        if until_due > 0 {
+                            state = shared.wait_until_audio(state, until_due);
+                            continue;
+                        }
+                    }
+                    if let Some(mut sound) = state.audio.pop_front() {
                         state.audio_queued -= sound.duration;
+                        if matches!(state.clock, Clock::Wall { .. }) {
+                            let late = state.position().saturating_sub(sound.pts).max(0);
+                            let skipped = (late.saturating_mul(i64::from(RATE)) / SECOND)
+                                .min((sound.samples.len() / FRAME_BYTES) as i64);
+                            if skipped as usize == sound.samples.len() / FRAME_BYTES {
+                                shared.wake.notify_all();
+                                continue;
+                            }
+                            let duration = skipped * SECOND / i64::from(RATE);
+                            sound.samples.drain(..skipped as usize * FRAME_BYTES);
+                            sound.pts = sound.pts.saturating_add(duration);
+                            sound.duration = sound.duration.saturating_sub(duration);
+                        }
                         break (sound, state.volume);
                     }
-                    if state.decoded_all && state.seek.is_none() && !state.audio_finished {
-                        // The last sample is written; wait until it has
-                        // been heard, then hand the clock to the wall so a
-                        // picture track that runs longer still ends.
+                    let decoded_all = state.decoded_all && state.seek.is_none();
+                    if let Clock::Sound { written_end, .. } = state.clock
+                        && state.seek.is_none()
+                        && (decoded_all
+                            || (shared.video_full(&state)
+                                && state
+                                    .video
+                                    .front()
+                                    .is_some_and(|frame| frame.pts > written_end)))
+                    {
+                        // A full video queue can prevent the decoder from
+                        // finding more audio or EOF. Drain outstanding audio
+                        // and let pictures run until audio becomes available.
                         drop(state);
                         output.drain();
                         state = shared.lock();
                         if state.generation == generation && !state.stop {
-                            let position = match state.clock {
-                                Clock::Sound { written_end, .. } => written_end,
-                                Clock::Wall { position, .. } => position,
-                            };
-                            state.audio_finished = true;
+                            expected_end = None;
+                            state.audio_finished = state.decoded_all && state.audio.is_empty();
                             state.clock = Clock::Wall {
-                                position,
+                                position: written_end,
                                 since: (!state.paused).then(Instant::now),
                             };
                             if state.paused {
-                                state.frozen = position;
+                                state.frozen = written_end;
                             }
                             shared.wake.notify_all();
                         }
                         continue;
+                    }
+                    if decoded_all && !state.audio_finished {
+                        state.audio_finished = true;
+                        shared.wake.notify_all();
                     }
                 }
                 state = shared.wait(state);
@@ -738,7 +787,7 @@ mod tests {
         assert_eq!(out, input);
     }
 
-    /// Play a silent-clock session to its end, counting pictures.
+    /// Play a session to its end, counting pictures.
     fn play_out(engine: &Engine, limit: Duration) -> usize {
         let started = Instant::now();
         let mut shown = 0;
@@ -772,6 +821,40 @@ mod tests {
         assert!(took >= Duration::from_millis(700), "ended after {took:?}");
         assert!(took <= Duration::from_secs(5), "ended after {took:?}");
         engine.finish().unwrap();
+    }
+
+    #[test]
+    fn picture_keeps_playing_after_the_sound_track_ends() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct NullOutput(Arc<AtomicUsize>);
+
+        impl super::PlaybackDevice for NullOutput {
+            fn write(&mut self, samples: &[u8]) -> Result<(), String> {
+                self.0.fetch_add(samples.len(), Ordering::Relaxed);
+                Ok(())
+            }
+
+            fn delay_frames(&mut self) -> i64 {
+                0
+            }
+            fn pause(&mut self, _: bool) {}
+            fn reset(&mut self) {}
+            fn drain(&mut self) {}
+        }
+
+        let decoder = Decoder::open(&corpus("short-audio.mkv")).unwrap();
+        let written = Arc::new(AtomicUsize::new(0));
+        let engine = Engine::start_with_output(decoder, Some(NullOutput(written.clone())));
+        assert!(engine.has_sound());
+        let shown = play_out(&engine, Duration::from_secs(5));
+        assert!(shown > super::VIDEO_LIMIT_FRAMES, "{shown} pictures shown");
+        engine.finish().unwrap();
+        assert!(
+            written.load(Ordering::Relaxed) > 0,
+            "no audio reached the output device"
+        );
     }
 
     #[test]

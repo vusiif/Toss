@@ -41,7 +41,7 @@ jobs:
           rustup component add --toolchain stable rustfmt clippy
 
       # The native libraries zlib + liblzma + libarchive are keyed by their
-      # real inputs — toolchain, configure flags, vendored sources, build.rs —
+      # real inputs — toolchain, configure flags, vendored sources, build scripts —
       # not by the per-invocation OUT_DIR, so clippy, tests and release all
       # share one build. rust-cache handles Rust dependencies; this handles
       # only what rust-cache deliberately does not: build-script output.
@@ -49,7 +49,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .native-cache
-          key: ${{ runner.os }}-toss-native-${{ hashFiles('third_party/**', 'build.rs') }}
+          key: ${{ runner.os }}-toss-native-${{ hashFiles('third_party/**', 'build.rs', 'build_support/**') }}
           restore-keys: |
             ${{ runner.os }}-toss-native-
 
@@ -91,14 +91,15 @@ jobs:
 
       - name: Tests
         shell: bash
-        run: cargo test --locked --all-features
+        run: |
+          cargo test --locked --all-features
+          cargo test --locked --no-default-features
 
       - name: Spreadsheet library checks
         shell: bash
         run: |
           cargo clippy --manifest-path third_party/toss-sheet/Cargo.toml --locked --all-targets -- -D warnings
           cargo test --manifest-path third_party/toss-sheet/Cargo.toml --locked --lib
-          cargo test --locked --no-default-features --test spreadsheet
 
       # The Linux portable workflow builds and validates the Linux release.
       - name: Release build
@@ -206,7 +207,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .native-cache
-          key: ${{ runner.os }}-toss-native-${{ hashFiles('third_party/**', 'build.rs') }}
+          key: ${{ runner.os }}-toss-native-${{ hashFiles('third_party/**', 'build.rs', 'build_support/**') }}
           restore-keys: |
             ${{ runner.os }}-toss-native-
 

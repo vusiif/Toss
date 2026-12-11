@@ -180,16 +180,17 @@ fn output_root(archive: &Path) -> PathBuf {
         return archive.to_path_buf();
     };
 
-    let stripped = match archive.file_stem() {
-        Some(stem) => archive.with_file_name(stem),
-        None => archive.to_path_buf(),
-    };
-
-    if stripped != archive {
-        return stripped;
+    if let Some(stem) = archive
+        .file_stem()
+        .filter(|stem| *stem != "." && *stem != "..")
+        && stem != file_name
+    {
+        return archive.with_file_name(stem);
     }
 
-    archive.with_file_name(format!("{}-extracted", file_name.to_string_lossy()))
+    let mut fallback = file_name.to_os_string();
+    fallback.push("-extracted");
+    archive.with_file_name(fallback)
 }
 
 #[cfg(test)]
@@ -209,6 +210,8 @@ mod tests {
         let cases = [
             ("/home/x/archive.zip", "archive"),
             ("./relative/movie.rar", "movie"),
+            ("./relative/..zip", "..zip-extracted"),
+            ("./relative/...zip", "...zip-extracted"),
         ];
 
         for (input, expected) in cases {

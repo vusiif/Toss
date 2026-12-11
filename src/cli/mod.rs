@@ -134,6 +134,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
         return parse_extract(&args[1..]);
     }
 
+    let allow_verb = args[0] != "--";
     let mut positionals: Vec<OsString> = Vec::new();
     let mut options_ended = false;
 
@@ -161,6 +162,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
     let Some(leading) = positionals.first() else {
         return Err(TossError::invalid_arguments("no input given"));
     };
+    if !allow_verb {
+        return Ok(Command::Automatic {
+            paths: to_paths(&positionals),
+        });
+    }
 
     if leading == "split" {
         let [source, size, destination] = &positionals[1..] else {

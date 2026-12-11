@@ -59,6 +59,12 @@ ffmpeg -y -v error -f lavfi -i "$picture" -f lavfi -i "$tone" \
 ffmpeg -y -v error -f lavfi -i "$picture" -f lavfi -i "$tone" \
     -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest tone.mov
 
+# The video continues for more than the portable engine's 32-frame queue
+# after the final audio sample.
+ffmpeg -y -v error -f lavfi -i 'color=c=black:s=32x32:r=60:d=1.2' \
+    -f lavfi -i 'sine=frequency=440:sample_rate=8000:duration=0.08' \
+    -map 0:v -map 1:a -c:v mpeg4 -bf 0 -c:a pcm_s16le short-audio.mkv
+
 # Software HEVC fixtures (Slice 1 of the decode core): same picture, but
 # encoded by libx265 into Main10 10-bit (`yuv420p10le`) — the format that
 # is 365/366 of the real corpus and therefore the one swscale must convert.
