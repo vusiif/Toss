@@ -56,7 +56,8 @@ impl Reader {
             // SAFETY: entry was returned by the successful header read.
             let regular =
                 unsafe { raw::archive_entry_filetype(entry) } & raw::AE_IFMT == raw::AE_IFREG;
-            let size = reader.describe_entry(entry).size;
+            // Only regular members contribute to the byte budget.
+            let size = if regular { entry_size(entry) } else { None };
             summary.add(regular, size, limits)?;
             reader.skip_member()?;
         }
@@ -245,16 +246,7 @@ impl Reader {
             // SAFETY: `entry` came from the reader and has not been advanced
             // past, so it is valid for these calls.
             is_dir: unsafe { raw::archive_entry_filetype(entry) } & raw::AE_IFMT == raw::AE_IFDIR,
-            // SAFETY: same borrowed entry; `-1` is libarchive's way of
-            // saying "size not recorded", which is why it is checked first.
-            size: unsafe {
-                if raw::archive_entry_size_is_set(entry) == 0 {
-                    None
-                } else {
-                    let size = raw::archive_entry_size(entry);
-                    (size >= 0).then_some(size as u64)
-                }
-            },
+            size: entry_size(entry),
         }
     }
 
@@ -489,6 +481,17 @@ fn compression_of(
         "lzma" => CompressionMethod::Lzma,
         "lzma2" => CompressionMethod::Lzma2,
         _ => CompressionMethod::Unknown,
+    }
+}
+
+fn entry_size(entry: *mut raw::ArchiveEntry) -> Option<u64> {
+    // SAFETY: The entry belongs to a live reader at its current header.
+    unsafe {
+        if raw::archive_entry_size_is_set(entry) == 0 {
+            None
+        } else {
+            u64::try_from(raw::archive_entry_size(entry)).ok()
+        }
     }
 }
 

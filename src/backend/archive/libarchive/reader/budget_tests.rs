@@ -1,5 +1,33 @@
 use super::*;
 use crate::backend::archive::{ArchiveInput, ExtractRequest, budget::ExtractionLimits};
+
+#[test]
+fn preflight_counts_links_without_charging_their_payload_as_file_bytes() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/archive/security/symlink.zip");
+    let limits = ExtractionLimits {
+        entries: 2,
+        file_bytes: 5,
+        total_bytes: 5,
+    };
+    let summary = Reader::summary(&path, limits).unwrap();
+    assert_eq!(summary.entries, 2);
+    assert_eq!(summary.regular_files, 1);
+    assert_eq!(summary.declared_bytes, 5);
+    assert_eq!(summary.unknown_sizes, 0);
+
+    assert!(matches!(
+        Reader::summary(
+            &path,
+            ExtractionLimits {
+                entries: 1,
+                ..limits
+            }
+        ),
+        Err(ArchiveError::BudgetExceeded(_))
+    ));
+}
+
 #[test]
 fn every_registered_format_enforces_actual_bytes_without_preflight() {
     let root =
