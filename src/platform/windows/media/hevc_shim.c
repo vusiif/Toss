@@ -36,6 +36,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavutil/avutil.h>
 #include <libavutil/common.h>
+#include <libavutil/cpu.h>
 #include <libavutil/error.h>
 #include <libavutil/log.h>
 #include <libavutil/mathematics.h>
@@ -52,6 +53,7 @@
 #define TOSS_HEVC_E_NO_VIDEO  (-2)
 #define TOSS_HEVC_E_DATA      (-3)
 #define TOSS_HEVC_E_INTERNAL  (-4)
+#define TOSS_UHD_BGRA_BYTES (3840 * 2160 * 4)
 
 /* 100-ns units per second, as an AVRational to rescale into. */
 static const AVRational TOSS_100NS_Q = { 1, 10000000 };
@@ -79,7 +81,7 @@ typedef struct TossHevc {
     AVPacket *pkt;
     AVFrame *frame;
     struct SwsContext *sws;
-    unsigned char *bgra;
+    AVFrame *bgra;
     int width;
     int height;
     int stride;
@@ -140,10 +142,20 @@ static int ensure_buffer(TossHevc *h, int width, int height)
     if (stride > (size_t)INT_MAX || bytes > (size_t)INT_MAX) {
         return TOSS_HEVC_E_INTERNAL;
     }
-    unsigned char *fresh = (unsigned char *)realloc(h->bgra, bytes);
+    AVFrame *fresh = av_frame_alloc();
     if (!fresh) {
         return TOSS_HEVC_E_INTERNAL;
     }
+    fresh->width = width;
+    fresh->height = height;
+    fresh->format = AV_PIX_FMT_BGRA;
+    /* The frame API needs refcounted storage. Alignment 1 keeps the packed
+     * stride expected by Rust and GDI, while FFmpeg pads the allocation. */
+    if (av_frame_get_buffer(fresh, 1) < 0 || fresh->linesize[0] != (int)stride) {
+        av_frame_free(&fresh);
+        return TOSS_HEVC_E_INTERNAL;
+    }
+    av_frame_free(&h->bgra);
     h->bgra = fresh;
     h->width = width;
     h->height = height;
@@ -217,7 +229,7 @@ static void publish(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
     out->index = h->produced;
     out->pts_100ns = frame_pts_100ns(h);
     out->duration_100ns = frame_duration_100ns(h);
-    *bgra = h->bgra;
+    *bgra = h->bgra->data[0];
     h->last_pts = out->pts_100ns;
     h->last_dur = out->duration_100ns;
     h->produced++;
@@ -301,27 +313,43 @@ fail:
  * The caller has already established that frame->data[0] is present. */
 static int publish_frame(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
 {
-    if (!h->sws || h->width != h->frame->width || h->height != h->frame->height ||
-        h->src_pix_fmt != (int)h->frame->format) {
-        if (ensure_buffer(h, h->frame->width, h->frame->height) != 0) {
+    int resized = h->width != h->frame->width || h->height != h->frame->height;
+    if (!h->sws || resized || h->src_pix_fmt != h->frame->format) {
+        if (resized && ensure_buffer(h, h->frame->width, h->frame->height) != 0) {
             return TOSS_HEVC_E_INTERNAL;
         }
         sws_freeContext(h->sws);
-        h->sws = sws_getContext(h->width, h->height,
-                                (enum AVPixelFormat)h->frame->format,
-                                h->width, h->height, AV_PIX_FMT_BGRA,
-                                SWS_BILINEAR, NULL, NULL, NULL);
-        if (!h->sws) {
+        h->sws = NULL;
+        SwsContext *sws = sws_alloc_context();
+        if (!sws) {
             return TOSS_HEVC_E_INTERNAL;
         }
-        h->src_pix_fmt = (int)h->frame->format;
+        sws->flags = SWS_BILINEAR;
+        sws->src_w = sws->dst_w = h->width;
+        sws->src_h = sws->dst_h = h->height;
+        sws->src_format = h->frame->format;
+        sws->dst_format = AV_PIX_FMT_BGRA;
+        /* UHD colour conversion is large enough to amortize slice dispatch.
+         * Cap the workers so they can share the CPU with the decoder. */
+        sws->threads = h->bytes >= TOSS_UHD_BGRA_BYTES ? av_clip(av_cpu_count() / 2, 1, 4) : 1;
+        if (sws_init_context(sws, NULL, NULL) < 0) {
+            sws_freeContext(sws);
+            return TOSS_HEVC_E_INTERNAL;
+        }
+        h->sws = sws;
+        h->src_pix_fmt = h->frame->format;
     }
 
-    unsigned char *dst_data[4] = { h->bgra, NULL, NULL, NULL };
-    int dst_linesize[4] = { h->stride, 0, 0, 0 };
-    if (sws_scale(h->sws, h->frame->data, h->frame->linesize, 0, h->height,
-                  dst_data, dst_linesize) != h->height) {
-        return TOSS_HEVC_E_INTERNAL;
+    if (h->sws->threads > 1) {
+        /* sws_scale() uses only the first slice context. */
+        if (sws_scale_frame(h->sws, h->bgra, h->frame) < 0) {
+            return TOSS_HEVC_E_INTERNAL;
+        }
+    } else {
+        if (sws_scale(h->sws, h->frame->data, h->frame->linesize, 0, h->height,
+                      h->bgra->data, h->bgra->linesize) != h->height) {
+            return TOSS_HEVC_E_INTERNAL;
+        }
     }
 
     publish(h, out, bgra);
@@ -500,8 +528,8 @@ void toss_hevc_close(TossHevc *h)
     if (!h) {
         return;
     }
-    free(h->bgra);
     sws_freeContext(h->sws);
+    av_frame_free(&h->bgra);
     av_frame_free(&h->frame);
     av_packet_free(&h->pkt);
     avcodec_free_context(&h->ctx);
