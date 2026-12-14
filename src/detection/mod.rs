@@ -91,6 +91,15 @@ pub fn classify(input: &Input) -> Kind {
 }
 
 fn classify_file(path: &Path) -> Kind {
+    #[cfg(feature = "content-detection")]
+    if !path.is_file() {
+        return Kind::Unknown;
+    }
+    classify_regular_file(path)
+}
+
+/// The directory enumerator has already verified the file type.
+pub(crate) fn classify_regular_file(path: &Path) -> Kind {
     let hint = kind_from_extension(path);
     #[cfg(feature = "content-detection")]
     if let Some(kind) = probe(path, hint) {
@@ -104,9 +113,6 @@ fn classify_file(path: &Path) -> Kind {
 fn probe(path: &Path, hint: Option<Kind>) -> Option<Kind> {
     use kindprobe::{DetectOptions, Identification, Inspection, Verification};
 
-    if !path.is_file() {
-        return Some(Kind::Unknown);
-    }
     let result = kindprobe::detect_path_core(path, &DetectOptions::default()).ok()?;
     if hint == Some(Kind::Archive)
         && result

@@ -710,9 +710,9 @@ Rules it follows, each one a constraint that already existed elsewhere:
 - **Only what Toss already knows.** The name from the path, the format from
   the extension that classified the file (§6.2: reporting a decision, not
   running a second detector), the dimensions from the decoder that just ran,
-  the size from metadata. Bit depth, colour space, alpha and EXIF arrive
-  when image metadata becomes a Toss capability of its own, not to fill a
-  screen (`Toss_AGENTS.md` §40).
+  the size from metadata. JPEG dimensions reflect EXIF orientation after
+  decoding. Both backends apply all eight orientations in place and ignore
+  missing or invalid orientation tags. The status line omits raw metadata.
 - **Only implemented controls.** The controls list follows the keys handled
   by the viewer (§10). A failed step keeps the last successfully decoded
   image or page on screen.

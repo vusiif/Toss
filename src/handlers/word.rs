@@ -20,11 +20,7 @@ mod legacy;
 
 /// View `path` as a Word document, or report why it cannot be viewed.
 pub fn view(path: &Path, legacy_input: bool) -> Result<(), TossError> {
-    if !path.exists() {
-        return Err(TossError::InputNotFound(path.to_path_buf()));
-    }
-
-    if !path.is_file() {
+    if !crate::core::input::metadata(path)?.is_file() {
         return Err(TossError::invalid_arguments(format!(
             "{} is not a document file",
             path.display()

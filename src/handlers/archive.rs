@@ -13,6 +13,52 @@ use crate::core::error::TossError;
 #[cfg(feature = "archive")]
 use crate::core::log;
 
+/// List from the archive headers alone. Quote untrusted paths so a member
+/// cannot inject a second row or send terminal control sequences.
+pub fn list(path: &Path) -> Result<(), TossError> {
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = path;
+        Err(TossError::not_implemented("archive listing"))
+    }
+    #[cfg(feature = "archive")]
+    {
+        use std::io::{BufWriter, Write};
+
+        if !crate::core::input::metadata(path)?.is_file() {
+            return Err(TossError::invalid_arguments(
+                "list requires an archive file",
+            ));
+        }
+        let router = archive::router();
+        let backend = router
+            .select(ArchiveFormat::Unknown, false)
+            .ok_or_else(|| TossError::not_implemented("archive listing"))?;
+        let entries = backend
+            .list(&ArchiveInput::single(path))
+            .map_err(|err| match err {
+                archive::ArchiveError::BudgetExceeded(context) => {
+                    TossError::other(format!("archive listing limit exceeded: {context}"))
+                }
+                other => super::translate(other, path),
+            })?;
+        let mut out = BufWriter::new(std::io::stdout().lock());
+        writeln!(out, "Archive: {path:?}").map_err(TossError::Io)?;
+        for entry in entries {
+            let kind = if entry.is_dir {
+                "dir"
+            } else if entry.is_file {
+                "file"
+            } else {
+                "other"
+            };
+            let size = entry.size.map_or_else(|| "-".to_owned(), |n| n.to_string());
+            writeln!(out, "{kind}\t{size}\t{:?}", entry.path).map_err(TossError::Io)?;
+        }
+        out.flush().map_err(TossError::Io)
+    }
+}
+
 /// Extract `archive` beside itself: `foo.7z` becomes `foo/` (§21).
 pub fn extract(archive: &Path) -> Result<(), TossError> {
     extract_with_options(archive, crate::cli::ExtractOptions::default())
@@ -61,6 +107,10 @@ pub fn extract_with_options(
             .ok()
             .and_then(|disk| space_required(summary, disk.allocation_unit, options.reserve_bytes));
         let risk = match (required, disk.as_ref().ok()) {
+            _ if summary.incomplete => Some(format!(
+                "Archive preflight time limit reached after {} entries. The disk estimate is incomplete.",
+                summary.entries
+            )),
             (Some(required), Some(disk)) if required <= disk.available => None,
             (Some(required), Some(disk)) => Some(format!(
                 "Estimated output plus reserve: {required} bytes; target volume available: {} bytes.",
@@ -101,7 +151,9 @@ pub fn extract_with_options(
             .and_then(|result| {
                 crate::platform::archive_fs::rename_no_replace(stage.path(), &destination)
                     .map_err(|err| {
-                        if std::fs::symlink_metadata(&destination).is_ok() {
+                        if err.kind() == std::io::ErrorKind::AlreadyExists
+                            || std::fs::symlink_metadata(&destination).is_ok()
+                        {
                             TossError::OutputConflict(destination.clone())
                         } else {
                             TossError::from_io(&destination, err)

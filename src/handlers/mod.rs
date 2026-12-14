@@ -31,6 +31,20 @@ pub mod pdf;
 pub mod spreadsheet;
 pub mod word;
 
+#[cfg(test)]
+#[test]
+fn handlers_preserve_missing_input_errors_before_opening_a_viewer() {
+    let missing = Path::new(env!("CARGO_MANIFEST_DIR")).join("missing-toss-handler-input");
+    for result in [
+        image::view(&missing),
+        media::play(&missing),
+        directory::compress(&missing),
+        word::view(&missing, false),
+    ] {
+        assert!(matches!(result, Err(TossError::InputNotFound(path)) if path == missing));
+    }
+}
+
 /// Turn a backend failure into something Toss can report (§23).
 ///
 /// Lives here rather than in either handler because both ask the archive

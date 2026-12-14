@@ -517,6 +517,37 @@ mod toss_eval_tests {
         assert!(app.should_quit);
     }
     #[test]
+    fn column_widths_match_terminal_cells_for_headers_and_values() {
+        let mut app = app();
+        app.sheet_data = SheetDataSource::Eager(SheetData {
+            headers: ["姓名", "ID", "C", "D"].map(String::from).to_vec(),
+            rows: vec![vec![
+                CellValue::String("A".into()),
+                CellValue::String("张三1".into()),
+                CellValue::String("e\u{301}ab".into()),
+                CellValue::String("字".repeat(16)),
+            ]],
+            formulas: vec![vec![None; 4]],
+            width: 4,
+            height: 1,
+            data_start: (1, 0),
+        });
+        app.column_widths = app.calculate_column_widths();
+        assert_eq!(app.column_widths, [4, 5, 3, 30]);
+
+        // Horizontal scrolling keeps the visible header aligned with its row.
+        app.horizontal_scroll_offset = 1;
+        app.cursor_col = 1;
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(48, 14)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(2, 2)].symbol(), "I");
+        assert_eq!(buffer[(2, 4)].symbol(), "张");
+        assert_eq!(buffer[(4, 4)].symbol(), "三");
+        assert_eq!(buffer[(6, 4)].symbol(), "1");
+        assert_eq!(buffer[(7, 4)].symbol(), "│");
+    }
+    #[test]
     fn narrow_terminal_and_cell_detail_render_without_panic() {
         let mut app = app();
         press(&mut app, KeyCode::Enter);

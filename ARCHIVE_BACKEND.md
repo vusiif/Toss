@@ -988,6 +988,17 @@ opens each descendant without following a symbolic link or reparse point.
 Extraction creates each file exclusively and can reuse the open parent for
 adjacent members. If an open directory is moved, its handle still identifies
 that directory. The caller owns the staging directory and final publication.
+
+The solid 7z writer keeps one parent directory handle during sequential
+reads. Consecutive members in that directory use the pinned handle. Changing
+parents resolves the next directory from the root again. Every opened file
+still undergoes the regular-file, reparse and length checks.
+
+Header-only listing retains at most 100,000 entries and 16 MiB of encoded
+member names before printing, with no extraction. The extraction preflight
+checks a 60-second time budget between members and reports an incomplete
+estimate through the normal disk-risk prompt. This cannot interrupt an
+individual libarchive call. Runtime member and byte counters remain active.
 [Windows native file open API](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile)
 
 ---
@@ -2602,7 +2613,7 @@ and one Toss format (§6).
 | Operation | Trait method | Product caller |
 |---|---|---|
 | Identify a container | `probe` | none yet — arrives with `toss info` (§4.2, §20) |
-| List members | `list` | none yet — same |
+| List members | `list` | `toss list archive.zip` prints quoted member names and declared sizes without extraction |
 | Extract into a chosen root | `extract` | `toss archive.7z`, `toss extract archive.7z` |
 | Compress a directory | `create` | `toss folder/`, `toss pack folder/` |
 

@@ -26,6 +26,11 @@ impl Input {
     }
 }
 
+/// Preserve the operating system's reason when a path cannot be inspected.
+pub fn metadata(path: &Path) -> Result<fs::Metadata, TossError> {
+    fs::metadata(path).map_err(|err| TossError::from_io(path, err))
+}
+
 /// Resolve `path`, reporting an unusable input as an error.
 ///
 /// The original path is kept verbatim: no normalisation, no extension
@@ -35,7 +40,7 @@ pub fn resolve(path: &Path) -> Result<Input, TossError> {
         return Err(TossError::invalid_arguments("empty path"));
     }
 
-    let metadata = fs::metadata(path).map_err(|err| TossError::from_io(path, err))?;
+    let metadata = metadata(path)?;
 
     if metadata.is_dir() {
         Ok(Input::Directory(path.to_path_buf()))

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -41,6 +42,7 @@ fn write_tree<W: Write + Seek>(
     let mut readers = Vec::new();
     let root = ArchiveDir::open(&request.source)
         .map_err(|err| directory_failure(&request.source, &err))?;
+    let source = MemberSource::new(&root);
     let (written, skipped) = walk_tree(&root, &request.source, |relative, metadata| {
         let name = member_name(relative)?;
         let mut entry = if metadata.kind == MemberKind::Directory {
@@ -57,14 +59,15 @@ fn write_tree<W: Write + Seek>(
         if metadata.kind == MemberKind::File && metadata.len != 0 {
             entries.push(entry);
             readers.push(SourceReader::new(MemberReader {
-                root: root.clone(),
+                source: &source,
                 relative: relative.to_owned(),
                 file: None,
                 remaining: metadata.len,
             }));
         } else {
             if metadata.kind == MemberKind::File {
-                root.open_file(relative, 0)
+                source
+                    .open(relative, 0)
                     .map_err(|err| io_failure(&request.source.join(relative), &err))?;
             }
             writer
@@ -105,21 +108,49 @@ fn write_failure(request: &CreateRequest, error: sevenz_rust2::Error) -> Archive
     ArchiveError::BackendFailure(format!("{}: {error}", request.output.display()))
 }
 
+// Solid blocks are read sequentially, long after enumeration. Share just
+// one open parent across readers, regardless of the number of directories.
+struct MemberSource<'a> {
+    root: &'a ArchiveDir,
+    parent: RefCell<(PathBuf, ArchiveDir)>,
+}
+
+impl<'a> MemberSource<'a> {
+    fn new(root: &'a ArchiveDir) -> Self {
+        Self {
+            root,
+            parent: RefCell::new((PathBuf::new(), root.clone())),
+        }
+    }
+
+    fn open(&self, relative: &Path, expected_len: u64) -> io::Result<File> {
+        let (Some(parent), Some(name)) = (relative.parent(), relative.file_name()) else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        let mut cached = self.parent.borrow_mut();
+        if parent != cached.0 {
+            let directory = self.root.descend(parent, false)?;
+            *cached = (parent.to_owned(), directory);
+        }
+        cached.1.open_file(Path::new(name), expected_len)
+    }
+}
+
 // A solid block can contain thousands of files. Open at first read and close at EOF.
-struct MemberReader {
-    root: ArchiveDir,
+struct MemberReader<'a> {
+    source: &'a MemberSource<'a>,
     relative: PathBuf,
     file: Option<File>,
     remaining: u64,
 }
 
-impl Read for MemberReader {
+impl Read for MemberReader<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if buffer.is_empty() {
             return Ok(0);
         }
         if self.file.is_none() {
-            self.file = Some(self.root.open_file(&self.relative, self.remaining)?);
+            self.file = Some(self.source.open(&self.relative, self.remaining)?);
         }
         let file = self.file.as_mut().expect("member is open");
         let count = loop {
@@ -139,7 +170,7 @@ impl Read for MemberReader {
     }
 }
 
-impl MemberReader {
+impl MemberReader<'_> {
     fn changed(&self) -> io::Error {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -187,13 +218,44 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_members_use_the_original_parent_and_recheck_each_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("nested");
+        std::fs::create_dir(&parent).unwrap();
+        std::fs::write(parent.join("a"), b"a").unwrap();
+        std::fs::write(parent.join("b"), b"old").unwrap();
+        std::fs::write(dir.path().join("b"), b"top").unwrap();
+        let root = ArchiveDir::open(dir.path()).unwrap();
+        let source = MemberSource::new(&root);
+        source.open(Path::new("nested/a"), 1).unwrap();
+        std::fs::rename(&parent, dir.path().join("moved")).unwrap();
+        std::fs::create_dir(&parent).unwrap();
+        std::fs::write(parent.join("b"), b"new").unwrap();
+        let read = |name: &str| {
+            let mut bytes = [0; 3];
+            source
+                .open(Path::new(name), 3)
+                .unwrap()
+                .read_exact(&mut bytes)
+                .unwrap();
+            bytes
+        };
+        assert_eq!(&read("nested/b"), b"old");
+        assert!(source.open(Path::new("nested/b"), 4).is_err());
+        assert_eq!(&read("b"), b"top");
+        assert_eq!(&read("nested/b"), b"new");
+    }
+
+    #[test]
     fn reject_source_length_changes_during_read() {
         for later_size in [1, 4] {
             let directory = tempfile::tempdir().unwrap();
             let mut source = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
             source.write_all(b"abc").unwrap();
+            let root = ArchiveDir::open(directory.path()).unwrap();
+            let members = MemberSource::new(&root);
             let mut reader = MemberReader {
-                root: ArchiveDir::open(directory.path()).unwrap(),
+                source: &members,
                 relative: source.path().file_name().unwrap().into(),
                 file: None,
                 remaining: 3,

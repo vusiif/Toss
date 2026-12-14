@@ -25,7 +25,7 @@ use crate::core::error::TossError;
 /// for being a file — re-running detection here would be a second opinion
 /// where one is enough.
 pub fn play(path: &Path) -> Result<(), TossError> {
-    if !path.is_file() {
+    if !crate::core::input::metadata(path)?.is_file() {
         return Err(TossError::invalid_arguments(format!(
             "{} is not a media file",
             path.display()

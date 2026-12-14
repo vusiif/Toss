@@ -1,4 +1,5 @@
 use super::TuiState;
+use ratatui::text::Span;
 use std::time::Instant;
 
 impl TuiState {
@@ -88,10 +89,10 @@ impl TuiState {
         let num_cols = self.sheet_data.width();
         let mut widths = vec![0; num_cols];
 
-        // Measure headers
+        // Use the renderer's terminal cell widths for both headers and values.
         let headers = self.sheet_data.headers();
         for (i, header) in headers.iter().enumerate() {
-            widths[i] = header.len();
+            widths[i] = Span::raw(header.as_str()).width();
         }
 
         // Sample first 100 rows (or fewer if sheet is smaller)
@@ -101,16 +102,17 @@ impl TuiState {
 
         for (row_index, row) in sample_rows.iter().enumerate() {
             for (col_idx, cell) in row.iter().enumerate() {
-                let len = self
-                    .workbook
-                    .display_value(origin.0 + row_index, origin.1 + col_idx, cell)
-                    .len();
-                widths[col_idx] = widths[col_idx].max(len);
+                let value =
+                    self.workbook
+                        .display_value(origin.0 + row_index, origin.1 + col_idx, cell);
+                widths[col_idx] = widths[col_idx].max(Span::raw(value).width());
             }
         }
 
-        // Apply constraints: min 3 chars, max 30 chars
-        widths.iter().map(|&w| w.clamp(3, 30)).collect()
+        for width in &mut widths {
+            *width = (*width).clamp(3, 30);
+        }
+        widths
     }
 
     /// Update horizontal scroll offset to keep cursor visible

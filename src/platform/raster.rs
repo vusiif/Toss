@@ -15,6 +15,10 @@ use crate::core::{info, log};
 use crate::platform::console::status::StatusLine;
 use crate::platform::image::nav;
 
+mod orientation;
+#[cfg(test)]
+pub(crate) use orientation::check_jpeg_orientation;
+
 /// An image in memory: 32 bits per pixel, top-down, no row padding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Decoded {
@@ -80,9 +84,8 @@ pub(crate) fn corrupt(path: &Path, context: &str) -> TossError {
 /// Only facts Toss already holds: the name from the path, the format from
 /// the extension that got the file classified as an image in the first
 /// place (§6.2), the dimensions the decoder just reported, and the size from
-/// metadata. No parser is here to fill the box — bit depth, colour space,
-/// EXIF and the rest arrive when image metadata becomes a Toss capability of
-/// its own, not because a screen has room (`Toss_AGENTS.md` §40).
+/// metadata. The dimensions include any JPEG orientation correction applied
+/// by the decoder. Printing this summary requires no additional file access.
 ///
 /// The controls list is the implemented ones. `Toss_AGENTS.md` §10 forbids
 /// advertising what is not built, and that applies to a console the user

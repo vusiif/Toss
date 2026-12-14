@@ -72,6 +72,36 @@ fn stderr(output: &Output) -> String {
 }
 
 #[test]
+fn list_inspects_real_archives_without_creating_output() {
+    for name in [
+        "valid/simple.zip",
+        "valid/simple.7z",
+        "valid/simple-rar4.rar",
+        "valid/simple-rar5.rar",
+        "security/traversal.zip",
+        "security/symlink.zip",
+        "unicode/utf8-paths.zip",
+    ] {
+        let scratch = Scratch::new("list");
+        let path = sample(scratch.path(), name);
+        let bytes = std::fs::read(&path).unwrap();
+        let output = toss(&[Path::new("list"), &path]);
+        assert!(output.status.success(), "{name}: {}", stderr(&output));
+        let text = String::from_utf8(output.stdout).unwrap();
+        let mut lines = text.lines();
+        assert!(lines.next().unwrap().starts_with("Archive: "));
+        let rows: Vec<_> = lines.collect();
+        assert!(!rows.is_empty(), "{name}");
+        assert!(rows.iter().all(|row| row.split('\t').count() == 3));
+        if name.contains("symlink") {
+            assert!(rows.iter().any(|row| row.starts_with("other\t")));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+    }
+}
+
+#[test]
 fn an_archive_extracts_beside_itself_under_its_own_name() {
     // §21: `simple.zip` becomes `simple/`, next to the archive, not somewhere
     // Toss chose for the user.

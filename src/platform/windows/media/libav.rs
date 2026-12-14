@@ -14,7 +14,7 @@
 //!     → TossError::UnsupportedFormat        → exit 3 at the §24 boundary
 //! shim -3       (recognised, bytes damaged)
 //!     → TossError::CorruptInput             → exit 6 at the §24 boundary
-//! shim -4 / unknown
+//! shim -4 / -5 / unknown (internal failure / frame budget / unknown)
 //!     → TossError::other                    → exit 1
 //! ```
 //!
@@ -38,6 +38,7 @@ mod shim_code {
     pub(super) const NO_VIDEO: i32 = -2;
     pub(super) const DATA: i32 = -3;
     // INTERNAL is the shim's -4: it falls through to `other` below.
+    pub(super) const LIMIT: i32 = -5;
 }
 
 /// One frame as the shim hands it over — mirrors `TossHevcFrame`
@@ -60,6 +61,7 @@ struct ShimFrame {
 
 unsafe extern "C" {
     fn toss_hevc_init();
+    fn toss_hevc_check_frame(width: i32, height: i32) -> i32;
     fn toss_hevc_open(path: *const c_char, err_out: *mut i32) -> *mut c_void;
     fn toss_hevc_next(session: *mut c_void, out: *mut ShimFrame, bgra: *mut *const u8) -> i32;
     fn toss_hevc_duration(session: *const c_void) -> i64;
@@ -183,7 +185,8 @@ impl HevcReader {
                 // the picture must be refused, not handed to GDI. These are
                 // numbers a file chose, so the checks are arithmetic on
                 // untrusted input (§23).
-                if raw.width <= 0 || raw.height <= 0 || raw.stride <= 0 || raw.bytes <= 0 {
+                check_frame_size(raw.width, raw.height, &self.path)?;
+                if raw.stride <= 0 || raw.bytes <= 0 {
                     return Err(TossError::other(
                         "software decode reported a non-positive frame shape",
                     ));
@@ -268,6 +271,14 @@ impl Drop for HevcReader {
     }
 }
 
+fn check_frame_size(width: i32, height: i32, path: &Path) -> Result<(), TossError> {
+    // SAFETY: the native budget check takes only integers and allocates nothing.
+    match unsafe { toss_hevc_check_frame(width, height) } {
+        0 => Ok(()),
+        code => Err(from_shim(code, path)),
+    }
+}
+
 /// The shim's codes → Toss's typed errors (design §9). The exit number
 /// each variant becomes is `exit_code`'s business, not this file's.
 fn from_shim(code: i32, path: &Path) -> TossError {
@@ -279,6 +290,10 @@ fn from_shim(code: i32, path: &Path) -> TossError {
             path: path.to_path_buf(),
             context: "software decode: the file's bytes are damaged".to_owned(),
         },
+        shim_code::LIMIT => TossError::other(format!(
+            "{}: software HEVC frame exceeds the limit (16384 pixels per side, 36 Mi pixels, 144 MiB BGRA)",
+            path.display()
+        )),
         _ => TossError::other(format!("software decode failed for {}", path.display())),
     }
 }
@@ -349,6 +364,45 @@ mod tests {
         }
 
         (frames, width, height, fmt)
+    }
+
+    #[test]
+    fn software_frame_budget_checks_dimensions_without_allocating_pixels() {
+        let path = Path::new("frame.mkv");
+        for (width, height) in [(3840, 2160), (7680, 4320), (8192, 4608), (16384, 2304)] {
+            check_frame_size(width, height, path).unwrap();
+        }
+        for (width, height) in [(8192, 4609), (16385, 1), (1, 16385), (i32::MAX, i32::MAX)] {
+            let err = check_frame_size(width, height, path).unwrap_err();
+            assert!(err.to_string().contains("144 MiB BGRA"), "{err}");
+        }
+        for (width, height) in [(0, 1), (1, 0), (-1, 1)] {
+            assert!(matches!(
+                check_frame_size(width, height, path),
+                Err(TossError::CorruptInput { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn excessive_mp4_dimensions_are_refused_before_stream_discovery() {
+        use std::io::Write;
+
+        // The VisualSampleEntry dimensions begin 28 bytes after its fourcc.
+        // Leave the actual HEVC bitstream small and valid.
+        let mut bytes = fs::read(MAIN10_MP4).unwrap();
+        let offset = bytes.windows(4).position(|tag| tag == b"hev1").unwrap() + 28;
+        assert_eq!(&bytes[offset..offset + 4], &[0, 160, 0, 120]);
+        bytes[offset..offset + 2].copy_from_slice(&16385_u16.to_be_bytes());
+        let path = scratch_dir().with_extension("oversize.mp4");
+        fs::File::create_new(&path)
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
+        let error = HevcReader::open(&path).err();
+        fs::remove_file(&path).unwrap();
+        let err = error.expect("stream probing must not override an oversized header");
+        assert!(err.to_string().contains("144 MiB BGRA"), "{err}");
     }
 
     #[test]

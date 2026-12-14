@@ -57,6 +57,7 @@ Explicit commands are available when you want to choose the action:
 
 ```powershell
 .\toss.exe extract archive.zip
+.\toss.exe list archive.zip
 .\toss.exe pack .\Documents\
 .\toss.exe view report.docx
 .\toss.exe play music.flac
@@ -68,6 +69,14 @@ Explicit commands are available when you want to choose the action:
 Quote paths containing spaces. Use a path such as `.\-report.docx` for a filename
 beginning with a hyphen. In full builds, `hash` reads each regular file in chunks
 and writes one lowercase SHA-256 digest per line, in input order.
+
+Use `list` to inspect ZIP, 7z and RAR headers without creating files. Each
+archive heading is followed by tab-separated rows with a type (`file`, `dir`
+or `other`), declared bytes (`-` when unknown) and a quoted name. Control
+characters are escaped. Listing stops at 100,000 members or 16 MiB of retained
+member names per archive. It does not verify payload integrity or certify that
+the paths are safe to extract. To open a path literally named `list`, use
+`toss -- list`.
 
 When passing multiple paths without an explicit command, Toss processes them in
 order and continues after an individual error. Per-file results and a final
@@ -153,6 +162,12 @@ The native image decoder limits output to 32,768 pixels per side, 64 Mi pixels
 and 256 MiB of BGRA storage, with recoverable buffer allocation errors. This
 does not cap all allocations inside Windows image codecs.
 
+The Windows and portable image viewers apply JPEG EXIF orientation, including
+mirrored photos. Missing or invalid tags leave the stored orientation unchanged.
+Axis swaps reuse the pixel buffer and need at most 8 MiB of visited bits.
+Portable decoding converts pixels in place. A 16-bit RGBA source can temporarily
+require up to 512 MiB for its pixel buffer, plus codec working memory.
+
 Images fit the window on opening and follow window resizing until manually
 zoomed. Use the mouse wheel to zoom and drag to pan; `F` returns to fit mode.
 Left / Right browse neighbouring supported images, or turn PDF pages. PDF
@@ -167,6 +182,10 @@ render. Password entry for encrypted PDF files is not supported.
 For video, Space pauses/resumes, Left / Right seek by five seconds, Up / Down
 change volume, `F` toggles fullscreen, and Escape closes playback. Volume does
 not apply to the silent HEVC software fallback.
+
+The Windows HEVC software fallback accepts up to 16,384 pixels per side
+and 36 Mi pixels per frame (144 MiB of packed BGRA). Reference frames,
+playback buffers and decoder working memory are additional.
 
 Pure audio uses the existing console, without opening a video window:
 
@@ -209,7 +228,7 @@ stdin or allocate a replacement console. Source files are opened read-only.
 - Archive extraction checks member paths and skips links, devices and special
   files. Trial defaults are 64 GiB total output, 32 GiB per file and 100,000
   members, counting directories and skipped entries too. Declared sizes are
-  checked before extraction; actual output is checked again before each write.
+  checked during preflight. Actual output is checked before each write.
 - Extraction first writes to a unique temporary directory beside the destination
   and commits it without replacing any existing target. Ordinary failures clean
   up this operation's staging directory; interruption or cleanup errors can leave
@@ -221,6 +240,10 @@ stdin or allocate a replacement console. Source files are opened read-only.
   provisional per-entry allowance. The additional reserve defaults to zero for
   this trial; an empirical safety-margin policy is still pending. Unknown sizes,
   query failures or insufficient estimated space require `y/N` confirmation.
+  Preflight checks elapsed time between members. After 60 seconds it can
+  stop early and require the same confirmation for an incomplete estimate.
+  One native header read or skip can take longer. Accepting this risk leaves
+  all extraction byte and member limits in force.
   Noninteractive use refuses that risk unless explicitly accepted. This estimate
   does not guarantee sufficient space or bound the decoder's internal memory/time.
 - Unknown, encrypted, damaged or unsupported files can be refused with a
@@ -239,6 +262,12 @@ limits. The first command shows trial defaults; the reserve example is a user
 choice, not a recommended universal value. No fixed compression-ratio multiplier
 is used. Native transactional extraction is implemented for Windows/Linux/macOS;
 this change has been exercised on Windows only so far.
+
+On WSL, a Windows drive mounted under `/mnt/c` may reject the atomic
+no-replace rename needed to publish an archive or extracted directory.
+Use the Windows executable on that drive, or copy the input to the Linux
+filesystem before running the Linux binary. Toss will not replace an
+existing output to work around an unsupported rename operation.
 
 ## Build from source
 

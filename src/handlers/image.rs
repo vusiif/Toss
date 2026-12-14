@@ -9,7 +9,6 @@
 use std::path::{Path, PathBuf};
 
 use crate::core::error::TossError;
-use crate::core::input::Input;
 use crate::detection::{self, Kind};
 use crate::platform::image::ViewRequest;
 
@@ -21,7 +20,7 @@ use crate::platform::image::ViewRequest;
 pub fn view(image: &Path) -> Result<(), TossError> {
     // `toss view Documents/` names a directory, not a picture. Saying so is
     // more use than letting the platform half discover it later (§4.2, §23).
-    if !image.is_file() {
+    if !crate::core::input::metadata(image)?.is_file() {
         return Err(TossError::invalid_arguments(format!(
             "{} is not an image file",
             image.display()
@@ -84,9 +83,13 @@ fn siblings(image: &Path) -> Vec<PathBuf> {
 
     let mut found: Vec<PathBuf> = entries
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file())
-        .filter(|path| detection::classify(&Input::File(path.clone())) == Kind::Image)
+        .filter_map(|entry| {
+            let kind = entry.file_type().ok()?;
+            let path = entry.path();
+            // Preserve navigation through symlinks to regular files.
+            (kind.is_file() || (kind.is_symlink() && path.is_file())).then_some(path)
+        })
+        .filter(|path| detection::classify_regular_file(path) == Kind::Image)
         .collect();
 
     // Name order rather than directory order: `read_dir` sequences differ

@@ -68,8 +68,6 @@ impl TuiState {
         let visible_start = self.scroll_offset;
         let visible_col_start = columns.start;
         let visible_col_end = columns.end;
-        // Clone headers to avoid borrow issues
-        let headers = self.sheet_data.headers().to_vec();
 
         let cell_base = if self.excel_colors {
             Style::default()
@@ -80,36 +78,6 @@ impl TuiState {
         };
 
         let origin = self.sheet_data.data_start();
-
-        // Build table rows with highlighting
-        let header_cells: Vec<Cell> = headers
-            .iter()
-            .enumerate()
-            .skip(visible_col_start)
-            .take(visible_col_end - visible_col_start)
-            .map(|(col_idx, h)| {
-                let mut style = cell_base.add_modifier(Modifier::BOLD);
-
-                let source = (self.excel_colors && self.workbook.uses_headers())
-                    .then(|| origin.0.checked_sub(1))
-                    .flatten()
-                    .and_then(|r| self.workbook.color_at(r, origin.1 + col_idx));
-                if let Some(c) = source {
-                    style = c.apply(style);
-                }
-                // Keep the original header color; underline indicates the active column.
-                if col_idx == self.cursor_col {
-                    style = style.add_modifier(Modifier::UNDERLINED);
-                }
-
-                Cell::from(h.as_str()).style(style)
-            })
-            .collect();
-
-        let header = Row::new(header_cells)
-            .height(1)
-            .top_margin(1)
-            .bottom_margin(1);
 
         // Get visible rows from data source (handles lazy loading if needed)
         let (visible_rows, _visible_formulas) =
@@ -177,6 +145,36 @@ impl TuiState {
                 Row::new(cells).height(1).bottom_margin(1)
             })
             .collect();
+
+        // Borrow headers after the mutable row cache access has ended.
+        let headers = self.sheet_data.headers();
+        let header_cells = headers
+            .iter()
+            .enumerate()
+            .skip(visible_col_start)
+            .take(columns.len())
+            .map(|(col_idx, h)| {
+                let mut style = cell_base.add_modifier(Modifier::BOLD);
+
+                let source = (self.excel_colors && self.workbook.uses_headers())
+                    .then(|| origin.0.checked_sub(1))
+                    .flatten()
+                    .and_then(|r| self.workbook.color_at(r, origin.1 + col_idx));
+                if let Some(c) = source {
+                    style = c.apply(style);
+                }
+                // Keep the original header color; underline indicates the active column.
+                if col_idx == self.cursor_col {
+                    style = style.add_modifier(Modifier::UNDERLINED);
+                }
+
+                Cell::from(h.as_str()).style(style)
+            });
+
+        let header = Row::new(header_cells)
+            .height(1)
+            .top_margin(1)
+            .bottom_margin(1);
 
         // Calculate column widths
         let col_widths: Vec<Constraint> = if self.horizontal_scroll_enabled {

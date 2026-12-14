@@ -30,6 +30,7 @@
  *   -2  no decodable video stream         -> TossError::UnsupportedFormat
  *   -3  bytes recognised but damaged      -> TossError::CorruptInput
  *   -4  internal failure                  -> TossError::other
+ *   -5  frame exceeds software budget     -> TossError::other
  */
 
 #include <libavformat/avformat.h>
@@ -37,6 +38,7 @@
 #include <libavutil/avutil.h>
 #include <libavutil/common.h>
 #include <libavutil/cpu.h>
+#include <libavutil/dict.h>
 #include <libavutil/error.h>
 #include <libavutil/log.h>
 #include <libavutil/mathematics.h>
@@ -53,7 +55,13 @@
 #define TOSS_HEVC_E_NO_VIDEO  (-2)
 #define TOSS_HEVC_E_DATA      (-3)
 #define TOSS_HEVC_E_INTERNAL  (-4)
+#define TOSS_HEVC_E_LIMIT     (-5)
 #define TOSS_UHD_BGRA_BYTES (3840 * 2160 * 4)
+/* Admit UHD and DCI 8K with room for coded padding. This bounds a single
+ * packed picture, not the decoder's reference frames or process RSS. */
+#define TOSS_HEVC_MAX_SIDE 16384
+#define TOSS_HEVC_MAX_BGRA_BYTES (144 * 1024 * 1024)
+#define TOSS_HEVC_MAX_PIXELS (TOSS_HEVC_MAX_BGRA_BYTES / 4)
 
 /* 100-ns units per second, as an AVRational to rescale into. */
 static const AVRational TOSS_100NS_Q = { 1, 10000000 };
@@ -127,21 +135,28 @@ void toss_hevc_init(void)
     av_log_set_callback(count_errors);
 }
 
-/* One frame's worth of BGRA storage, (re)allocated when the picture shape
- * changes. Overflow-checked: these are numbers a file chose, and the frame
- * header reports width, height and total bytes as 32-bit ints — a picture
- * the header cannot describe must be refused before the allocation and the
- * cast, never truncated into a buffer shorter than the reported size. */
+/* Shared with the Rust boundary. Divide before multiplying so even a
+ * 32-bit build can reject hostile dimensions without overflow. */
+int toss_hevc_check_frame(int width, int height)
+{
+    if (width <= 0 || height <= 0) {
+        return TOSS_HEVC_E_DATA;
+    }
+    if (width > TOSS_HEVC_MAX_SIDE || height > TOSS_HEVC_MAX_SIDE ||
+        width > TOSS_HEVC_MAX_PIXELS / height) {
+        return TOSS_HEVC_E_LIMIT;
+    }
+    return 0;
+}
+
+/* One packed BGRA buffer, replaced when the picture shape changes. */
 static int ensure_buffer(TossHevc *h, int width, int height)
 {
-    if (width <= 0 || height <= 0 || width > 65536 || height > 65536) {
-        return TOSS_HEVC_E_INTERNAL;
+    int check = toss_hevc_check_frame(width, height);
+    if (check < 0) {
+        return check;
     }
-    size_t stride = (size_t)width * 4u;
-    size_t bytes = stride * (size_t)height;
-    if (stride > (size_t)INT_MAX || bytes > (size_t)INT_MAX) {
-        return TOSS_HEVC_E_INTERNAL;
-    }
+    int stride = width * 4;
     AVFrame *fresh = av_frame_alloc();
     if (!fresh) {
         return TOSS_HEVC_E_INTERNAL;
@@ -151,7 +166,7 @@ static int ensure_buffer(TossHevc *h, int width, int height)
     fresh->format = AV_PIX_FMT_BGRA;
     /* The frame API needs refcounted storage. Alignment 1 keeps the packed
      * stride expected by Rust and GDI, while FFmpeg pads the allocation. */
-    if (av_frame_get_buffer(fresh, 1) < 0 || fresh->linesize[0] != (int)stride) {
+    if (av_frame_get_buffer(fresh, 1) < 0 || fresh->linesize[0] != stride) {
         av_frame_free(&fresh);
         return TOSS_HEVC_E_INTERNAL;
     }
@@ -159,8 +174,8 @@ static int ensure_buffer(TossHevc *h, int width, int height)
     h->bgra = fresh;
     h->width = width;
     h->height = height;
-    h->stride = (int)stride;
-    h->bytes = (int)bytes;
+    h->stride = stride;
+    h->bytes = stride * height;
     return 0;
 }
 
@@ -235,6 +250,42 @@ static void publish(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
     h->produced++;
 }
 
+/* Stream discovery can itself open temporary decoders. Supply their pixel
+ * limit separately from the playback context's, before reading packets.
+ * Zero dimensions are normal until discovery has filled in the header. */
+static int probe_streams(AVFormatContext *fmt)
+{
+    const unsigned count = fmt->nb_streams;
+    AVDictionary **options = calloc(count, sizeof(*options));
+    if (count && !options) {
+        return TOSS_HEVC_E_INTERNAL;
+    }
+    int result = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const AVCodecParameters *par = fmt->streams[i]->codecpar;
+        if (par->codec_id != AV_CODEC_ID_HEVC) {
+            continue;
+        }
+        if (toss_hevc_check_frame(par->width, par->height) == TOSS_HEVC_E_LIMIT) {
+            result = TOSS_HEVC_E_LIMIT;
+            goto done;
+        }
+        if (av_dict_set_int(&options[i], "max_pixels", TOSS_HEVC_MAX_PIXELS, 0) < 0) {
+            result = TOSS_HEVC_E_INTERNAL;
+            goto done;
+        }
+    }
+    if (avformat_find_stream_info(fmt, options) < 0) {
+        result = tls_error_logs > 0 ? TOSS_HEVC_E_DATA : TOSS_HEVC_E_RECOGNIZE;
+    }
+done:
+    for (unsigned i = 0; i < count; ++i) {
+        av_dict_free(&options[i]);
+    }
+    free(options);
+    return result;
+}
+
 TossHevc *toss_hevc_open(const char *utf8_path, int *err_out)
 {
     *err_out = 0;
@@ -256,9 +307,9 @@ TossHevc *toss_hevc_open(const char *utf8_path, int *err_out)
         goto fail;
     }
 
-    ret = avformat_find_stream_info(h->fmt, NULL);
+    ret = probe_streams(h->fmt);
     if (ret < 0) {
-        *err_out = tls_error_logs > 0 ? TOSS_HEVC_E_DATA : TOSS_HEVC_E_RECOGNIZE;
+        *err_out = ret;
         goto fail;
     }
 
@@ -288,6 +339,11 @@ TossHevc *toss_hevc_open(const char *utf8_path, int *err_out)
         *err_out = TOSS_HEVC_E_RECOGNIZE;
         goto fail;
     }
+    if (toss_hevc_check_frame(h->ctx->width, h->ctx->height) == TOSS_HEVC_E_LIMIT) {
+        *err_out = TOSS_HEVC_E_LIMIT;
+        goto fail;
+    }
+    h->ctx->max_pixels = TOSS_HEVC_MAX_PIXELS;
     /* Let FFmpeg choose a bounded worker count from the available CPUs. */
     h->ctx->thread_count = 0;
     if (avcodec_open2(h->ctx, dec, NULL) < 0) {
@@ -315,8 +371,11 @@ static int publish_frame(TossHevc *h, TossHevcFrame *out, const unsigned char **
 {
     int resized = h->width != h->frame->width || h->height != h->frame->height;
     if (!h->sws || resized || h->src_pix_fmt != h->frame->format) {
-        if (resized && ensure_buffer(h, h->frame->width, h->frame->height) != 0) {
-            return TOSS_HEVC_E_INTERNAL;
+        if (!h->bgra || resized) {
+            int ret = ensure_buffer(h, h->frame->width, h->frame->height);
+            if (ret < 0) {
+                return ret;
+            }
         }
         sws_freeContext(h->sws);
         h->sws = NULL;
@@ -364,6 +423,9 @@ static int publish_frame(TossHevc *h, TossHevcFrame *out, const unsigned char **
 static int midstream_error(TossHevc *h, int error)
 {
     h->finished = 1;
+    if (toss_hevc_check_frame(h->ctx->width, h->ctx->height) == TOSS_HEVC_E_LIMIT) {
+        return TOSS_HEVC_E_LIMIT;
+    }
     /* Decode errors can be logged on a worker instead of this thread. */
     if (h->produced == 0 && error != AVERROR_INVALIDDATA && tls_error_logs == 0) {
         return TOSS_HEVC_E_INTERNAL;

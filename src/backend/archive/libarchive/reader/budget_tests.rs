@@ -2,6 +2,24 @@ use super::*;
 use crate::backend::archive::{ArchiveInput, ExtractRequest, budget::ExtractionLimits};
 
 #[test]
+fn partial_preflight_never_reports_a_complete_space_estimate() {
+    use crate::backend::archive::budget::space_required;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/archive/valid/simple.zip");
+    let summary = Reader::summary_with_timeout(
+        &path,
+        ExtractionLimits::default(),
+        std::time::Duration::ZERO,
+    )
+    .unwrap();
+    assert!(summary.incomplete);
+    assert_eq!(summary.entries, 1);
+    assert_eq!(space_required(summary, 4096, 0), None);
+    let complete = Reader::summary(&path, ExtractionLimits::default()).unwrap();
+    assert!(!complete.incomplete);
+    assert!(complete.entries > summary.entries);
+}
+
+#[test]
 fn preflight_counts_links_without_charging_their_payload_as_file_bytes() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/archive/security/symlink.zip");

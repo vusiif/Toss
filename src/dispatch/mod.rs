@@ -152,6 +152,7 @@ fn route(
         // `toss extract archive.7z` — the verb states the action outright
         // (§4.2), so it goes straight to the handler that performs it.
         Some(Verb::Extract) => crate::handlers::archive::extract(input.path()),
+        Some(Verb::List) => crate::handlers::archive::list(input.path()),
 
         // `toss pack folder/` — same, and the handler is the one that says
         // whether the input is something a directory packer can use (§4.2).
@@ -353,6 +354,18 @@ mod tests {
             args: vec![manifest("Cargo.toml")],
         });
         assert!(res.is_ok(), "toss info must succeed on any valid file");
+    }
+
+    #[cfg(not(feature = "archive"))]
+    #[test]
+    fn a_build_without_archive_refuses_list_without_falling_back_to_info() {
+        let err = run(Command::Explicit {
+            verb: Verb::List,
+            args: vec![manifest("Cargo.toml")],
+        })
+        .unwrap_err();
+        assert_eq!(err.exit_code(), ExitCode::UnsupportedFormat);
+        assert!(err.to_string().contains("listing"));
     }
 
     #[cfg(not(feature = "hash"))]

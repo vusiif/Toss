@@ -15,7 +15,7 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Internal child entry point, not an export verb. No document output on disk.
 pub fn worker(path: &Path) -> Result<(), TossError> {
-    if !path.is_file() {
+    if !crate::core::input::metadata(path)?.is_file() {
         return Err(TossError::invalid_arguments(
             "PDF preview requires a regular file",
         ));

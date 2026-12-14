@@ -374,6 +374,20 @@ fn deterministic_hostile_entry_names_never_escape_the_output_root() {
     }
 }
 
+#[cfg(feature = "archive")]
+#[test]
+fn listing_escapes_terminal_controls_and_embedded_newlines() {
+    let scratch = Scratch::new("list-controls");
+    let path = scratch.join("controls.zip");
+    std::fs::write(&path, stored_zip(&["safe\nforged\t\x1b[2J".into()])).unwrap();
+    let output = run_toss(&[Path::new("list"), &path]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    assert!(!text.contains('\x1b'));
+    assert!(text.contains("safe\\nforged\\t"), "{text}");
+}
+
 /// Deterministic byte mutation of a real archive through the real command
 /// line: routing, probing and extraction must stay defined for every
 /// seed. Named files exercise extension hints; `.dat` exercises content detection.

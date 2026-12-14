@@ -22,9 +22,10 @@
     licenses/third_party/...     required upstream license files of vendored trees
     licenses/crates/...          license files of every Cargo.lock crate, copied
                                  from the local registry cache
-    source/toss-0.1.0-source.zip every inventoried source file (git tracked +
+    source/toss-<version>-source.zip
+                                 every inventoried source file (git tracked +
                                  untracked non-ignored, credential denylist apart)
-    source/toss-0.1.0-crate-sources.zip
+    source/toss-<version>-crate-sources.zip
                                  exact Cargo.lock crate sources from the local
                                  registry cache
     SOURCE_MANIFEST.sha256       per-file SHA-256 of the source inventory
@@ -521,12 +522,34 @@ foreach ($lib in $vendoredLibs) {
     [void]$vendoredLicenseFiles.Add("third_party/$lib/$($hit[0])")
 }
 
+# Ask Cargo to resolve the root package version, including TOML quoting and
+# workspace inheritance. This does not build the package or fetch dependencies.
+$cargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
+if (-not $cargoCmd) {
+    Fail -Code $script:EXIT_BUILD -Message "cargo not found on PATH; cannot read the root package version"
+}
+$metadata = Invoke-Capture -FilePath $cargoCmd.Source -WorkingDirectory $RepoRoot -ArgumentList @(
+    'metadata', '--format-version', '1', '--no-deps', '--locked', '--offline')
+if ($metadata.Exit -ne 0) {
+    Fail -Code $script:EXIT_INPUT -Message "cannot read Cargo.toml package metadata: $($metadata.Err.Trim())"
+}
+$manifestPath = Join-Path $RepoRoot 'Cargo.toml'
+$rootPackages = @(($metadata.Out | ConvertFrom-Json).packages | Where-Object { $_.manifest_path -eq $manifestPath })
+if ($rootPackages.Count -ne 1 -or $rootPackages[0].name -cne 'toss') {
+    Fail -Code $script:EXIT_INPUT -Message "root Cargo.toml must define the toss package"
+}
+$packageVersion = $rootPackages[0].version
+if ($packageVersion -isnot [string] -or $packageVersion -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
+    Fail -Code $script:EXIT_INPUT -Message "invalid toss package version in Cargo.toml"
+}
+
 # --- Cargo.lock crate sources from the local Cargo cache -------------------
 
 $lockText = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'Cargo.lock'))
 $lockedPackages = [System.Collections.Generic.List[object]]::new()
 $pathPackages = [System.Collections.Generic.List[string]]::new()
 $hasGitSources = $false
+$rootLocked = $false
 foreach ($block in ($lockText -split '\[\[package\]\]')) {
     $nm = [regex]::Match($block, '(?m)^name = "([^"]+)"')
     $vm = [regex]::Match($block, '(?m)^version = "([^"]+)"')
@@ -535,7 +558,13 @@ foreach ($block in ($lockText -split '\[\[package\]\]')) {
     if (-not $nm.Success -or -not $vm.Success) { continue }
     $name = $nm.Groups[1].Value
     $version = $vm.Groups[1].Value
-    if ($name -eq 'toss') { continue }
+    if ($name -ceq 'toss' -and -not $sm.Success) {
+        if ($rootLocked -or $version -cne $packageVersion) {
+            Fail -Code $script:EXIT_INPUT -Message "Cargo.lock does not uniquely match toss@$packageVersion from Cargo.toml"
+        }
+        $rootLocked = $true
+        continue
+    }
     if ($sm.Success) {
         $source = $sm.Groups[1].Value
         if ($source -match '^git\+.+#(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$') {
@@ -551,6 +580,9 @@ foreach ($block in ($lockText -split '\[\[package\]\]')) {
     }
 }
 
+if (-not $rootLocked) {
+    Fail -Code $script:EXIT_INPUT -Message "Cargo.lock is missing toss@$packageVersion from Cargo.toml"
+}
 $crateRecords = @()
 $noticeRoot = Join-Path $RepoRoot 'scripts/release-licenses'
 if (-not $hasGitSources) {
@@ -590,10 +622,6 @@ if ($ExecutablePath) {
     $buildRecord.exit_code = 0
 }
 else {
-    $cargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
-    if (-not $cargoCmd) {
-        Fail -Code $script:EXIT_BUILD -Message "cargo not found on PATH; cannot perform the locked offline build"
-    }
     $ver = Invoke-Capture -FilePath $cargoCmd.Source -ArgumentList @('--version')
     $buildRecord.cargo_version = $ver.Out.Trim()
     $rv = Invoke-Capture -FilePath 'rustc' -ArgumentList @('--version')
@@ -709,7 +737,7 @@ try {
         }
     }
 
-    $srcZipName = 'source/toss-0.1.0-source.zip'
+    $srcZipName = "source/toss-$packageVersion-source.zip"
     $srcZipPath = Join-Path $partialDir ($srcZipName -replace '/', '\')
     [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $srcZipPath))
     $srcEntries = foreach ($rel in $inventoryArray) {
@@ -718,7 +746,7 @@ try {
     Write-Output "source inventory: $($inventoryArray.Count) files; writing source zip..."
     New-ZipFromEntries -ZipPath $srcZipPath -Entries $srcEntries
 
-    $crateZipName = 'source/toss-0.1.0-crate-sources.zip'
+    $crateZipName = "source/toss-$packageVersion-crate-sources.zip"
     $crateZipPath = Join-Path $partialDir ($crateZipName -replace '/', '\')
     $crateEntries = [System.Collections.Generic.List[object]]::new()
     foreach ($cr in $crateRecords) {
@@ -806,6 +834,7 @@ been uploaded, published or conveyed anywhere. Verify it with:
         schema        = $script:SchemaId
         tool          = [ordered]@{ name = $script:ToolName; version = $script:ToolVersion; powershell = $PSVersionTable.PSVersion.ToString() }
         package_name  = $packageName
+        package_version = $packageVersion
         created_utc   = [System.DateTime]::UtcNow.ToString('o')
         repo          = [ordered]@{
             root                 = $RepoRoot

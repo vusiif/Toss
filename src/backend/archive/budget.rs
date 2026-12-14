@@ -19,8 +19,38 @@ impl Default for ExtractionLimits {
     }
 }
 
+/// Listing retains paths until the complete header pass succeeds. Bound
+/// metadata separately so a large declared payload can still be inspected.
+#[derive(Default)]
+pub(crate) struct ListingBudget {
+    entries: u64,
+    name_bytes: u64,
+}
+
+impl ListingBudget {
+    const MAX_NAMES: u64 = 16 * 1024 * 1024;
+
+    pub fn member(&mut self, bytes: usize) -> Result<(), ArchiveError> {
+        self.entries = charge(
+            self.entries,
+            1,
+            ExtractionLimits::default().entries,
+            "member count",
+        )?;
+        self.name_bytes = charge(
+            self.name_bytes,
+            bytes as u64,
+            Self::MAX_NAMES,
+            "member name bytes",
+        )?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ArchiveSummary {
+    /// The time budget ran out before all headers were visited.
+    pub incomplete: bool,
     pub entries: u64,
     pub regular_files: u64,
     pub declared_bytes: u64,
@@ -105,7 +135,7 @@ fn charge(used: u64, count: u64, limit: u64, resource: &str) -> Result<u64, Arch
 /// allowance. No empirical safety multiplier is asserted. Implicit parent
 /// directories, decoder scratch and concurrent writers are not fully predicted.
 pub fn space_required(summary: ArchiveSummary, allocation_unit: u64, reserve: u64) -> Option<u64> {
-    if summary.unknown_sizes != 0 || allocation_unit == 0 {
+    if summary.incomplete || summary.unknown_sizes != 0 || allocation_unit == 0 {
         return None;
     }
     summary
@@ -119,6 +149,20 @@ pub fn space_required(summary: ArchiveSummary, allocation_unit: u64, reserve: u6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listing_bounds_member_count_and_retained_names_independently() {
+        let mut budget = ListingBudget::default();
+        budget.member(ListingBudget::MAX_NAMES as usize).unwrap();
+        assert!(budget.member(1).is_err());
+        let mut budget = ListingBudget {
+            entries: ExtractionLimits::default().entries - 1,
+            ..Default::default()
+        };
+        budget.member(0).unwrap();
+        assert!(budget.member(0).is_err());
+    }
+
     #[test]
     fn actual_output_does_not_trust_declared_sizes_and_failure_does_not_release_prior_usage() {
         let limits = ExtractionLimits {

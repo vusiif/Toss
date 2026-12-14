@@ -13,14 +13,17 @@ use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GENERIC_READ,
 };
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
-    WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat32bppPBGRA,
+    IWICBitmapFrameDecode, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom,
+    WICDecodeMetadataCacheOnDemand,
 };
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoUninitialize,
 };
-use windows::core::{Error, PCWSTR};
+use windows::Win32::System::Variant::VT_UI2;
+use windows::core::{Error, PCWSTR, w};
 
 use crate::core::error::TossError;
 use crate::platform::raster::{Decoded, corrupt, pixel_buffer, pixel_layout};
@@ -77,6 +80,11 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
             .GetSize(&mut width, &mut height)
             .map_err(|err| refused(path, err))?;
         let (stride, length) = pixel_layout(path, width, height)?;
+        let orientation = if decoder.GetContainerFormat().ok() == Some(GUID_ContainerFormatJpeg) {
+            jpeg_orientation(&frame).unwrap_or(1)
+        } else {
+            1
+        };
 
         let converter = factory
             .CreateFormatConverter()
@@ -107,11 +115,30 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
             .CopyPixels(std::ptr::null(), stride, &mut pixels)
             .map_err(|err| refused(path, err))?;
 
-        Ok(Decoded {
+        Decoded {
             width,
             height,
             pixels,
-        })
+        }
+        .oriented(orientation)
+    }
+}
+
+fn jpeg_orientation(frame: &IWICBitmapFrameDecode) -> Option<u8> {
+    // SAFETY: the query is a static wide string and the initialized out
+    // parameter is cleared by PROPVARIANT's Drop, including on failure.
+    // Read the unsigned short member only for the matching variant type.
+    unsafe {
+        let reader = frame.GetMetadataQueryReader().ok()?;
+        let mut value = PROPVARIANT::default();
+        reader
+            .GetMetadataByName(w!("/app1/ifd/{ushort=274}"), &mut value)
+            .ok()?;
+        let header = &*value.Anonymous.Anonymous;
+        if header.vt != VT_UI2 {
+            return None;
+        }
+        u8::try_from(header.Anonymous.uiVal).ok()
     }
 }
 
@@ -187,6 +214,11 @@ mod tests {
 
     use super::decode;
     use crate::core::error::TossError;
+
+    #[test]
+    fn wic_applies_jpeg_orientation() {
+        crate::platform::raster::check_jpeg_orientation(decode);
+    }
 
     #[test]
     fn oversized_bmp_is_refused_through_wic_without_pixel_payload() {

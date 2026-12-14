@@ -39,6 +39,17 @@ impl Reader {
         path: &Path,
         limits: super::super::budget::ExtractionLimits,
     ) -> Result<super::super::budget::ArchiveSummary, ArchiveError> {
+        Self::summary_with_timeout(path, limits, std::time::Duration::from_secs(60))
+    }
+
+    // Bound the optional estimation pass at member boundaries. A native
+    // header read or skip can itself take longer than this interval.
+    fn summary_with_timeout(
+        path: &Path,
+        limits: super::super::budget::ExtractionLimits,
+        timeout: std::time::Duration,
+    ) -> Result<super::super::budget::ArchiveSummary, ArchiveError> {
+        let started = std::time::Instant::now();
         let mut reader = Self::new()?;
         reader.register(ArchiveFormat::Unknown);
         reader.open(path)?;
@@ -59,7 +70,11 @@ impl Reader {
             // Only regular members contribute to the byte budget.
             let size = if regular { entry_size(entry) } else { None };
             summary.add(regular, size, limits)?;
-            reader.skip_member()?;
+            if started.elapsed() >= timeout {
+                summary.incomplete = true;
+                return Ok(summary);
+            }
+            reader.skip_member("preflight")?;
         }
     }
     /// Allocate a reader.
@@ -189,6 +204,7 @@ impl Reader {
         reader.open(path)?;
 
         let mut entries = Vec::new();
+        let mut listing = super::super::budget::ListingBudget::default();
         let mut entry = std::ptr::null_mut();
 
         loop {
@@ -202,13 +218,10 @@ impl Reader {
                 return Err(reader.read_failure(code, "list"));
             }
 
-            entries.push(reader.describe_entry(entry));
-
-            // SAFETY: same live reader; skipping only advances its position.
-            let skipped = unsafe { raw::archive_read_data_skip(reader.inner.as_ptr()) };
-            if skipped < 0 {
-                return Err(reader.read_failure(skipped, "list"));
-            }
+            let member = reader.describe_entry(entry);
+            listing.member(member.path.as_os_str().len())?;
+            entries.push(member);
+            reader.skip_member("list")?;
         }
 
         Ok(entries)
@@ -241,11 +254,12 @@ impl Reader {
         &self,
         entry: *mut raw::ArchiveEntry,
     ) -> crate::backend::archive::types::ArchiveEntry {
+        // SAFETY: The current header is live until the next read.
+        let kind = unsafe { raw::archive_entry_filetype(entry) } & raw::AE_IFMT;
         crate::backend::archive::types::ArchiveEntry {
             path: entry_path(entry),
-            // SAFETY: `entry` came from the reader and has not been advanced
-            // past, so it is valid for these calls.
-            is_dir: unsafe { raw::archive_entry_filetype(entry) } & raw::AE_IFMT == raw::AE_IFDIR,
+            is_dir: kind == raw::AE_IFDIR,
+            is_file: kind == raw::AE_IFREG,
             size: entry_size(entry),
         }
     }
@@ -341,15 +355,12 @@ impl Reader {
                 .strip_prefix(root)
                 .map_err(|_| ArchiveError::UnsafePath(info.path.clone()))?;
 
-            // SAFETY: `entry` is still the one handed out a moment ago.
-            let kind = unsafe { raw::archive_entry_filetype(entry) } & raw::AE_IFMT;
-
-            if kind == raw::AE_IFDIR {
+            if info.is_dir {
                 directory
                     .descend(relative, true)
                     .map_err(|err| super::directory_walk::directory_failure(&destination, &err))?;
-                reader.skip_member()?;
-            } else if kind == raw::AE_IFREG {
+                reader.skip_member("extract")?;
+            } else if info.is_file {
                 let (Some(name), Some(parent)) = (relative.file_name(), relative.parent()) else {
                     return Err(ArchiveError::UnsafePath(info.path));
                 };
@@ -370,7 +381,7 @@ impl Reader {
                 result.bytes_written +=
                     reader.write_member(&mut file, &destination, &mut budget, &mut buffer)?;
             } else {
-                reader.skip_member()?;
+                reader.skip_member("extract")?;
                 result.skipped += 1;
                 continue;
             }
@@ -382,11 +393,11 @@ impl Reader {
     }
 
     /// Advance past the current member without reading it.
-    fn skip_member(&self) -> Result<(), ArchiveError> {
+    fn skip_member(&self, operation: &str) -> Result<(), ArchiveError> {
         // SAFETY: `self.inner` is live for the duration of the call.
         let code = unsafe { raw::archive_read_data_skip(self.inner.as_ptr()) };
         if code < 0 {
-            return Err(self.read_failure(code, "extract"));
+            return Err(self.read_failure(code, operation));
         }
         Ok(())
     }

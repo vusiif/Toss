@@ -23,7 +23,7 @@ pub fn compress(directory: &Path) -> Result<(), TossError> {
     // Checked before anything else so that `toss pack report.pdf` says what is
     // actually wrong with the input instead of reporting a backend that could
     // not be reached (§4.2, §23).
-    if !directory.is_dir() {
+    if !crate::core::input::metadata(directory)?.is_dir() {
         return Err(TossError::invalid_arguments(format!(
             "{} is not a directory",
             directory.display()
@@ -128,7 +128,9 @@ fn create_staged(
             }
             crate::platform::archive_fs::rename_no_replace(&request.output, &target).map_err(
                 |err| {
-                    if std::fs::symlink_metadata(&target).is_ok() {
+                    if err.kind() == std::io::ErrorKind::AlreadyExists
+                        || std::fs::symlink_metadata(&target).is_ok()
+                    {
                         TossError::OutputConflict(target.clone())
                     } else {
                         TossError::from_io(&target, err)

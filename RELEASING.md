@@ -96,8 +96,11 @@ The default run:
    Cargo cache. For Git dependencies, `cargo vendor --locked --offline`
    collects the crate sources at the locked commits. Populate the cache with
    `cargo fetch --locked` before offline packaging;
-5. builds `source/toss-0.1.0-source.zip` (all inventoried files) and
-   `source/toss-0.1.0-crate-sources.zip` (exact locked crate versions);
+5. builds `source/toss-<version>-source.zip` (all inventoried files) and
+   `source/toss-<version>-crate-sources.zip` (exact locked crate versions).
+   The package version comes from offline Cargo metadata and must match
+   the root entry in `Cargo.lock`. Verification also accepts legacy drafts
+   without `package_version` using their original `0.1.0` ZIP names.
 6. writes `PROVENANCE.json` (build command/exit/duration/tool versions, git
    commit and development state, executable size+SHA-256, source content
    hash, crate sources and their locked revisions), a generated

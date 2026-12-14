@@ -89,6 +89,7 @@ impl ArchiveInput {
 pub struct ArchiveEntry {
     pub path: PathBuf,
     pub is_dir: bool,
+    pub is_file: bool,
     pub size: Option<u64>,
 }
 

@@ -122,7 +122,7 @@ function Test-ReleasePackageCore {
     elseif (Test-Path -LiteralPath (Join-Path $root 'toss') -PathType Leaf) { $exeName = 'toss' }
     else { [void]$reasons.Add('missing executable (toss.exe/toss)') }
 
-    $requiredFiles = @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE_MANIFEST.sha256', 'MANIFEST.sha256', 'PROVENANCE.json', 'LOCAL-DRAFT.md', 'source/toss-0.1.0-source.zip', 'source/toss-0.1.0-crate-sources.zip')
+    $requiredFiles = @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE_MANIFEST.sha256', 'MANIFEST.sha256', 'PROVENANCE.json', 'LOCAL-DRAFT.md')
     foreach ($rel in $requiredFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $root ($rel -replace '/', '\')) -PathType Leaf)) {
             [void]$reasons.Add("missing required package file: $rel")
@@ -130,6 +130,31 @@ function Test-ReleasePackageCore {
     }
     if ($reasons.Count -gt 0) {
         return [pscustomobject]@{ Ok = $false; Reasons = @($reasons) }
+    }
+
+    # Older drafts always used 0.1.0 in both ZIP names, even when the
+    # packaged project had advanced. Verify against this draft, not the checkout.
+    try {
+        $prov = Get-Content -LiteralPath (Join-Path $root 'PROVENANCE.json') -Raw | ConvertFrom-Json
+    }
+    catch {
+        return [pscustomobject]@{ Ok = $false; Reasons = @("PROVENANCE.json is not valid JSON: $($_.Exception.Message)") }
+    }
+    if ($null -eq $prov) {
+        return [pscustomobject]@{ Ok = $false; Reasons = @('missing provenance object') }
+    }
+    $packageVersion = '0.1.0'
+    if ($prov.PSObject.Properties['package_version']) {
+        $packageVersion = $prov.package_version
+        if ($packageVersion -isnot [string] -or $packageVersion -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
+            return [pscustomobject]@{ Ok = $false; Reasons = @('invalid package_version in PROVENANCE.json') }
+        }
+    }
+    $srcZipName = "source/toss-$packageVersion-source.zip"
+    $crateZipName = "source/toss-$packageVersion-crate-sources.zip"
+    $sourceArtifacts = @($prov.artifacts | Where-Object { $_.path -like 'source/*' } | ForEach-Object path)
+    if ($sourceArtifacts.Count -ne 2 -or $srcZipName -cnotin $sourceArtifacts -or $crateZipName -cnotin $sourceArtifacts) {
+        return [pscustomobject]@{ Ok = $false; Reasons = @('source ZIP names do not match the expected package version in PROVENANCE.json') }
     }
 
     # --- MANIFEST.sha256: strict format, safe paths, full coverage ---------
@@ -211,13 +236,6 @@ function Test-ReleasePackageCore {
     }
 
     # --- PROVENANCE.json ---------------------------------------------------
-    $prov = $null
-    try {
-        $prov = Get-Content -LiteralPath (Join-Path $root 'PROVENANCE.json') -Raw | ConvertFrom-Json
-    }
-    catch {
-        [void]$reasons.Add("PROVENANCE.json is not valid JSON: $($_.Exception.Message)")
-    }
     if ($null -ne $prov) {
         if ($prov.schema -ne 'toss-local-draft-package/1') {
             [void]$reasons.Add("unexpected provenance schema: $($prov.schema)")
@@ -312,7 +330,7 @@ function Test-ReleasePackageCore {
     }
 
     # --- source zip vs SOURCE_MANIFEST ------------------------------------
-    $srcZipPath = Join-Path $root 'source\toss-0.1.0-source.zip'
+    $srcZipPath = Join-Path $root $srcZipName
     try {
         $zip = [System.IO.Compression.ZipFile]::OpenRead($srcZipPath)
         try {
@@ -358,7 +376,7 @@ function Test-ReleasePackageCore {
     }
 
     # --- crate zip vs provenance ------------------------------------------
-    $crateZipPath = Join-Path $root 'source\toss-0.1.0-crate-sources.zip'
+    $crateZipPath = Join-Path $root $crateZipName
     $expectedCrates = @{}
     if ($null -ne $prov) {
         foreach ($c in @($prov.crates)) {
@@ -591,14 +609,14 @@ function New-FixtureFile {
 }
 
 function New-FixtureRepo {
-    param([string]$Dir, [ValidateSet('Basic', 'NoLicense', 'NoVendoredLicense', 'MissingCrate')][string]$Variant = 'Basic')
+    param([string]$Dir, [ValidateSet('Basic', 'NoLicense', 'NoVendoredLicense', 'MissingCrate')][string]$Variant = 'Basic', [string]$Version = '0.1.0')
     [void](New-Item -ItemType Directory -Force -Path $Dir)
     New-FixtureFile -Base $Dir -Rel '.gitignore' -Text "/target/`ndocs/`n*.log`n"
     if ($Variant -ne 'NoLicense') {
         New-FixtureFile -Base $Dir -Rel 'LICENSE' -Text "GNU GENERAL PUBLIC LICENSE`nVersion 3, 17 June 2007`nfixture placeholder text`n"
     }
     New-FixtureFile -Base $Dir -Rel 'THIRD_PARTY_NOTICES.md' -Text "# Notices`nFixture inventory. Licensed GPL-3.0-or-later.`n"
-    New-FixtureFile -Base $Dir -Rel 'Cargo.toml' -Text "[package]`nname = `"toss`"`nversion = `"0.1.0`"`n"
+    New-FixtureFile -Base $Dir -Rel 'Cargo.toml' -Text "[package]`nname = `"toss`"`nversion = `"$Version`"`n"
     $crateName = 'unicode-ident'
     $crateVer = '1.0.26'
     if ($Variant -eq 'MissingCrate') {
@@ -610,7 +628,7 @@ version = 4
 
 [[package]]
 name = "toss"
-version = "0.1.0"
+version = "$Version"
 
 [[package]]
 name = "$crateName"
@@ -651,9 +669,9 @@ function New-FakeExe {
 }
 
 function New-BasicPackage {
-    param([string]$Tag)
+    param([string]$Tag, [string]$Version = '0.1.0')
     $repo = Join-Path $runRoot "$Tag repo"
-    New-FixtureRepo -Dir $repo
+    New-FixtureRepo -Dir $repo -Version $Version
     $exe = Join-Path $runRoot "$Tag exe\toss.exe"
     New-FakeExe -Path $exe
     $res = Invoke-Packager -PackArgs @('-RepoRoot', $repo, '-ExecutablePath', $exe, '-OutputName', 'pkg')
@@ -738,6 +756,38 @@ Invoke-Test 'package_success_unicode_and_exclusions' {
     Assert ($prov.repo.dev_state_policy -eq 'strict') 'clean fixture stays under the strict policy'
     $v = Test-ReleasePackageCore -Dir $pkg -CheckLevel Full
     Assert $v.Ok "verifier accepts the fresh package: $($v.Reasons -join ' | ')"
+}
+
+Invoke-Test 'source_archives_follow_root_package_version' {
+    $version = '1.2.3-rc.1+fixture'
+    $base = New-BasicPackage -Tag 'versioned' -Version $version
+    foreach ($suffix in @('source', 'crate-sources')) {
+        Assert (Test-Path -LiteralPath (Join-Path $base.Pkg "source/toss-$version-$suffix.zip") -PathType Leaf) "versioned $suffix ZIP exists"
+    }
+    $v = Test-ReleasePackageCore -Dir $base.Pkg -CheckLevel Full
+    Assert $v.Ok "versioned package verifies: $($v.Reasons -join ' | ')"
+    $path = Join-Path $base.Pkg 'PROVENANCE.json'
+    $prov = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    foreach ($wrong in @('1.2.4', '../1.2.3')) {
+        $prov.package_version = $wrong
+        Write-Utf8NoBom -Path $path -Text ($prov | ConvertTo-Json -Depth 12)
+        $v = Test-ReleasePackageCore -Dir $base.Pkg -CheckLevel Quick
+        Assert (-not $v.Ok -and ($v.Reasons -join ' ') -match 'version') "reject mismatched or invalid package version $wrong"
+    }
+}
+
+Invoke-Test 'verify_accepts_legacy_draft_without_package_version' {
+    $base = New-BasicPackage -Tag 'legacy-version'
+    $path = Join-Path $base.Pkg 'PROVENANCE.json'
+    $prov = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    $prov.PSObject.Properties.Remove('package_version')
+    Write-Utf8NoBom -Path $path -Text ($prov | ConvertTo-Json -Depth 12)
+    $manifest = Join-Path $base.Pkg 'MANIFEST.sha256'
+    $text = [System.IO.File]::ReadAllText($manifest)
+    $text = $text -replace '(?m)^[0-9a-f]{64}  PROVENANCE\.json$', ((Get-Sha256Hex $path) + '  PROVENANCE.json')
+    Write-Utf8NoBom -Path $manifest -Text $text
+    $v = Test-ReleasePackageCore -Dir $base.Pkg -CheckLevel Full
+    Assert $v.Ok "legacy ZIP names verify: $($v.Reasons -join ' | ')"
 }
 
 # T03: missing LICENSE in the fixture repo is a hard input failure.

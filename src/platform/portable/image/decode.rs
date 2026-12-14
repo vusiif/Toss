@@ -22,9 +22,9 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
     let reader = ImageReader::new(BufReader::new(file))
         .with_guessed_format()
         .map_err(|err| TossError::from_io(path, err))?;
-    if reader.format().is_none() {
+    let Some(format) = reader.format() else {
         return Err(corrupt(path, "not a supported image format"));
-    }
+    };
     let mut decoder = reader.into_decoder().map_err(|err| refused(path, err))?;
 
     // The codec's own working memory is capped as well as our output: a
@@ -40,79 +40,82 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
     let (width, height) = decoder.dimensions();
     let (_, length) = pixel_layout(path, width, height)?;
     let color = decoder.color_type();
+    let orientation = if format == image_codecs::ImageFormat::Jpeg {
+        decoder.orientation().map(|o| o.to_exif()).unwrap_or(1)
+    } else {
+        1
+    };
 
-    let native_length = usize::try_from(decoder.total_bytes())
-        .map_err(|_| TossError::other("image exceeds the decoded byte limit"))?;
-    let mut native = pixel_buffer(native_length)?;
+    let native_length = native_size(color, length, decoder.total_bytes())
+        .ok_or_else(|| corrupt(path, &format!("unsupported pixel layout {color:?}")))?;
+    let mut pixels = pixel_buffer(native_length.max(length))?;
     decoder
-        .read_image(&mut native)
+        .read_image(&mut pixels[..native_length])
         .map_err(|err| refused(path, err))?;
 
-    let mut pixels = pixel_buffer(length)?;
-    to_premultiplied_bgra(color, &native, &mut pixels)
+    to_premultiplied_bgra(color, &mut pixels)
         .ok_or_else(|| corrupt(path, &format!("unsupported pixel layout {color:?}")))?;
+    if native_length > length {
+        pixels.truncate(length);
+        pixels.shrink_to_fit();
+    }
 
-    Ok(Decoded {
+    Decoded {
         width,
         height,
         pixels,
-    })
+    }
+    .oriented(orientation)
 }
 
-/// Convert one decoded buffer into premultiplied BGRA, or `None` for a
-/// layout these formats never produce.
-fn to_premultiplied_bgra(color: ColorType, native: &[u8], out: &mut [u8]) -> Option<()> {
-    let pixels = out.as_chunks_mut::<4>().0;
-    let write = |pixel: &mut [u8; 4], r: u8, g: u8, b: u8, a: u8| {
-        let premultiply = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
-        *pixel = [premultiply(b), premultiply(g), premultiply(r), a];
+/// The BGRA size has already passed the shared pixel budget. A native pixel
+/// has at most four 16-bit channels, even before the in-place conversion.
+fn native_size(color: ColorType, bgra_length: usize, reported: u64) -> Option<usize> {
+    let bytes = usize::from(color.bytes_per_pixel());
+    let expected = (bgra_length / 4).checked_mul(bytes)?;
+    (bytes <= 8 && reported == expected as u64).then_some(expected)
+}
+
+/// Work backwards when expanding pixels and forwards when compressing them,
+/// so that a write never reaches an unread pixel. The buffer holds the
+/// larger of the packed source and BGRA destination.
+fn convert<const N: usize>(buffer: &mut [u8], map: impl Fn(&[u8; N]) -> [u8; 4]) {
+    let indices = 0..buffer.len() / N.max(4);
+    let convert_at = |i: usize| {
+        let pixel = map(buffer[i * N..].first_chunk::<N>().unwrap());
+        buffer[i * 4..][..4].copy_from_slice(&pixel);
     };
-    let wide = |chunk: &[u8], i: usize| u16::from_ne_bytes([chunk[2 * i], chunk[2 * i + 1]]) >> 8;
+    if N < 4 {
+        indices.rev().for_each(convert_at);
+    } else {
+        indices.for_each(convert_at);
+    }
+}
+
+fn to_premultiplied_bgra(color: ColorType, buffer: &mut [u8]) -> Option<()> {
+    let bgra = |r: u8, g: u8, b: u8, a: u8| {
+        let premultiply = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+        [premultiply(b), premultiply(g), premultiply(r), a]
+    };
+    let wide =
+        |chunk: &[u8], i: usize| (u16::from_ne_bytes([chunk[2 * i], chunk[2 * i + 1]]) >> 8) as u8;
     match color {
-        ColorType::L8 => {
-            for (pixel, &l) in pixels.iter_mut().zip(native) {
-                write(pixel, l, l, l, 255);
-            }
-        }
-        ColorType::La8 => {
-            for (pixel, la) in pixels.iter_mut().zip(native.as_chunks::<2>().0) {
-                write(pixel, la[0], la[0], la[0], la[1]);
-            }
-        }
-        ColorType::Rgb8 => {
-            for (pixel, rgb) in pixels.iter_mut().zip(native.as_chunks::<3>().0) {
-                write(pixel, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-        ColorType::Rgba8 => {
-            for (pixel, rgba) in pixels.iter_mut().zip(native.as_chunks::<4>().0) {
-                write(pixel, rgba[0], rgba[1], rgba[2], rgba[3]);
-            }
-        }
-        ColorType::L16 => {
-            for (pixel, l) in pixels.iter_mut().zip(native.as_chunks::<2>().0) {
-                let l = wide(l, 0) as u8;
-                write(pixel, l, l, l, 255);
-            }
-        }
-        ColorType::La16 => {
-            for (pixel, la) in pixels.iter_mut().zip(native.as_chunks::<4>().0) {
-                let (l, a) = (wide(la, 0) as u8, wide(la, 1) as u8);
-                write(pixel, l, l, l, a);
-            }
-        }
-        ColorType::Rgb16 => {
-            for (pixel, rgb) in pixels.iter_mut().zip(native.as_chunks::<6>().0) {
-                let c = |i| wide(rgb, i) as u8;
-                write(pixel, c(0), c(1), c(2), 255);
-            }
-        }
-        ColorType::Rgba16 => {
-            for (pixel, rgba) in pixels.iter_mut().zip(native.as_chunks::<8>().0) {
-                let c = |i| wide(rgba, i) as u8;
-                write(pixel, c(0), c(1), c(2), c(3));
-            }
-        }
+        ColorType::L8 => convert::<1>(buffer, |&[l]| [l, l, l, 255]),
+        ColorType::La8 => convert::<2>(buffer, |&[l, a]| bgra(l, l, l, a)),
+        ColorType::Rgb8 => convert::<3>(buffer, |&[r, g, b]| [b, g, r, 255]),
+        ColorType::Rgba8 => convert::<4>(buffer, |&[r, g, b, a]| bgra(r, g, b, a)),
+        ColorType::L16 => convert::<2>(buffer, |p| {
+            let l = wide(p, 0);
+            [l, l, l, 255]
+        }),
+        ColorType::La16 => convert::<4>(buffer, |p| {
+            let l = wide(p, 0);
+            bgra(l, l, l, wide(p, 1))
+        }),
+        ColorType::Rgb16 => convert::<6>(buffer, |p| [wide(p, 2), wide(p, 1), wide(p, 0), 255]),
+        ColorType::Rgba16 => convert::<8>(buffer, |p| {
+            bgra(wide(p, 0), wide(p, 1), wide(p, 2), wide(p, 3))
+        }),
         _ => return None,
     }
     Some(())
@@ -148,6 +151,11 @@ mod tests {
 
     use super::decode;
     use crate::core::error::TossError;
+
+    #[test]
+    fn portable_decoder_applies_jpeg_orientation() {
+        crate::platform::raster::check_jpeg_orientation(decode);
+    }
 
     /// The colour every lossless sample was written with, in RGB.
     const TOP_LEFT: [u8; 3] = [200, 60, 10];
@@ -233,14 +241,58 @@ mod tests {
     }
 
     #[test]
-    fn transparency_is_premultiplied() {
-        let mut out = [0u8; 4];
-        super::to_premultiplied_bgra(
-            image_codecs::ColorType::Rgba8,
-            &[200, 100, 50, 128],
-            &mut out,
-        )
-        .unwrap();
-        assert_eq!(out, [25, 50, 100, 128]);
+    fn in_place_conversion_preserves_neighbours_and_premultiplies_alpha() {
+        use image_codecs::ColorType::*;
+        let check = |color, mut bytes: Vec<u8>, expected: [u8; 12]| {
+            let native = super::native_size(color, expected.len(), bytes.len() as u64).unwrap();
+            bytes.resize(native.max(expected.len()), 0xEE);
+            super::to_premultiplied_bgra(color, &mut bytes).unwrap();
+            assert_eq!(bytes[..expected.len()], expected, "{color:?}");
+        };
+        for (narrow, wide, source, expected) in [
+            (
+                L8,
+                L16,
+                vec![1, 2, 3],
+                [1, 1, 1, 255, 2, 2, 2, 255, 3, 3, 3, 255],
+            ),
+            (
+                La8,
+                La16,
+                vec![200, 128, 42, 0, 99, 255],
+                [100, 100, 100, 128, 0, 0, 0, 0, 99, 99, 99, 255],
+            ),
+            (
+                Rgb8,
+                Rgb16,
+                vec![1, 2, 3, 4, 5, 6, 7, 8, 9],
+                [3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255],
+            ),
+            (
+                Rgba8,
+                Rgba16,
+                vec![200, 100, 50, 128, 1, 2, 3, 0, 4, 5, 6, 255],
+                [25, 50, 100, 128, 0, 0, 0, 0, 6, 5, 4, 255],
+            ),
+        ] {
+            let words = source
+                .iter()
+                .flat_map(|&v| ((u16::from(v) << 8) | 0x5A).to_ne_bytes())
+                .collect();
+            check(narrow, source, expected);
+            check(wide, words, expected);
+        }
+    }
+
+    #[test]
+    fn native_size_checks_codec_length_and_the_widest_supported_layout() {
+        use image_codecs::ColorType;
+        let max = super::MAX_PIXEL_BYTES;
+        assert_eq!(
+            super::native_size(ColorType::Rgba16, max as usize, max * 2),
+            Some((max * 2) as usize)
+        );
+        assert_eq!(super::native_size(ColorType::Rgba8, 4, 8), None);
+        assert_eq!(super::native_size(ColorType::Rgb32F, 4, 12), None);
     }
 }
