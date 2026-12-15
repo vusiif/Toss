@@ -119,7 +119,8 @@ fn preflight_counts_links_without_charging_their_payload_as_file_bytes() {
 }
 
 #[test]
-fn every_registered_format_enforces_actual_bytes_without_preflight() {
+fn every_registered_format_checks_declared_and_actual_bytes_independently() {
+    use crate::backend::archive::budget::ExtractionBudget;
     let root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(".sandbox-test/reliability-20261102/native");
     std::fs::create_dir_all(&root).unwrap();
@@ -140,31 +141,46 @@ fn every_registered_format_enforces_actual_bytes_without_preflight() {
             file_bytes: 1,
             entries: 100_000,
         };
+        // Exercise the streaming guard directly so an earlier header
+        // rejection cannot conceal a missing check before the write.
+        let mut reader = Reader::from_path(&path, limits.total_bytes).unwrap();
+        let mut budget = ExtractionBudget::new(limits);
+        let mut buffer = [0; 4096];
+        let mut sent = 0;
+        let (err, blocked) = loop {
+            let entry = reader
+                .next_header("extract")
+                .unwrap()
+                .expect("nonempty payload");
+            let member = reader.describe_entry(entry);
+            budget.member().unwrap();
+            if let Err(err) = reader.stream_member("extract", &mut budget, &mut buffer, |data| {
+                sent += data.len();
+                Ok(())
+            }) {
+                break (err, member.path);
+            }
+        };
+        assert!(
+            matches!(err, ArchiveError::BudgetExceeded(_)),
+            "{name}: {err:?}"
+        );
+        assert!(sent <= 1, "over-budget block reached the sink: {name}");
+
         let result = Reader::extract(&ExtractRequest {
             input: ArchiveInput::single(path),
             output_root: directory.path().to_owned(),
             limits,
         });
         assert!(
-            matches!(result, Err(ArchiveError::BudgetExceeded(_))),
+            matches!(&result, Err(ArchiveError::BudgetExceeded(reason)) if reason.contains("declared file bytes")),
             "{name}: {result:?}"
         );
-        fn bytes(root: &Path) -> u64 {
-            std::fs::read_dir(root)
-                .unwrap()
-                .map(|entry| {
-                    let entry = entry.unwrap();
-                    if entry.path().is_dir() {
-                        bytes(&entry.path())
-                    } else {
-                        entry.metadata().unwrap().len()
-                    }
-                })
-                .sum()
-        }
+        // Earlier empty files are allowed in staging. The rejected member
+        // itself must never be opened, even as an empty placeholder.
         assert!(
-            bytes(directory.path()) <= 1,
-            "over-budget block reached disk: {name}"
+            !directory.path().join(&blocked).exists(),
+            "{name}: {blocked:?}"
         );
     }
 }

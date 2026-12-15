@@ -998,7 +998,9 @@ Header-only listing retains at most 100,000 entries and 16 MiB of encoded
 member names before printing, with no extraction. The extraction preflight
 checks a 60-second time budget between members and reports an incomplete
 estimate through the normal disk-risk prompt. This cannot interrupt an
-individual libarchive call. Runtime member and byte counters remain active.
+individual libarchive call. The extraction pass checks declared
+sizes again before creating each regular file, including members beyond a
+partial preflight. It also counts actual bytes before each write.
 [Windows native file open API](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile)
 
 Explicit `test` reads every member through the extraction decoder in one

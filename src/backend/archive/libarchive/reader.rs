@@ -438,14 +438,18 @@ impl Reader {
             skipped: 0,
         };
         let mut budget = super::super::budget::ExtractionBudget::new(request.limits);
+        // Preflight can stop at a time limit. Check every declaration again
+        // on the stream we actually extract, before creating that member.
+        let mut declared = super::super::budget::ArchiveSummary::default();
         let mut previous_parent = PathBuf::new();
         let mut parent_dir = directory.clone();
         let mut buffer = vec![0_u8; 64 * 1024];
 
         while let Some(entry) = reader.next_header("extract")? {
             budget.member()?;
-            reader.check_extractable(entry)?;
             let info = reader.describe_entry(entry);
+            declared.add(info.is_file, info.size, request.limits)?;
+            reader.check_extractable(entry)?;
             let destination = crate::backend::archive::policy::destination(root, &info.path)?;
             let relative = destination
                 .strip_prefix(root)
