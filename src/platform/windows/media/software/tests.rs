@@ -208,7 +208,7 @@ fn catch_up_draws_once_per_tick_and_keeps_the_last_frame_at_eof() {
 }
 
 #[test]
-fn preroll_extends_only_small_frames_with_spare_time() {
+fn hd_preroll_can_use_the_full_timer_interval() {
     use playback::allow_preroll;
     let interval = Duration::from_millis(DECODE_INTERVAL_MS.into());
     let hd = 1920 * 1080;
@@ -219,11 +219,25 @@ fn preroll_extends_only_small_frames_with_spare_time() {
 }
 
 #[test]
+fn larger_frames_through_uhd_have_a_shorter_preroll_window() {
+    use playback::allow_preroll;
+    let deadline = Duration::from_millis(2);
+    for pixels in [1920 * 1080 + 1, 2560 * 1440, 3840 * 2160] {
+        assert!(allow_preroll(4, pixels, || Duration::ZERO));
+        assert!(allow_preroll(7, pixels, || deadline - Duration::from_nanos(1)));
+        assert!(!allow_preroll(4, pixels, || deadline));
+        assert!(!allow_preroll(5, pixels, || deadline * 2));
+        assert!(!allow_preroll(8, pixels, || Duration::ZERO));
+    }
+}
+
+#[test]
 fn fixed_preroll_decisions_do_not_read_the_clock() {
     use playback::allow_preroll;
     let unexpected = || -> Duration { panic!("unnecessary clock read") };
     let hd = 1920 * 1080;
-    for pixels in [0, hd + 1, 3840 * 2160] {
+    let uhd = 3840 * 2160;
+    for pixels in [0, uhd + 1, 7680 * 4320] {
         for decoded in 0..4 {
             assert!(allow_preroll(decoded, pixels, unexpected));
         }
@@ -231,6 +245,8 @@ fn fixed_preroll_decisions_do_not_read_the_clock() {
     }
     assert!(allow_preroll(3, hd, unexpected));
     assert!(!allow_preroll(16, hd, unexpected));
+    assert!(allow_preroll(3, uhd, unexpected));
+    assert!(!allow_preroll(8, uhd, unexpected));
 }
 
 #[test]

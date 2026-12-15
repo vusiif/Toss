@@ -86,10 +86,8 @@ const DECODE_INTERVAL_MS: u32 = 10;
 /// tick the catch-up never monopolises the thread, so Esc still lands.
 const MAX_FRAMES_PER_TICK: u32 = 4;
 
-/// Larger batches reduced seek latency at 1080p but were inconsistent at 4K.
+/// Always allow the first batch. Only extend it when the decoder is keeping up.
 const PREROLL_BATCH: u32 = 4;
-const MAX_PREROLL_PER_TICK: u32 = 16;
-const FAST_PREROLL_PIXELS: u64 = 1920 * 1080;
 
 /// One seek step: five seconds, fixed (D2), in 100-ns units.
 const SEEK_STEP: i64 = 5 * 10_000_000;

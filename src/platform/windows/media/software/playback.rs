@@ -6,8 +6,8 @@ use windows::Win32::Foundation::HWND;
 
 use super::super::libav::DecodeStep;
 use super::{
-    DECODE_INTERVAL_MS, FAST_PREROLL_PIXELS, MAX_FRAMES_PER_TICK, MAX_PREROLL_PER_TICK,
-    PREROLL_BATCH, PendingSeek, SoftwareState, due, present, units,
+    DECODE_INTERVAL_MS, MAX_FRAMES_PER_TICK, PREROLL_BATCH, PendingSeek, SoftwareState, due,
+    present, units,
 };
 use crate::core::error::TossError;
 
@@ -96,10 +96,20 @@ pub(super) fn allow_preroll(
     visible_pixels: u64,
     elapsed: impl FnOnce() -> Duration,
 ) -> bool {
-    decoded < PREROLL_BATCH
-        || (decoded < MAX_PREROLL_PER_TICK
-            && (1..=FAST_PREROLL_PIXELS).contains(&visible_pixels)
-            && elapsed() < Duration::from_millis(DECODE_INTERVAL_MS.into()))
+    if decoded < PREROLL_BATCH {
+        return true;
+    }
+    // UHD pictures can be expensive even when the first four were already
+    // buffered. Give them a shorter window to start any additional work.
+    const HD: u64 = 1920 * 1080;
+    const UHD: u64 = 3840 * 2160;
+    let (limit, start_before_ms) = match visible_pixels {
+        0 => return false,
+        1..=HD => (16, DECODE_INTERVAL_MS),
+        _ if visible_pixels <= UHD => (8, 2),
+        _ => return false,
+    };
+    decoded < limit && elapsed() < Duration::from_millis(start_before_ms.into())
 }
 
 /// Do a bounded slice of a pending seek. Returns `true` only on a fatal error.
