@@ -654,9 +654,13 @@ if the decoder reaches EOF during that tick.
 
 `Left` and `Right` seek five seconds from the visible picture, clamped to
 the file. Repeating a pending target keeps the decoder's progress. A
-different target replaces it. Each tick decodes at most four pictures
-during a seek, including while paused. Pictures ending at or before the
-target still count toward that budget and pass the size checks. They
+different target replaces it. Each seek tick allows four pictures,
+including while paused. For a visible frame of up to 1920 × 1080 pixels
+by area, the player can start additional pictures while the tick is
+under 10 ms old, up to 16 pictures in total. The visible frame estimates
+the work even when the seek crosses a resolution change. Individual
+decode calls can exceed 10 ms. Pictures ending at or before the target
+still count toward that budget and pass the size checks. They
 advance decoder state, timestamps and frame numbers without allocating
 or filling a BGRA buffer. The picture covering the target or the first
 one after it replaces the visible picture.
@@ -685,6 +689,41 @@ flat. Across six clips, including one with a resolution change, the
 landing and following pictures matched in timestamp, duration, index
 and pixel hash. The tests also cover repeated seeks while paused,
 changing targets, catch-up and the final picture at EOF.
+
+#### Windows software playback in a 640 × 480 window (2026-12-15)
+
+The window probe ran the software player on an inactive Win32 desktop.
+It paused on the first picture, posted Right and timed the interval from
+posting `WM_KEYDOWN` until `StretchDIBits` returned for the picture at
+5 s. For the repeat case, a 33 ms timer posted additional Right messages
+after 100 ms. The measurement includes message dispatch, timer waits,
+decoding and GDI submission. Physical keyboard latency, desktop
+composition and display scanout are outside the measurement.
+
+Five runs per build and mode alternated the order of the two builds.
+Both eight-second clips landed at exactly 5 s in every run.
+
+| Clip | Single press, 4989dcef → 16eef8ab | Repeated press, 4989dcef → 16eef8ab |
+| --- | ---: | ---: |
+| 1080p60 | 1176.4 → 317.7 ms | 1189.8 → 335.1 ms |
+| 4K30 10-bit | 823.8 → 968.4 ms | 842.9 → 848.2 ms |
+
+These are medians. The 1080p60 seek took 20–23 ticks, down from 76.
+More work per tick can delay input within that tick. The longest 1080p60
+seek tick in the updated build took 37.6 ms.
+
+Extending the batch to 4K gave inconsistent results in a separate
+ten-pair trial, so both builds in the table keep the four-picture limit
+at 4K. Both took 38 ticks. The higher single-press median remains
+unexplained. The individual 4K single-press times ranged from 748 to
+1134 ms before the change and 785 to 1052 ms after it.
+
+In three paired runs of uninterrupted 4K playback, each build drew
+239–240 distinct timestamps out of 240 and always drew the last frame.
+The updated build's median interval between draws was 31.5–32.1 ms
+across runs, with a 95th percentile of 46.1–48.6 ms and a maximum of
+66.0 ms. Both versions sometimes skipped intermediate pictures while
+catching up.
 
 ## 10. Non-goals
 
