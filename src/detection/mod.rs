@@ -171,8 +171,8 @@ fn kind_from_extension(path: &Path) -> Option<Kind> {
     let extension = path.extension()?.to_str()?;
 
     match extension.to_ascii_lowercase().as_str() {
-        // v0.1 archives (§18.1)
-        "zip" | "7z" | "rar" => Some(Kind::Archive),
+        // The reader checks TAR headers.
+        "zip" | "7z" | "rar" | "tar" => Some(Kind::Archive),
         // v0.1 images (§18.3)
         "jpg" | "jpeg" | "png" | "bmp" | "gif" => Some(Kind::Image),
         // v0.1 media (§18.4)
@@ -293,6 +293,7 @@ mod tests {
             ("a.zip", Kind::Archive),
             ("a.7z", Kind::Archive),
             ("a.rar", Kind::Archive),
+            ("a.TAR", Kind::Archive),
             ("a.jpg", Kind::Image),
             ("a.jpeg", Kind::Image),
             ("a.png", Kind::Image),

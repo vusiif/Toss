@@ -66,11 +66,19 @@ unsafe extern "C" {
     pub fn archive_read_support_format_all(archive: *mut Archive) -> c_int;
     pub fn archive_read_support_filter_all(archive: *mut Archive) -> c_int;
 
-    /// Register exactly the readers v0.1's milestone calls for (§18.1), rather
+    /// Register exactly the readers Toss uses, rather
     /// than `support_format_all`, which would also link every other format
     /// libarchive happens to know and charge its size to Toss (§3, §37).
     pub fn archive_read_support_format_zip(archive: *mut Archive) -> c_int;
     pub fn archive_read_support_format_7zip(archive: *mut Archive) -> c_int;
+    pub fn archive_read_support_format_tar(archive: *mut Archive) -> c_int;
+    #[cfg(windows)]
+    pub fn archive_read_set_format_option(
+        archive: *mut Archive,
+        module: *const c_char,
+        option: *const c_char,
+        value: *const c_char,
+    ) -> c_int;
     /// RAR 4.x.
     pub fn archive_read_support_format_rar(archive: *mut Archive) -> c_int;
     /// RAR 5.x — a separate reader from the above, so both must be named.
@@ -129,6 +137,8 @@ unsafe extern "C" {
 
     /// Whether `archive_entry_size` carries a real value.
     pub fn archive_entry_size_is_set(entry: *mut ArchiveEntry) -> c_int;
+    pub fn archive_entry_hardlink_is_set(entry: *mut ArchiveEntry) -> c_int;
+    pub fn archive_entry_sparse_count(entry: *mut ArchiveEntry) -> c_int;
 
     /// The type bits of the current entry — `AE_IFDIR` and friends.
     ///
@@ -235,6 +245,8 @@ unsafe extern "C" {
 /// Container formats Toss recognises (§6). Kept here because these are
 /// libarchive's numbering, and §4 keeps libarchive concepts inside this
 /// directory — the domain's own [`ArchiveFormat`] lives one level up.
+pub const ARCHIVE_FORMAT_BASE_MASK: c_int = 0xff0000;
+pub const ARCHIVE_FORMAT_TAR: c_int = 0x30000;
 pub const ARCHIVE_FORMAT_ZIP: c_int = 0x50000;
 pub const ARCHIVE_FORMAT_7ZIP: c_int = 0xE0000;
 pub const ARCHIVE_FORMAT_RAR: c_int = 0xD0000;

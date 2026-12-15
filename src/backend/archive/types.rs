@@ -22,6 +22,7 @@ pub enum ArchiveFormat {
     SevenZip,
     Zip,
     Rar,
+    Tar,
     Unknown,
 }
 
@@ -32,6 +33,7 @@ impl ArchiveFormat {
             Self::SevenZip => "7z",
             Self::Zip => "zip",
             Self::Rar => "rar",
+            Self::Tar => "tar",
             Self::Unknown => "unknown",
         }
     }
@@ -186,6 +188,8 @@ pub enum ArchiveError {
     BudgetExceeded(String),
     /// The input is not an archive Toss can read.
     UnsupportedFormat,
+    /// The member can be listed, but expanding its holes is unsupported.
+    SparseTarMember,
     /// The archive is damaged, with the backend's own words kept for context.
     CorruptArchive(String),
     /// An entry tried to write outside the output root (§16).

@@ -156,6 +156,7 @@ impl std::fmt::Display for ArchiveError {
             Self::BudgetExceeded(context) => {
                 write!(f, "archive extraction limit exceeded: {context}")
             }
+            Self::SparseTarMember => f.write_str("sparse TAR extraction is unsupported"),
             Self::UnsupportedFormat => write!(f, "not a readable archive"),
             Self::CorruptArchive(context) => {
                 write!(f, "archive is corrupted or incomplete: {context}")

@@ -36,6 +36,7 @@ fn normal_multiformat_extraction_commits_and_conflicts_never_replace_output() {
     for name in [
         "simple.zip",
         "simple.7z",
+        "simple.tar",
         "simple-rar4.rar",
         "simple-rar5.rar",
     ] {

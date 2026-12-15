@@ -34,12 +34,12 @@ pub struct LibarchiveBackend;
 impl ArchiveBackend for LibarchiveBackend {
     fn capabilities(&self) -> ArchiveCapabilities {
         ArchiveCapabilities {
-            // Exactly what §18.1's milestone asks for. Not `support_format_all`:
-            // naming a format here means Toss has admitted it (§3, §37).
+            // Register only the readers admitted by Toss (§3, §37).
             read: &[
                 ArchiveFormat::Zip,
                 ArchiveFormat::SevenZip,
                 ArchiveFormat::Rar,
+                ArchiveFormat::Tar,
             ],
             // §18.2's default is 7z. Creation and extraction share this trait
             // by design (§46), so the write capability lives here too.

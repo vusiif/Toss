@@ -58,6 +58,10 @@ pub(crate) fn translate(err: ArchiveError, path: &Path) -> TossError {
             TossError::other(format!("archive extraction limit exceeded: {context}"))
         }
         ArchiveError::UnsupportedFormat => TossError::UnsupportedFormat(path.to_path_buf()),
+        ArchiveError::SparseTarMember => TossError::not_implemented(format!(
+            "extracting sparse TAR members in {}",
+            path.display()
+        )),
         ArchiveError::CorruptArchive(context) => TossError::CorruptInput {
             path: path.to_path_buf(),
             context,

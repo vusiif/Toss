@@ -50,32 +50,21 @@ impl Reader {
         timeout: std::time::Duration,
     ) -> Result<super::super::budget::ArchiveSummary, ArchiveError> {
         let started = std::time::Instant::now();
-        let mut reader = Self::new()?;
-        reader.register(ArchiveFormat::Unknown);
-        reader.open(path)?;
+        let mut reader = Self::from_path(path)?;
         let mut summary = super::super::budget::ArchiveSummary::default();
-        let mut entry = std::ptr::null_mut();
-        loop {
-            // SAFETY: the reader is live; entry is an out-pointer owned by it.
-            let code = unsafe { raw::archive_read_next_header(reader.inner.as_ptr(), &mut entry) };
-            if code == raw::ARCHIVE_EOF {
-                return Ok(summary);
-            }
-            if code < 0 {
-                return Err(reader.read_failure(code, "preflight"));
-            }
-            // SAFETY: entry was returned by the successful header read.
-            let regular =
-                unsafe { raw::archive_entry_filetype(entry) } & raw::AE_IFMT == raw::AE_IFREG;
+        while let Some(entry) = reader.next_header("preflight")? {
+            let (_, regular) = entry_kind(entry);
             // Only regular members contribute to the byte budget.
             let size = if regular { entry_size(entry) } else { None };
             summary.add(regular, size, limits)?;
+            reader.check_extractable(entry)?;
             if started.elapsed() >= timeout {
                 summary.incomplete = true;
                 return Ok(summary);
             }
             reader.skip_member("preflight")?;
         }
+        Ok(summary)
     }
     /// Allocate a reader.
     ///
@@ -102,12 +91,19 @@ impl Reader {
         Ok(Self { inner })
     }
 
+    fn from_path(path: &Path) -> Result<Self, ArchiveError> {
+        let mut reader = Self::new()?;
+        reader.register(ArchiveFormat::Unknown)?;
+        reader.open(path)?;
+        Ok(reader)
+    }
+
     /// Ask the reader to handle one of the formats Toss supports (§18.1).
     ///
     /// [`ArchiveFormat::Unknown`] registers every reader we have, because an
     /// input whose type is not yet known is precisely the case where being
     /// able to recognise any of them is the point.
-    pub fn register(&mut self, format: ArchiveFormat) {
+    pub fn register(&mut self, format: ArchiveFormat) -> Result<(), ArchiveError> {
         // SAFETY: `self.inner` is a live reader owned by `self`, and these
         // registration calls only mutate its own state.
         unsafe {
@@ -118,6 +114,30 @@ impl Reader {
                 ArchiveFormat::SevenZip => {
                     raw::archive_read_support_format_7zip(self.inner.as_ptr());
                 }
+                ArchiveFormat::Tar => {
+                    // No compression filters or external program fallback.
+                    if raw::archive_read_support_format_tar(self.inner.as_ptr()) != raw::ARCHIVE_OK
+                    {
+                        return Err(ArchiveError::BackendFailure(
+                            "cannot register TAR reader".into(),
+                        ));
+                    }
+                    // Windows defaults to a local code page for untagged ustar
+                    // and GNU headers. Match UTF-8 producers before converting
+                    // to wide names. Unix preserves native pathname bytes.
+                    #[cfg(windows)]
+                    if raw::archive_read_set_format_option(
+                        self.inner.as_ptr(),
+                        c"tar".as_ptr(),
+                        c"hdrcharset".as_ptr(),
+                        c"UTF-8".as_ptr(),
+                    ) != raw::ARCHIVE_OK
+                    {
+                        return Err(ArchiveError::BackendFailure(
+                            "cannot configure UTF-8 TAR names".into(),
+                        ));
+                    }
+                }
                 ArchiveFormat::Rar => {
                     // RAR4 and RAR5 are separate readers in libarchive, but
                     // one format from Toss's point of view (§6).
@@ -125,13 +145,14 @@ impl Reader {
                     raw::archive_read_support_format_rar5(self.inner.as_ptr());
                 }
                 ArchiveFormat::Unknown => {
-                    raw::archive_read_support_format_zip(self.inner.as_ptr());
-                    raw::archive_read_support_format_7zip(self.inner.as_ptr());
-                    raw::archive_read_support_format_rar(self.inner.as_ptr());
-                    raw::archive_read_support_format_rar5(self.inner.as_ptr());
+                    self.register(ArchiveFormat::Zip)?;
+                    self.register(ArchiveFormat::SevenZip)?;
+                    self.register(ArchiveFormat::Rar)?;
+                    self.register(ArchiveFormat::Tar)?;
                 }
             }
         }
+        Ok(())
     }
 
     /// Open `path` for reading.
@@ -167,27 +188,57 @@ impl Reader {
         }
     }
 
+    /// All four read paths must make the same admission decision, including
+    /// when the very first header is an end marker.
+    fn next_header(
+        &mut self,
+        operation: &str,
+    ) -> Result<Option<*mut raw::ArchiveEntry>, ArchiveError> {
+        let mut entry = std::ptr::null_mut();
+        // SAFETY: the reader owns the header until the next read or drop.
+        let code = unsafe { raw::archive_read_next_header(self.inner.as_ptr(), &mut entry) };
+        if code < 0 {
+            return Err(self.read_failure(code, operation));
+        }
+        // libarchive also bids on a single zero block and legacy headers
+        // without magic. Require a recognized TAR dialect (ustar/PAX/GNU).
+        // SAFETY: format belongs to the live reader after a header read.
+        if unsafe { raw::archive_format(self.inner.as_ptr()) } == raw::ARCHIVE_FORMAT_TAR {
+            return Err(ArchiveError::UnsupportedFormat);
+        }
+        if code == raw::ARCHIVE_EOF {
+            return Ok(None);
+        }
+        if entry.is_null() {
+            return Err(self.read_failure(code, operation));
+        }
+        Ok(Some(entry))
+    }
+
+    /// Sparse entries can expand far beyond the stored payload. Listing
+    /// reports their logical length, but extraction does not materialize holes.
+    fn check_extractable(&self, entry: *mut raw::ArchiveEntry) -> Result<(), ArchiveError> {
+        // SAFETY: the caller holds the header at the current reader position.
+        if unsafe { raw::archive_entry_sparse_count(entry) } != 0
+            && self.describe().format == ArchiveFormat::Tar
+        {
+            return Err(ArchiveError::SparseTarMember);
+        }
+        Ok(())
+    }
+
     /// Identify `path`: which container it is, and what sits on top of it (§41).
     ///
     /// Reads one header, because libarchive settles on a format while bidding
     /// for it and `archive_format` reports only what has been settled. An
-    /// empty but valid archive reaches `ARCHIVE_EOF` and is still identified
-    /// — no members is not the same as no format.
+    /// empty archive can still be identified if the container has a
+    /// distinctive header. Empty TAR has only zero blocks.
     pub fn probe(
         path: &std::path::Path,
     ) -> Result<crate::backend::archive::types::ArchiveProbe, ArchiveError> {
-        let mut reader = Self::new()?;
-        reader.register(ArchiveFormat::Unknown);
-        reader.open(path)?;
+        let mut reader = Self::from_path(path)?;
 
-        let mut entry = std::ptr::null_mut();
-        // SAFETY: `reader.inner` is live; `entry` is an out-parameter that
-        // libarchive fills with a pointer it owns and that stays valid until
-        // the next header call or the reader is freed.
-        let code = unsafe { raw::archive_read_next_header(reader.inner.as_ptr(), &mut entry) };
-        if code < 0 {
-            return Err(reader.read_failure(code, "probe"));
-        }
+        reader.next_header("probe")?;
 
         Ok(reader.describe())
     }
@@ -199,25 +250,11 @@ impl Reader {
     pub fn list(
         path: &std::path::Path,
     ) -> Result<Vec<crate::backend::archive::types::ArchiveEntry>, ArchiveError> {
-        let mut reader = Self::new()?;
-        reader.register(ArchiveFormat::Unknown);
-        reader.open(path)?;
+        let mut reader = Self::from_path(path)?;
 
         let mut entries = Vec::new();
         let mut listing = super::super::budget::ListingBudget::default();
-        let mut entry = std::ptr::null_mut();
-
-        loop {
-            // SAFETY: as in `probe`; `entry` is an out-parameter owned by the
-            // reader and only borrowed for the calls that follow.
-            let code = unsafe { raw::archive_read_next_header(reader.inner.as_ptr(), &mut entry) };
-            if code == raw::ARCHIVE_EOF {
-                break;
-            }
-            if code < 0 {
-                return Err(reader.read_failure(code, "list"));
-            }
-
+        while let Some(entry) = reader.next_header("list")? {
             let member = reader.describe_entry(entry);
             listing.member(member.path.as_os_str().len())?;
             entries.push(member);
@@ -241,6 +278,9 @@ impl Reader {
             format: match format {
                 raw::ARCHIVE_FORMAT_ZIP => ArchiveFormat::Zip,
                 raw::ARCHIVE_FORMAT_7ZIP => ArchiveFormat::SevenZip,
+                f if f & raw::ARCHIVE_FORMAT_BASE_MASK == raw::ARCHIVE_FORMAT_TAR => {
+                    ArchiveFormat::Tar
+                }
                 // RAR4 and RAR5 carry distinct codes but are one format here
                 // (§6), so both land on the same domain value.
                 raw::ARCHIVE_FORMAT_RAR | raw::ARCHIVE_FORMAT_RAR_V5 => ArchiveFormat::Rar,
@@ -254,12 +294,11 @@ impl Reader {
         &self,
         entry: *mut raw::ArchiveEntry,
     ) -> crate::backend::archive::types::ArchiveEntry {
-        // SAFETY: The current header is live until the next read.
-        let kind = unsafe { raw::archive_entry_filetype(entry) } & raw::AE_IFMT;
+        let (is_dir, is_file) = entry_kind(entry);
         crate::backend::archive::types::ArchiveEntry {
             path: entry_path(entry),
-            is_dir: kind == raw::AE_IFDIR,
-            is_file: kind == raw::AE_IFREG,
+            is_dir,
+            is_file,
             size: entry_size(entry),
         }
     }
@@ -312,9 +351,7 @@ impl Reader {
     pub fn extract(
         request: &crate::backend::archive::types::ExtractRequest,
     ) -> Result<crate::backend::archive::types::ExtractResult, ArchiveError> {
-        let mut reader = Self::new()?;
-        reader.register(ArchiveFormat::Unknown);
-        reader.open(request.input.primary())?;
+        let mut reader = Self::from_path(request.input.primary())?;
         let root = &request.output_root;
         let directory = crate::platform::archive_fs::ArchiveDir::open(root)
             .map_err(|err| super::directory_walk::directory_failure(root, &err))?;
@@ -332,23 +369,13 @@ impl Reader {
             skipped: 0,
         };
         let mut budget = super::super::budget::ExtractionBudget::new(request.limits);
-        let mut entry = std::ptr::null_mut();
         let mut previous_parent = PathBuf::new();
         let mut parent_dir = directory.clone();
         let mut buffer = vec![0_u8; 64 * 1024];
 
-        loop {
-            // SAFETY: `reader.inner` is live; `entry` is an out-parameter
-            // owned by the reader and only borrowed until the next call.
-            let code = unsafe { raw::archive_read_next_header(reader.inner.as_ptr(), &mut entry) };
-            if code == raw::ARCHIVE_EOF {
-                break;
-            }
-            if code < 0 {
-                return Err(reader.read_failure(code, "extract"));
-            }
-
+        while let Some(entry) = reader.next_header("extract")? {
             budget.member()?;
+            reader.check_extractable(entry)?;
             let info = reader.describe_entry(entry);
             let destination = crate::backend::archive::policy::destination(root, &info.path)?;
             let relative = destination
@@ -378,8 +405,14 @@ impl Reader {
                         reader.io_failure(&destination, err)
                     }
                 })?;
-                result.bytes_written +=
+                let written =
                     reader.write_member(&mut file, &destination, &mut budget, &mut buffer)?;
+                if info.size != Some(written) && reader.describe().format == ArchiveFormat::Tar {
+                    return Err(ArchiveError::CorruptArchive(
+                        "TAR member size mismatch".into(),
+                    ));
+                }
+                result.bytes_written += written;
             } else {
                 reader.skip_member("extract")?;
                 result.skipped += 1;
@@ -492,6 +525,18 @@ fn compression_of(
         "lzma" => CompressionMethod::Lzma,
         "lzma2" => CompressionMethod::Lzma2,
         _ => CompressionMethod::Unknown,
+    }
+}
+
+fn entry_kind(entry: *mut raw::ArchiveEntry) -> (bool, bool) {
+    // SAFETY: the caller holds a live header. PAX can put a body on a hard
+    // link, in which case libarchive also sets the regular-file type bit.
+    unsafe {
+        if raw::archive_entry_hardlink_is_set(entry) != 0 {
+            return (false, false);
+        }
+        let kind = raw::archive_entry_filetype(entry) & raw::AE_IFMT;
+        (kind == raw::AE_IFDIR, kind == raw::AE_IFREG)
     }
 }
 

@@ -19,6 +19,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "archive/tar.rs"]
+mod tar;
+
 /// A scratch directory that cleans itself up, so a failing test does not
 /// leave extraction output behind for the next run to trip over.
 struct Scratch(PathBuf);

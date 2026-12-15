@@ -19,7 +19,7 @@ fn a_reader_is_released_after_a_successful_open() {
         let mut reader = Reader::new().expect("libarchive allocates");
         assert_eq!(live(), 1);
 
-        reader.register(ArchiveFormat::Zip);
+        reader.register(ArchiveFormat::Zip).unwrap();
         reader
             .open(&manifest(READABLE))
             .expect("a real archive opens");
@@ -36,7 +36,7 @@ fn a_reader_is_released_after_a_failed_open() {
         let mut reader = Reader::new().expect("libarchive allocates");
         assert_eq!(live(), 1);
 
-        reader.register(ArchiveFormat::Zip);
+        reader.register(ArchiveFormat::Zip).unwrap();
         let err = reader
             .open(&manifest(NOT_AN_ARCHIVE))
             .expect_err("a plain file is not an archive");
@@ -58,7 +58,7 @@ fn a_reader_is_released_after_a_failed_open() {
 #[test]
 fn a_reader_refuses_a_path_it_cannot_open_without_panic() {
     let mut reader = Reader::new().expect("libarchive allocates");
-    reader.register(ArchiveFormat::Zip);
+    reader.register(ArchiveFormat::Zip).unwrap();
 
     let err = reader
         .open(&manifest("no-such-file-for-the-reader"))
@@ -83,12 +83,12 @@ fn corpus(relative: &str) -> PathBuf {
 // ---- §45 step 5: probe and list ----
 
 #[test]
-fn probe_identifies_every_container_v01_claims_to_read() {
-    // §18.1 names ZIP, 7z and the RAR family; RAR4 and RAR5 are one
-    // format here even though libarchive reports two codes (§6).
+fn probe_identifies_every_supported_container() {
+    // RAR4 and RAR5 are one format here despite two native codes (§6).
     let cases = [
         ("valid/simple.zip", ArchiveFormat::Zip),
         ("valid/simple.7z", ArchiveFormat::SevenZip),
+        ("valid/simple.tar", ArchiveFormat::Tar),
         ("valid/simple-rar4.rar", ArchiveFormat::Rar),
         ("valid/simple-rar5.rar", ArchiveFormat::Rar),
     ];
@@ -107,6 +107,7 @@ fn list_reports_every_member_with_a_usable_name() {
     for name in [
         "valid/simple.zip",
         "valid/simple.7z",
+        "valid/simple.tar",
         "valid/simple-rar4.rar",
         "valid/simple-rar5.rar",
     ] {

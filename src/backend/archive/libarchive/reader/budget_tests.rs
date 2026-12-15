@@ -54,6 +54,7 @@ fn every_registered_format_enforces_actual_bytes_without_preflight() {
     for name in [
         "simple.zip",
         "simple.7z",
+        "simple.tar",
         "simple-rar4.rar",
         "simple-rar5.rar",
     ] {
