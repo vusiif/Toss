@@ -972,6 +972,98 @@ mod search_reliability {
         );
     }
     #[test]
+    fn long_plain_paragraph_caches_only_complete_layouts() {
+        use doxx::widgets::{DocumentWidget, LayoutCache};
+        use std::collections::HashMap;
+
+        let doc = document(vec![paragraph(&format!("{}END", "abcdefgh".repeat(20)))]);
+        let mut terminal = Terminal::new(TestBackend::new(8, 2)).unwrap();
+        let mut cache = LayoutCache::new();
+        let mut images = HashMap::new();
+        // Initial draw only needs a prefix. A later page builds the full
+        // layout, which must still give the same first and last screens.
+        for (offset, expected, first) in [
+            (0, Some((0, 2)), "abcdefgh"),
+            (2, Some((0, 4)), "abcdefgh"),
+            (20, None, "END"),
+            (0, Some((0, 2)), "abcdefgh"),
+        ] {
+            let mut next = None;
+            terminal
+                .draw(|frame| {
+                    next = DocumentWidget::new(&doc.elements).render_page(
+                        frame.area(),
+                        frame,
+                        &mut images,
+                        &mut cache,
+                        offset,
+                    );
+                })
+                .unwrap();
+            assert_eq!(next, expected);
+            let line: String = (0..8)
+                .map(|x| terminal.backend().buffer()[(x, 0)].symbol())
+                .collect();
+            assert_eq!(line.trim_end(), first);
+            if let Some(lines) = cache.get(0, 8) {
+                assert_eq!(lines.len(), 21);
+            }
+        }
+        assert!(cache.get(0, 8).is_some());
+    }
+
+    #[test]
+    fn highlighted_paragraph_pages_keep_blank_lines_and_the_separator() {
+        use doxx::widgets::{DocumentWidget, LayoutCache};
+        use std::collections::HashMap;
+
+        let doc = document(vec![
+            paragraph("É ERROR\n\n中文 error\n"),
+            DocumentElement::Heading {
+                level: 1,
+                text: "AFTER".into(),
+                number: None,
+            },
+        ]);
+        let matches = search_document(&doc, "error");
+        let mut terminal = Terminal::new(TestBackend::new(16, 2)).unwrap();
+        let mut images = HashMap::new();
+        let mut cache = LayoutCache::new();
+        for (anchor, expected, text, highlight) in [
+            ((0, 0), Some((0, 2)), "É ERROR", Some((2, Color::Yellow))),
+            (
+                (0, 2),
+                Some((1, 0)),
+                "中文 error",
+                Some((5, Color::Indexed(240))),
+            ),
+            ((1, 0), None, "AFTER", None),
+        ] {
+            let mut next = None;
+            terminal
+                .draw(|frame| {
+                    next = DocumentWidget::new(&doc.elements)
+                        .scroll_offset(anchor.0)
+                        .search_results(&matches)
+                        .render_page(frame.area(), frame, &mut images, &mut cache, anchor.1);
+                })
+                .unwrap();
+            assert_eq!(next, expected);
+            let buffer = terminal.backend().buffer();
+            let first: String = (0..16)
+                .filter(|&x| anchor != (0, 2) || !matches!(x, 1 | 3))
+                .map(|x| buffer[(x, 0)].symbol())
+                .collect();
+            // The wide glyphs on page two cover columns 1 and 3.
+            assert_eq!(first.trim_end(), text);
+            assert!((0..16).all(|x| buffer[(x, 1)].symbol() == " "));
+            if let Some((column, color)) = highlight {
+                assert_eq!(buffer[(column, 0)].bg, color);
+            }
+        }
+    }
+
+    #[test]
     fn paragraph_navigation_scrolls_to_each_match_and_highlights_original_unicode() {
         let doc = document(vec![paragraph(&format!(
             "İ 中文🙂 {}TARGET {}target",

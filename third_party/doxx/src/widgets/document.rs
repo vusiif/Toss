@@ -328,6 +328,19 @@ impl<'a> DocumentWidget<'a> {
             } else {
                 Vec::new()
             };
+            // On the first screen, avoid laying out an entire long paragraph.
+            // Never admit a partial layout to the cache. Later pages can still
+            // build and reuse the complete unhighlighted layout.
+            let visible = usize::from(bottom - y);
+            // Four bytes per cell is a heuristic for choosing the fast path.
+            // Actual wrapping always uses grapheme widths.
+            let screen_bytes = usize::from(area.width)
+                .saturating_mul(visible)
+                .saturating_mul(4);
+            let long_first_page = skip == 0
+                && matches!(element, DocumentElement::Paragraph { runs }
+                    if runs.iter().any(|run| run.text.len() > screen_bytes))
+                && layout_cache.get(index, area.width).is_none();
             let lines = if matches!(element, DocumentElement::Image { .. }) {
                 let reason = image_error
                     .as_deref()
@@ -338,7 +351,7 @@ impl<'a> DocumentWidget<'a> {
                     })
                     .unwrap_or("image unavailable");
                 Cow::Owned(vec![Line::from(format!("[Image: {reason}]"))])
-            } else if !matches.is_empty() {
+            } else if !matches.is_empty() || long_first_page {
                 let DocumentElement::Paragraph { runs } = element else {
                     unreachable!()
                 };
@@ -347,12 +360,16 @@ impl<'a> DocumentWidget<'a> {
                     .get(self.current_search_index)
                     .filter(|result| result.element_index == index)
                     .map(|result| (result.start_pos, result.end_pos));
-                Cow::Owned(Self::wrap_formatted_runs(
+                // The following screen can continue at the next wrapped line.
+                // The separator is drawn only after the real last line.
+                let line_limit = skip.saturating_add(visible);
+                Cow::Owned(Self::wrap_formatted_runs_through(
                     runs,
                     area.width as usize,
                     self.color_enabled,
                     &matches,
                     current,
+                    line_limit,
                 ))
             } else {
                 layout_cache.get_or_insert_with(index, area.width, || {
@@ -468,7 +485,25 @@ impl<'a> DocumentWidget<'a> {
         search_matches: &[(usize, usize)], // List of (start_pos, end_pos) for matches in this element
         current_match: Option<(usize, usize)>, // Original byte range of the selected match
     ) -> Vec<Line<'static>> {
-        if max_width == 0 {
+        Self::wrap_formatted_runs_through(
+            runs,
+            max_width,
+            color_enabled,
+            search_matches,
+            current_match,
+            usize::MAX,
+        )
+    }
+
+    fn wrap_formatted_runs_through(
+        runs: &[FormattedRun],
+        max_width: usize,
+        color_enabled: bool,
+        search_matches: &[(usize, usize)],
+        current_match: Option<(usize, usize)>,
+        line_limit: usize,
+    ) -> Vec<Line<'static>> {
+        if max_width == 0 || line_limit == 0 {
             return vec![];
         }
 
@@ -510,6 +545,9 @@ impl<'a> DocumentWidget<'a> {
             for grapheme in run.text.graphemes(true) {
                 if grapheme == "\n" {
                     lines.push(Line::from(std::mem::take(&mut current_line)));
+                    if lines.len() == line_limit {
+                        return lines;
+                    }
                     current_width = 0;
                     byte_position += 1;
                     continue;
@@ -521,6 +559,9 @@ impl<'a> DocumentWidget<'a> {
                     let tab_str = " ".repeat(spaces_needed);
                     if current_width + spaces_needed > max_width && current_width > 0 {
                         lines.push(Line::from(std::mem::take(&mut current_line)));
+                        if lines.len() == line_limit {
+                            return lines;
+                        }
                         current_width = 0;
                     }
                     Self::push_layout_text(
@@ -559,6 +600,9 @@ impl<'a> DocumentWidget<'a> {
                     // Finish current line and start a new one
                     if !current_line.is_empty() {
                         lines.push(Line::from(std::mem::take(&mut current_line)));
+                        if lines.len() == line_limit {
+                            return lines;
+                        }
                         current_width = 0;
                     }
                 }
