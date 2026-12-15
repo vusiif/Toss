@@ -1,12 +1,13 @@
 //! Frame promotion, clock ticks and bounded seek preroll.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 
 use super::super::libav::DecodeStep;
 use super::{
-    MAX_FRAMES_PER_TICK, MAX_PREROLL_PER_TICK, PendingSeek, SoftwareState, due, present, units,
+    DECODE_INTERVAL_MS, FAST_PREROLL_PIXELS, MAX_FRAMES_PER_TICK, MAX_PREROLL_PER_TICK,
+    PREROLL_BATCH, PendingSeek, SoftwareState, due, present, units,
 };
 use crate::core::error::TossError;
 
@@ -88,6 +89,17 @@ pub(super) fn service_tick(state: &mut SoftwareState, show: impl FnOnce(&Softwar
     false
 }
 
+/// A soft time budget for extra pictures. A single decode cannot be interrupted.
+pub(super) fn preroll_budget(visible_pixels: u64, elapsed: Duration) -> u32 {
+    if (1..=FAST_PREROLL_PIXELS).contains(&visible_pixels)
+        && elapsed < Duration::from_millis(DECODE_INTERVAL_MS.into())
+    {
+        MAX_PREROLL_PER_TICK
+    } else {
+        PREROLL_BATCH
+    }
+}
+
 /// Do a bounded slice of a pending seek. Returns `true` only on a fatal error.
 ///
 /// The key handler never decodes: it records the target and returns, and this
@@ -110,9 +122,12 @@ fn service_seek(state: &mut SoftwareState, show: impl FnOnce(&SoftwareState)) ->
         }
     }
 
-    let mut budget = MAX_PREROLL_PER_TICK;
-    while budget > 0 {
-        budget -= 1;
+    // The visible picture estimates decode cost. A seek may cross a resolution
+    // change, so the decoder still validates every picture independently.
+    let pixels = u64::from(state.visible.width) * u64::from(state.visible.height);
+    let mut decoded = 0;
+    while decoded < preroll_budget(pixels, state.last_tick.elapsed()) {
+        decoded += 1;
         state.pending_valid = false;
         match state.reader.decode_step(&mut state.pending, target) {
             Ok(DecodeStep::Preroll) => continue,

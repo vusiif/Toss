@@ -208,12 +208,26 @@ fn catch_up_draws_once_per_tick_and_keeps_the_last_frame_at_eof() {
 }
 
 #[test]
+fn preroll_extends_only_small_frames_with_spare_time() {
+    use playback::preroll_budget;
+    let interval = Duration::from_millis(DECODE_INTERVAL_MS.into());
+    let hd = 1920 * 1080;
+    assert_eq!(preroll_budget(hd, interval - Duration::from_nanos(1)), 16);
+    assert_eq!(preroll_budget(hd, interval), 4);
+    assert_eq!(preroll_budget(hd, interval * 2), 4);
+    assert_eq!(preroll_budget(hd + 1, Duration::ZERO), 4);
+    assert_eq!(preroll_budget(3840 * 2160, Duration::ZERO), 4);
+    assert_eq!(preroll_budget(0, Duration::ZERO), 4);
+}
+
+#[test]
 fn repeated_seek_keeps_each_ticks_progress_while_paused() {
     let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
     state.clock.paused = true;
     let first = state.visible.pixels().to_vec();
     let mut shown = Vec::new();
-    // Eight preroll pictures at 10 fps consume two full ticks.
+    // Simulate ticks with no spare time. Eight preroll pictures take two batches.
+    state.last_tick = Instant::now() - Duration::from_millis(DECODE_INTERVAL_MS.into());
     for _ in 0..2 {
         request_seek(&mut state, 8_500_000);
         assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
@@ -233,6 +247,7 @@ fn repeated_seek_keeps_each_ticks_progress_while_paused() {
 #[test]
 fn a_different_target_replaces_preroll_and_eof_keeps_the_visible_picture() {
     let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
+    state.last_tick = Instant::now() - Duration::from_millis(DECODE_INTERVAL_MS.into());
     request_seek(&mut state, 8_500_000);
     assert!(!playback::service_tick(&mut state, |_| panic!(
         "still in preroll"
