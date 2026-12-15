@@ -1003,6 +1003,21 @@ sizes again before creating each regular file, including members beyond a
 partial preflight. It also counts actual bytes before each write.
 [Windows native file open API](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile)
 
+For gzip and XZ TAR, skipping file bodies also decodes them. Before opening
+the decompression callback, preflight asks whether the volume can cover the
+largest estimate admitted by the configured limits. For allocation unit
+`U > 0`, the estimate is `total_bytes + entries × (U − 1) + entries × U + reserve`.
+It treats every possible entry as a regular file. This is an upper bound
+on the estimate only. Implicit directories and concurrent writers can still
+consume additional space.
+
+If that estimate fits, the backend returns `None` and the staging pass checks
+each declaration, actual byte count and compression trailer. Errors discard
+the staging directory. On arithmetic overflow, unavailable disk information
+or a smaller volume, the backend scans headers and the handler queries free
+space again. The normal confirmation rules apply to the measured estimate.
+Other formats always take the header scan path.
+
 Explicit `test` reads every member through the extraction decoder in one
 pass. It charges the default declared and actual byte limits, discards each
 chunk and waits for the final header and any compressed TAR trailer before
@@ -2582,12 +2597,11 @@ recorded when it does rather than smoothed over.
 > target (Windows x64, MSVC). Every figure below was produced by running the
 > command it names. Nothing here is estimated.
 
-Phase 4's ten steps are done. Phase 5 (`toss folder/` → `folder.7z`) landed
-afterwards and is included where a number or a capability would otherwise be
-stale — the honest answer to "what does Phase 4 ship" is now inseparable from
-what the archive subsystem does today.
+This historical report describes the Phase 4 baseline and the initial Phase 5
+directory writer. For current formats, read-only commands and extraction
+limits, see the [README](README.md) and the preflight notes above.
 
-## 56.1 Formats actually enabled
+## 56.1 Formats enabled at the milestone
 
 Read, registered **by name** in `Reader::register` — never
 `archive_read_support_format_all`, because naming a format here means Toss has
@@ -2617,12 +2631,12 @@ The capability router reports exactly what is above: `read = [Zip, SevenZip,
 Rar]`, `write = [SevenZip]`. RAR 4.x and RAR 5.x are two libarchive readers
 and one Toss format (§6).
 
-## 56.2 Operations actually supported
+## 56.2 Operations at the milestone
 
 | Operation | Trait method | Product caller |
 |---|---|---|
 | Identify a container | `probe` | none yet — arrives with `toss info` (§4.2, §20) |
-| List members | `list` | `toss list archive.zip` prints quoted member names and declared sizes without extraction |
+| List members | `list` | Backend only at the milestone. Current builds expose `toss list archive.zip`. |
 | Extract into a chosen root | `extract` | `toss archive.7z`, `toss extract archive.7z` |
 | Compress a directory | `create` | `toss folder/`, `toss pack folder/` |
 

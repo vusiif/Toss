@@ -19,6 +19,21 @@ impl Default for ExtractionLimits {
     }
 }
 
+impl ExtractionLimits {
+    /// Bound the existing disk estimate without scanning any headers.
+    /// Treat every allowed entry as a file with maximum allocation slack.
+    pub fn fits_space(self, available: u64, allocation_unit: u64, reserve: u64) -> bool {
+        let maximum = ArchiveSummary {
+            entries: self.entries,
+            regular_files: self.entries,
+            declared_bytes: self.total_bytes,
+            ..Default::default()
+        };
+        space_required(maximum, allocation_unit, reserve)
+            .is_some_and(|required| required <= available)
+    }
+}
+
 /// Listing retains paths until the complete header pass succeeds. Bound
 /// metadata separately so a large declared payload can still be inspected.
 #[derive(Default)]
@@ -203,6 +218,21 @@ mod tests {
         assert!(summary.add(false, None, limits).is_err());
         assert!(space_required(summary, 4096, 0).is_none());
     }
+    #[test]
+    fn full_budget_includes_reserve_slack_and_metadata_and_fails_closed() {
+        let limits = ExtractionLimits {
+            entries: 2,
+            total_bytes: 100,
+            file_bytes: 80,
+        };
+        let needed = 100 + 2 * (4095 + 4096) + 500;
+        assert!(limits.fits_space(needed, 4096, 500));
+        assert!(!limits.fits_space(needed - 1, 4096, 500));
+        assert!(!limits.fits_space(u64::MAX, 0, 500));
+        assert!(!limits.fits_space(u64::MAX, 4096, u64::MAX));
+        assert!(!limits.fits_space(u64::MAX, u64::MAX, 0));
+    }
+
     #[test]
     fn counters_and_space_estimates_cannot_wrap() {
         assert!(charge(u64::MAX, 1, u64::MAX, "test").is_err());

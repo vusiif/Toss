@@ -263,8 +263,8 @@ stdin or allocate a replacement console. Source files are opened read-only.
   all parser/renderer internal memory allocations.
 - Archive extraction checks member paths and skips links, devices and special
   files. Trial defaults are 64 GiB total output, 32 GiB per file and 100,000
-  members, counting directories and skipped entries too. Declared sizes are
-  checked during preflight. Actual output is checked before each write.
+  members, counting directories and skipped entries too. Toss checks declared
+  sizes before creating each file and actual output before each write.
 - Extraction first writes to a unique temporary directory beside the destination
   and commits it without replacing any existing target. Ordinary failures clean
   up this operation's staging directory; interruption or cleanup errors can leave
@@ -272,7 +272,12 @@ stdin or allocate a replacement console. Source files are opened read-only.
   packing likewise stages a closed, nonempty archive beside its destination and
   publishes it without replacing an existing output. Ordinary failures remove
   its owned staging directory; abrupt termination can still leave temporary data.
-- Space preflight uses declared logical sizes, filesystem allocation units and a
+- For gzip and XZ TAR archives, Toss can avoid decoding the archive twice.
+  It checks whether available space covers the total output limit, allocation
+  slack and metadata for the maximum member count, plus any requested reserve.
+  If so, it reads the archive once into staging and verifies the compression
+  trailer before publishing. Otherwise it scans the headers to estimate space.
+- The header scan uses declared logical sizes, filesystem allocation units and a
   provisional per-entry allowance. The additional reserve defaults to zero for
   this trial; an empirical safety-margin policy is still pending. Unknown sizes,
   query failures or insufficient estimated space require `y/N` confirmation.

@@ -111,7 +111,6 @@ pub fn extract_with_options(
     }
     #[cfg(feature = "archive")]
     {
-        use crate::backend::archive::budget::space_required;
         let destination = output_root(archive);
         let parent = destination
             .parent()
@@ -134,41 +133,20 @@ pub fn extract_with_options(
             .select(ArchiveFormat::Unknown, false)
             .ok_or_else(|| TossError::not_implemented("archive extraction"))?;
         let input = ArchiveInput::single(archive.to_path_buf());
-        let summary = backend
-            .summary(&input, options.limits)
-            .map_err(|err| super::translate(err, archive))?;
-        let disk = crate::platform::archive_fs::disk_space(&parent);
-        let required = disk
-            .as_ref()
-            .ok()
-            .and_then(|disk| space_required(summary, disk.allocation_unit, options.reserve_bytes));
-        let risk = match (required, disk.as_ref().ok()) {
-            _ if summary.incomplete => Some(format!(
-                "Archive preflight time limit reached after {} entries. The disk estimate is incomplete.",
-                summary.entries
-            )),
-            (Some(required), Some(disk)) if required <= disk.available => None,
-            (Some(required), Some(disk)) => Some(format!(
-                "Estimated output plus reserve: {required} bytes; target volume available: {} bytes.",
-                disk.available
-            )),
-            _ => Some(format!(
-                "Cannot reliably estimate disk requirements: {} declared bytes, {} regular files with unknown sizes. {}",
-                summary.declared_bytes,
-                summary.unknown_sizes,
-                disk.as_ref()
-                    .err()
-                    .map(|err| format!("Space query failed: {err}."))
-                    .unwrap_or_default()
-            )),
+        let limits_fit = || {
+            crate::platform::archive_fs::disk_space(&parent).is_ok_and(|disk| {
+                options.limits.fits_space(
+                    disk.available,
+                    disk.allocation_unit,
+                    options.reserve_bytes,
+                )
+            })
         };
-        if let Some(risk) = risk {
-            eprintln!(
-                "Warning: {risk} Extraction may exhaust disk space. Hard output limits remain active."
-            );
-            if !options.accept_space_risk {
-                confirm_space_risk()?;
-            }
+        if let Some(summary) = backend
+            .preflight(&input, options.limits, &limits_fit)
+            .map_err(|err| super::translate(err, archive))?
+        {
+            check_space(&parent, summary, options)?;
         }
         // Same-volume staging: no second full copy at commit. TempDir owns only
         // this newly created unique directory; never clean the final target.
@@ -225,6 +203,50 @@ pub fn extract_with_options(
             }
         }
     }
+}
+
+#[cfg(feature = "archive")]
+fn check_space(
+    parent: &Path,
+    summary: archive::budget::ArchiveSummary,
+    options: crate::cli::ExtractOptions,
+) -> Result<(), TossError> {
+    use archive::budget::space_required;
+    // A full scan can take a while. Refresh the estimate before staging.
+    let disk = crate::platform::archive_fs::disk_space(parent);
+    let required = disk
+        .as_ref()
+        .ok()
+        .and_then(|disk| space_required(summary, disk.allocation_unit, options.reserve_bytes));
+    let risk = match (required, disk.as_ref().ok()) {
+        _ if summary.incomplete => Some(format!(
+            "Archive preflight time limit reached after {} entries. The disk estimate is incomplete.",
+            summary.entries
+        )),
+        (Some(required), Some(disk)) if required <= disk.available => None,
+        (Some(required), Some(disk)) => Some(format!(
+            "Estimated output plus reserve: {required} bytes; target volume available: {} bytes.",
+            disk.available
+        )),
+        _ => Some(format!(
+            "Cannot reliably estimate disk requirements: {} declared bytes, {} regular files with unknown sizes. {}",
+            summary.declared_bytes,
+            summary.unknown_sizes,
+            disk.as_ref()
+                .err()
+                .map(|err| format!("Space query failed: {err}."))
+                .unwrap_or_default()
+        )),
+    };
+    if let Some(risk) = risk {
+        eprintln!(
+            "Warning: {risk} Extraction may exhaust disk space. Hard output limits remain active."
+        );
+        if !options.accept_space_risk {
+            confirm_space_risk()?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "archive")]

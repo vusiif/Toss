@@ -41,11 +41,12 @@ pub struct Reader {
 }
 
 impl Reader {
-    pub fn summary(
+    pub fn preflight(
         path: &Path,
         limits: super::super::budget::ExtractionLimits,
-    ) -> Result<super::super::budget::ArchiveSummary, ArchiveError> {
-        Self::summary_with_timeout(path, limits, std::time::Duration::from_secs(60))
+        limits_fit: &dyn Fn() -> bool,
+    ) -> Result<Option<super::super::budget::ArchiveSummary>, ArchiveError> {
+        Self::summary_with_timeout(path, limits, std::time::Duration::from_secs(60), limits_fit)
     }
 
     // Bound the optional estimation pass at member boundaries. A native
@@ -54,9 +55,17 @@ impl Reader {
         path: &Path,
         limits: super::super::budget::ExtractionLimits,
         timeout: std::time::Duration,
-    ) -> Result<super::super::budget::ArchiveSummary, ArchiveError> {
+        limits_fit: &dyn Fn() -> bool,
+    ) -> Result<Option<super::super::budget::ArchiveSummary>, ArchiveError> {
         let started = std::time::Instant::now();
-        let mut reader = Self::from_path(path, limits.total_bytes)?;
+        let mut reader = Self::new()?;
+        let stream = reader.detect_stream(path, limits.total_bytes)?;
+        // Skipping a compressed TAR body still decodes it. If even the
+        // maximum estimate fits, leave the only decode to staged extraction.
+        if stream.is_some() && limits_fit() {
+            return Ok(None);
+        }
+        reader.open_source(path, stream)?;
         let mut summary = super::super::budget::ArchiveSummary::default();
         while let Some(entry) = reader.next_header("preflight")? {
             let (_, regular) = entry_kind(entry);
@@ -66,11 +75,11 @@ impl Reader {
             reader.check_extractable(entry)?;
             if started.elapsed() >= timeout {
                 summary.incomplete = true;
-                return Ok(summary);
+                return Ok(Some(summary));
             }
             reader.skip_member("preflight")?;
         }
-        Ok(summary)
+        Ok(Some(summary))
     }
     /// Allocate a reader.
     ///
@@ -102,22 +111,40 @@ impl Reader {
 
     fn from_path(path: &Path, total_bytes: u64) -> Result<Self, ArchiveError> {
         let mut reader = Self::new()?;
-        let file = std::fs::File::open(path).map_err(|err| reader.io_failure(path, err))?;
-        if let Some(stream) = compressed::Stream::detect(BufReader::new(file), total_bytes)? {
+        let stream = reader.detect_stream(path, total_bytes)?;
+        reader.open_source(path, stream)?;
+        Ok(reader)
+    }
+
+    fn detect_stream(
+        &self,
+        path: &Path,
+        total_bytes: u64,
+    ) -> Result<Option<compressed::Stream>, ArchiveError> {
+        let file = std::fs::File::open(path).map_err(|err| self.io_failure(path, err))?;
+        compressed::Stream::detect(BufReader::new(file), total_bytes)
+    }
+
+    fn open_source(
+        &mut self,
+        path: &Path,
+        stream: Option<compressed::Stream>,
+    ) -> Result<(), ArchiveError> {
+        if let Some(stream) = stream {
             // Only TAR is admitted inside a compressed stream.
-            reader.register(ArchiveFormat::Tar)?;
-            let stream = reader.compressed.insert(Rc::new(RefCell::new(stream)));
-            let code = compressed::open(reader.inner.as_ptr(), stream);
+            self.register(ArchiveFormat::Tar)?;
+            let stream = self.compressed.insert(Rc::new(RefCell::new(stream)));
+            let code = compressed::open(self.inner.as_ptr(), stream);
             if code < 0 {
-                return Err(reader
+                return Err(self
                     .compressed_error()
-                    .unwrap_or_else(|| reader.open_failure(code)));
+                    .unwrap_or_else(|| self.open_failure(code)));
             }
         } else {
-            reader.register(ArchiveFormat::Unknown)?;
-            reader.open(path)?;
+            self.register(ArchiveFormat::Unknown)?;
+            self.open(path)?;
         }
-        Ok(reader)
+        Ok(())
     }
 
     fn compressed_error(&self) -> Option<ArchiveError> {

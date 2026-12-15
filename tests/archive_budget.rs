@@ -92,6 +92,55 @@ fn declared_caps_and_noninteractive_space_warning_create_no_output() {
     no_stage(root.path());
 }
 #[test]
+fn compressed_tar_respects_reserve_and_hard_limits_on_both_preflight_paths() {
+    let root = scratch();
+    let path = root.path().join("renamed.bin");
+    std::fs::copy(fixture("valid/simple.tar.xz"), &path).unwrap();
+    let destination = root.path().join("renamed");
+
+    // Even the measured estimate cannot accommodate this reserve.
+    let reserve = ["--reserve-bytes", "18446744073709551615"];
+    let refused = run(&path, &reserve);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("interactive confirmation"));
+    assert!(!destination.exists());
+    no_stage(root.path());
+
+    // The only member is six bytes. The small caps fit on ordinary test
+    // volumes, so the attempted write must still enforce the declaration.
+    for extra in [&[][..], &reserve[..]] {
+        let mut args = vec![
+            "--max-total-bytes",
+            "5",
+            "--max-entries",
+            "1",
+            "--accept-space-risk",
+        ];
+        args.extend_from_slice(extra);
+        let result = run(&path, &args);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("declared total bytes"));
+        assert!(!destination.exists());
+        no_stage(root.path());
+    }
+
+    let accepted = run(&path, &[reserve[0], reserve[1], "--accept-space-risk"]);
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    assert!(String::from_utf8_lossy(&accepted.stderr).contains("Warning:"));
+    assert_eq!(
+        std::fs::metadata(destination.join("docs/note.txt"))
+            .unwrap()
+            .len(),
+        6
+    );
+    no_stage(root.path());
+}
+
+#[test]
 fn simultaneous_extractors_commit_one_complete_directory() {
     let root = scratch();
     let path = root.path().join("race.zip");

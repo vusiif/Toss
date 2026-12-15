@@ -59,12 +59,13 @@ impl ArchiveBackend for LibarchiveBackend {
         Reader::verify(input.primary(), super::budget::ExtractionLimits::default())
     }
 
-    fn summary(
+    fn preflight(
         &self,
         input: &ArchiveInput,
         limits: super::budget::ExtractionLimits,
-    ) -> Result<super::budget::ArchiveSummary, ArchiveError> {
-        Reader::summary(input.primary(), limits)
+        limits_fit: &dyn Fn() -> bool,
+    ) -> Result<Option<super::budget::ArchiveSummary>, ArchiveError> {
+        Reader::preflight(input.primary(), limits, limits_fit)
     }
 
     fn extract(&self, request: &ExtractRequest) -> Result<ExtractResult, ArchiveError> {

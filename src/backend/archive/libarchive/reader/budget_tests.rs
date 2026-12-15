@@ -33,6 +33,24 @@ fn verification_enforces_member_and_payload_limits() {
 }
 
 #[test]
+fn compressed_tar_can_use_the_limit_estimate_or_scan_for_an_exact_size() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/archive/valid/simple.tar.xz");
+    let limits = ExtractionLimits::default();
+    assert!(
+        Reader::preflight(&path, limits, &|| true)
+            .unwrap()
+            .is_none()
+    );
+    let measured = Reader::preflight(&path, limits, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(measured.declared_bytes, 6);
+    assert_eq!(measured.entries, 1);
+    assert!(!measured.incomplete);
+}
+
+#[test]
 fn compressed_tar_validates_the_trailer_even_when_preflight_stops_early() {
     use crate::backend::archive::types::CompressionMethod;
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -58,8 +76,19 @@ fn compressed_tar_validates_the_trailer_even_when_preflight_stops_early() {
         assert_eq!(probe.format, ArchiveFormat::Tar);
         assert_eq!(probe.compression, compression);
         let limits = ExtractionLimits::default();
+        assert!(
+            Reader::preflight(&path, limits, &|| true)
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            Reader::preflight(&path, limits, &|| false),
+            Err(ArchiveError::CorruptArchive(_))
+        ));
         let summary =
-            Reader::summary_with_timeout(&path, limits, std::time::Duration::ZERO).unwrap();
+            Reader::summary_with_timeout(&path, limits, std::time::Duration::ZERO, &|| false)
+                .unwrap()
+                .unwrap();
         assert!(summary.incomplete);
         let result = Reader::extract(&ExtractRequest {
             input: ArchiveInput::single(path),
@@ -81,12 +110,18 @@ fn partial_preflight_never_reports_a_complete_space_estimate() {
         &path,
         ExtractionLimits::default(),
         std::time::Duration::ZERO,
+        &|| false,
     )
+    .unwrap()
     .unwrap();
     assert!(summary.incomplete);
     assert_eq!(summary.entries, 1);
     assert_eq!(space_required(summary, 4096, 0), None);
-    let complete = Reader::summary(&path, ExtractionLimits::default()).unwrap();
+    let complete = Reader::preflight(&path, ExtractionLimits::default(), &|| {
+        panic!("ZIP needs no early query")
+    })
+    .unwrap()
+    .unwrap();
     assert!(!complete.incomplete);
     assert!(complete.entries > summary.entries);
 }
@@ -100,19 +135,22 @@ fn preflight_counts_links_without_charging_their_payload_as_file_bytes() {
         file_bytes: 5,
         total_bytes: 5,
     };
-    let summary = Reader::summary(&path, limits).unwrap();
+    let summary = Reader::preflight(&path, limits, &|| false)
+        .unwrap()
+        .unwrap();
     assert_eq!(summary.entries, 2);
     assert_eq!(summary.regular_files, 1);
     assert_eq!(summary.declared_bytes, 5);
     assert_eq!(summary.unknown_sizes, 0);
 
     assert!(matches!(
-        Reader::summary(
+        Reader::preflight(
             &path,
             ExtractionLimits {
                 entries: 1,
                 ..limits
-            }
+            },
+            &|| false,
         ),
         Err(ArchiveError::BudgetExceeded(_))
     ));

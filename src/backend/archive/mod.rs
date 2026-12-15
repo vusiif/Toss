@@ -44,11 +44,15 @@ pub trait ArchiveBackend {
     /// Read all payloads without extracting. Return the member count on success.
     fn verify(&self, input: &ArchiveInput) -> Result<u64, ArchiveError>;
 
-    fn summary(
+    /// Return None only if the full output budget fits and the backend
+    /// will check declarations while extracting. Query space lazily so
+    /// other formats only need the normal disk query after the scan.
+    fn preflight(
         &self,
         _input: &ArchiveInput,
         _limits: budget::ExtractionLimits,
-    ) -> Result<budget::ArchiveSummary, ArchiveError> {
+        _limits_fit: &dyn Fn() -> bool,
+    ) -> Result<Option<budget::ArchiveSummary>, ArchiveError> {
         Err(ArchiveError::BackendFailure(
             "bounded archive preflight is unavailable".into(),
         ))
