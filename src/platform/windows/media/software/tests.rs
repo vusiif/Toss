@@ -209,15 +209,28 @@ fn catch_up_draws_once_per_tick_and_keeps_the_last_frame_at_eof() {
 
 #[test]
 fn preroll_extends_only_small_frames_with_spare_time() {
-    use playback::preroll_budget;
+    use playback::allow_preroll;
     let interval = Duration::from_millis(DECODE_INTERVAL_MS.into());
     let hd = 1920 * 1080;
-    assert_eq!(preroll_budget(hd, interval - Duration::from_nanos(1)), 16);
-    assert_eq!(preroll_budget(hd, interval), 4);
-    assert_eq!(preroll_budget(hd, interval * 2), 4);
-    assert_eq!(preroll_budget(hd + 1, Duration::ZERO), 4);
-    assert_eq!(preroll_budget(3840 * 2160, Duration::ZERO), 4);
-    assert_eq!(preroll_budget(0, Duration::ZERO), 4);
+    assert!(allow_preroll(4, hd, || interval - Duration::from_nanos(1)));
+    assert!(allow_preroll(15, hd, || Duration::ZERO));
+    assert!(!allow_preroll(4, hd, || interval));
+    assert!(!allow_preroll(5, hd, || interval * 2));
+}
+
+#[test]
+fn fixed_preroll_decisions_do_not_read_the_clock() {
+    use playback::allow_preroll;
+    let unexpected = || -> Duration { panic!("unnecessary clock read") };
+    let hd = 1920 * 1080;
+    for pixels in [0, hd + 1, 3840 * 2160] {
+        for decoded in 0..4 {
+            assert!(allow_preroll(decoded, pixels, unexpected));
+        }
+        assert!(!allow_preroll(4, pixels, unexpected));
+    }
+    assert!(allow_preroll(3, hd, unexpected));
+    assert!(!allow_preroll(16, hd, unexpected));
 }
 
 #[test]

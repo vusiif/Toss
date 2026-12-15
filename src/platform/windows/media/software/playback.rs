@@ -89,15 +89,17 @@ pub(super) fn service_tick(state: &mut SoftwareState, show: impl FnOnce(&Softwar
     false
 }
 
-/// A soft time budget for extra pictures. A single decode cannot be interrupted.
-pub(super) fn preroll_budget(visible_pixels: u64, elapsed: Duration) -> u32 {
-    if (1..=FAST_PREROLL_PIXELS).contains(&visible_pixels)
-        && elapsed < Duration::from_millis(DECODE_INTERVAL_MS.into())
-    {
-        MAX_PREROLL_PER_TICK
-    } else {
-        PREROLL_BATCH
-    }
+/// Only an optional extra picture needs a clock read. A single decode
+/// cannot be interrupted, so the time budget is a soft limit.
+pub(super) fn allow_preroll(
+    decoded: u32,
+    visible_pixels: u64,
+    elapsed: impl FnOnce() -> Duration,
+) -> bool {
+    decoded < PREROLL_BATCH
+        || (decoded < MAX_PREROLL_PER_TICK
+            && (1..=FAST_PREROLL_PIXELS).contains(&visible_pixels)
+            && elapsed() < Duration::from_millis(DECODE_INTERVAL_MS.into()))
 }
 
 /// Do a bounded slice of a pending seek. Returns `true` only on a fatal error.
@@ -126,7 +128,7 @@ fn service_seek(state: &mut SoftwareState, show: impl FnOnce(&SoftwareState)) ->
     // change, so the decoder still validates every picture independently.
     let pixels = u64::from(state.visible.width) * u64::from(state.visible.height);
     let mut decoded = 0;
-    while decoded < preroll_budget(pixels, state.last_tick.elapsed()) {
+    while allow_preroll(decoded, pixels, || state.last_tick.elapsed()) {
         decoded += 1;
         state.pending_valid = false;
         match state.reader.decode_step(&mut state.pending, target) {
