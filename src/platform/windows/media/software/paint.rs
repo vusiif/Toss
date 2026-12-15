@@ -20,7 +20,7 @@ use super::SoftwareState;
 /// nothing, so the visible picture is exactly the one the clock has reached —
 /// never the decoded-ahead one in `pending`.
 pub(super) fn present(state: &SoftwareState, window: HWND) {
-    if !state.visible_valid || state.visible.pixels.is_empty() {
+    if !state.visible_valid || state.visible.pixels().is_empty() {
         return;
     }
 
@@ -46,7 +46,7 @@ pub(super) fn render(state: &SoftwareState, window: HWND, dc: HDC) {
     let frame_width = state.visible.width as i32;
     let frame_height = state.visible.height as i32;
     if !state.visible_valid
-        || state.visible.pixels.is_empty()
+        || state.visible.pixels().is_empty()
         || frame_width <= 0
         || frame_height <= 0
     {
@@ -78,7 +78,7 @@ pub(super) fn render(state: &SoftwareState, window: HWND, dc: HDC) {
     let info = bitmap_info(state.visible.width, state.visible.height);
 
     // SAFETY: `dc` came from `BeginPaint` or `GetDC` on this window and stays
-    // valid for the call; `info` describes `pixels`, which lives as long as
+    // valid for the call; `info` describes `pixels`, which stays borrowed from
     // the state; `StretchDIBits` reads the buffer during the call and keeps
     // no pointer.
     unsafe {
@@ -98,7 +98,7 @@ pub(super) fn render(state: &SoftwareState, window: HWND, dc: HDC) {
             0,
             frame_width,
             frame_height,
-            Some(state.visible.pixels.as_ptr().cast()),
+            Some(state.visible.pixels().as_ptr().cast()),
             &info,
             DIB_RGB_COLORS,
             SRCCOPY,

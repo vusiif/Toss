@@ -140,22 +140,30 @@ fn preroll_keeps_only_the_picture_covering_the_target() {
 }
 
 #[test]
-fn growing_a_frame_buffer_reserves_rather_than_aborts() {
-    let mut frame = Frame::default();
-    frame
-        .set_pixels(&[0u8; 16], 2, 2, 0, 1_000_000)
-        .expect("small buffer");
-    assert_eq!(frame.pixels.len(), 16);
-    // Shrinking then growing reuses the same allocation without error.
-    frame
-        .set_pixels(&[0u8; 4], 1, 1, 1, 1_000_000)
-        .expect("shrink");
-    assert_eq!(frame.pixels.len(), 4);
-    frame
-        .set_pixels(&[7u8; 64], 4, 4, 2, 1_000_000)
-        .expect("grow again");
-    assert_eq!(frame.pixels.len(), 64);
-    assert!(frame.pixels.iter().all(|&byte| byte == 7));
+fn visible_pixels_survive_lookahead_seek_and_reader_close() {
+    let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
+    assert!(state.visible_valid);
+    let first = state.visible.pixels().to_vec();
+    let address = state.visible.pixels().as_ptr();
+    assert!(decode_pending(&mut state).unwrap());
+    assert_ne!(state.pending.pixels().as_ptr(), address);
+    assert_eq!(state.visible.pixels(), first);
+
+    promote(&mut state);
+    let displayed = state.visible.pixels().to_vec();
+    state.reader.seek(0).unwrap();
+    assert!(decode_pending(&mut state).unwrap());
+    assert_eq!(state.pending.pixels().as_ptr(), address);
+    assert_eq!(state.pending.pixels(), first);
+    while decode_pending(&mut state).unwrap() {
+        assert_eq!(state.pending.pixels().as_ptr(), address);
+        assert_eq!(state.visible.pixels(), displayed);
+    }
+    assert!(!state.pending_valid);
+    assert!(state.pending.pixels().is_empty());
+    let visible = std::mem::take(&mut state.visible);
+    drop(state);
+    assert_eq!(visible.pixels(), displayed);
 }
 
 /// The direct software path, on a real desktop.

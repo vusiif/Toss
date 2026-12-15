@@ -23,8 +23,8 @@
 //!
 //! **Two frame buffers, and only two.** `visible` holds the picture on
 //! screen; `pending` holds the one decoded ahead. Promotion swaps the two,
-//! so both allocations live for the whole session — a bounded pair, never a
-//! per-frame `Vec`. Painting reads `visible` only; the presentation clock
+//! so each allocation is reused until its dimensions change. There is no
+//! per-frame pixel copy. Painting reads `visible` only; the presentation clock
 //! and the seek position derive from `visible`'s PTS, never the lookahead's.
 //!
 //! v1 is silent video only: no audio stream is opened, `Up`/`Down` do
@@ -62,7 +62,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use self::paint::{present, render};
 use self::playback::{decode_pending, on_tick, promote, request_seek};
-use super::libav::HevcReader;
+use super::libav::{BgraFrame, HevcReader};
 use crate::core::error::TossError;
 use crate::core::log;
 
@@ -140,44 +140,6 @@ fn frame_before(pts: i64, dur: i64, target: i64) -> bool {
     pts < target && pts.saturating_add(dur.max(0)) <= target
 }
 
-/// One picture in the two-slot buffer: the bytes, the shape, and when it is
-/// due. Its `Vec` is reused in place; it is only ever grown through
-/// `try_reserve`, so an allocation failure becomes a `TossError` rather than
-/// an allocator abort.
-#[derive(Default)]
-struct Frame {
-    pixels: Vec<u8>,
-    width: u32,
-    height: u32,
-    pts: i64,
-    dur: i64,
-}
-
-impl Frame {
-    fn set_pixels(
-        &mut self,
-        data: &[u8],
-        width: u32,
-        height: u32,
-        pts: i64,
-        dur: i64,
-    ) -> Result<(), TossError> {
-        if self.pixels.len() < data.len() {
-            let extra = data.len() - self.pixels.len();
-            self.pixels.try_reserve(extra).map_err(|_| {
-                TossError::other("software playback could not allocate a video frame buffer")
-            })?;
-        }
-        self.pixels.resize(data.len(), 0);
-        self.pixels.copy_from_slice(data);
-        self.width = width;
-        self.height = height;
-        self.pts = pts;
-        self.dur = dur;
-        Ok(())
-    }
-}
-
 /// A seek the timer is still working through. `started` records that
 /// `av_seek_frame` has run, so the key handler never blocks on it.
 struct PendingSeek {
@@ -213,8 +175,8 @@ enum KeyAction {
 struct SoftwareState {
     reader: HevcReader,
     /// The picture on screen and the one decoded ahead — the bounded pair.
-    visible: Frame,
-    pending: Frame,
+    visible: BgraFrame,
+    pending: BgraFrame,
     visible_valid: bool,
     pending_valid: bool,
     /// The decoder answered `Ok(None)`: no more pictures, only the wait for
@@ -234,27 +196,15 @@ struct SoftwareState {
     error: Option<TossError>,
 }
 
-/// Play `path` with the bundled software decoder, in a window.
-///
-/// Returns the same typed errors the rest of the media path uses: a file
-/// neither FFmpeg's container nor its HEVC decoder recognises is an
-/// `UnsupportedFormat` (the chain's terminal verdict), damaged bytes are a
-/// `CorruptInput`, and a real internal failure is `other`.
-pub(super) fn play(path: &Path) -> Result<(), TossError> {
-    // SAFETY: the argument is a constant the system defines, and the prior
-    // context is deliberately dropped — restoring it would undo the setting
-    // for the rest of the process (the same call the viewer and MF player make).
-    unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    }
-
+/// Open and prime playback before creating any window.
+fn open_state(path: &Path) -> Result<Box<SoftwareState>, TossError> {
     let reader = HevcReader::open(path)?;
     let duration = reader.duration_100ns();
 
     let mut state = Box::new(SoftwareState {
         reader,
-        visible: Frame::default(),
-        pending: Frame::default(),
+        visible: BgraFrame::default(),
+        pending: BgraFrame::default(),
         visible_valid: false,
         pending_valid: false,
         exhausted: false,
@@ -277,9 +227,27 @@ pub(super) fn play(path: &Path) -> Result<(), TossError> {
         state.exhausted = true;
     }
     if state.visible_valid {
-        state.clock.seek_to(units(state.visible.pts));
+        state.clock.seek_to(units(state.visible.pts_100ns));
     }
     state.last_tick = Instant::now();
+    Ok(state)
+}
+
+/// Play `path` with the bundled software decoder, in a window.
+///
+/// Returns the same typed errors the rest of the media path uses: a file
+/// neither FFmpeg's container nor its HEVC decoder recognises is an
+/// `UnsupportedFormat` (the chain's terminal verdict), damaged bytes are a
+/// `CorruptInput`, and a real internal failure is `other`.
+pub(super) fn play(path: &Path) -> Result<(), TossError> {
+    // SAFETY: the argument is a constant the system defines, and the prior
+    // context is deliberately dropped — restoring it would undo the setting
+    // for the rest of the process (the same call the viewer and MF player make).
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+
+    let state = open_state(path)?;
 
     let instance = super::module(path)?;
     register_class(path, instance)?;
@@ -556,7 +524,7 @@ fn handle_key(state: &mut SoftwareState, window: HWND, key: u16) -> KeyAction {
         k if k == VK_RIGHT.0 || k == VK_LEFT.0 => {
             let direction = if key == VK_RIGHT.0 { 1 } else { -1 };
             let current = if state.visible_valid {
-                state.visible.pts
+                state.visible.pts_100ns
             } else {
                 0
             };

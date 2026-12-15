@@ -8,10 +8,10 @@
  *
  * Ownership: one session = one open file. `toss_hevc_open` hands back an
  * opaque session the caller must pass to `toss_hevc_close` exactly once;
- * the BGRA pointer returned by `toss_hevc_next` belongs to the session and
- * stays valid until the next `toss_hevc_next` or the close, whichever
- * comes first. The caller serializes access to each session. FFmpeg may
- * use worker threads inside the decoder.
+ * each output slot starts NULL and belongs to the caller, even on error.
+ * Its pixels remain valid until the caller reuses that slot or releases
+ * it with toss_hevc_free_buffer. Closing or seeking the session does not
+ * touch any slot. The caller serializes access to each session and slot.
  *
  * Slice 2 added the two numbers presentation needs — a per-frame timestamp
  * and duration in 100-ns units inside `TossHevcFrame`, plus
@@ -89,7 +89,6 @@ typedef struct TossHevc {
     AVPacket *pkt;
     AVFrame *frame;
     struct SwsContext *sws;
-    AVFrame *bgra;
     int width;
     int height;
     int stride;
@@ -149,12 +148,22 @@ int toss_hevc_check_frame(int width, int height)
     return 0;
 }
 
-/* One packed BGRA buffer, replaced when the picture shape changes. */
-static int ensure_buffer(TossHevc *h, int width, int height)
+void toss_hevc_free_buffer(void *storage)
+{
+    AVFrame *frame = storage;
+    av_frame_free(&frame);
+}
+
+/* Each slot may still have an older shape after a resolution change. */
+static int ensure_buffer(void **storage, int width, int height)
 {
     int check = toss_hevc_check_frame(width, height);
     if (check < 0) {
         return check;
+    }
+    AVFrame *current = *storage;
+    if (current && current->width == width && current->height == height) {
+        return 0;
     }
     int stride = width * 4;
     AVFrame *fresh = av_frame_alloc();
@@ -170,12 +179,8 @@ static int ensure_buffer(TossHevc *h, int width, int height)
         av_frame_free(&fresh);
         return TOSS_HEVC_E_INTERNAL;
     }
-    av_frame_free(&h->bgra);
-    h->bgra = fresh;
-    h->width = width;
-    h->height = height;
-    h->stride = stride;
-    h->bytes = stride * height;
+    av_frame_free(&current);
+    *storage = fresh;
     return 0;
 }
 
@@ -234,7 +239,7 @@ static long long frame_duration_100ns(TossHevc *h)
 
 /* Hand the converted picture over. One place, because two fill sites that
  * drift apart would give the same frame two different timestamps. */
-static void publish(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
+static void publish(TossHevc *h, TossHevcFrame *out)
 {
     out->width = h->width;
     out->height = h->height;
@@ -244,7 +249,6 @@ static void publish(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
     out->index = h->produced;
     out->pts_100ns = frame_pts_100ns(h);
     out->duration_100ns = frame_duration_100ns(h);
-    *bgra = h->bgra->data[0];
     h->last_pts = out->pts_100ns;
     h->last_dur = out->duration_100ns;
     h->produced++;
@@ -365,18 +369,22 @@ fail:
     return NULL;
 }
 
-/* Convert the picture sitting in h->frame into the session's BGRA buffer.
+/* Convert the picture sitting in h->frame into the caller's BGRA slot.
  * The caller has already established that frame->data[0] is present. */
-static int publish_frame(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
+static int publish_frame(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra,
+                         void **storage)
 {
-    int resized = h->width != h->frame->width || h->height != h->frame->height;
+    int ret = ensure_buffer(storage, h->frame->width, h->frame->height);
+    if (ret < 0) {
+        return ret;
+    }
+    AVFrame *output = *storage;
+    int resized = h->width != output->width || h->height != output->height;
     if (!h->sws || resized || h->src_pix_fmt != h->frame->format) {
-        if (!h->bgra || resized) {
-            int ret = ensure_buffer(h, h->frame->width, h->frame->height);
-            if (ret < 0) {
-                return ret;
-            }
-        }
+        h->width = output->width;
+        h->height = output->height;
+        h->stride = output->linesize[0];
+        h->bytes = h->stride * h->height;
         sws_freeContext(h->sws);
         h->sws = NULL;
         SwsContext *sws = sws_alloc_context();
@@ -401,17 +409,18 @@ static int publish_frame(TossHevc *h, TossHevcFrame *out, const unsigned char **
 
     if (h->sws->threads > 1) {
         /* sws_scale() uses only the first slice context. */
-        if (sws_scale_frame(h->sws, h->bgra, h->frame) < 0) {
+        if (sws_scale_frame(h->sws, output, h->frame) < 0) {
             return TOSS_HEVC_E_INTERNAL;
         }
     } else {
         if (sws_scale(h->sws, h->frame->data, h->frame->linesize, 0, h->height,
-                      h->bgra->data, h->bgra->linesize) != h->height) {
+                      output->data, output->linesize) != h->height) {
             return TOSS_HEVC_E_INTERNAL;
         }
     }
 
-    publish(h, out, bgra);
+    *bgra = output->data[0];
+    publish(h, out);
     return 0;
 }
 
@@ -433,7 +442,8 @@ static int midstream_error(TossHevc *h, int error)
     return TOSS_HEVC_E_DATA;
 }
 
-int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
+int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra,
+                   void **storage)
 {
     if (h->finished) {
         return 0;
@@ -513,7 +523,7 @@ int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra)
             return TOSS_HEVC_E_INTERNAL;
         }
 
-        int code = publish_frame(h, out, bgra);
+        int code = publish_frame(h, out, bgra, storage);
         av_frame_unref(h->frame);
         if (code != 0) {
             h->finished = 1;
@@ -591,7 +601,6 @@ void toss_hevc_close(TossHevc *h)
         return;
     }
     sws_freeContext(h->sws);
-    av_frame_free(&h->bgra);
     av_frame_free(&h->frame);
     av_packet_free(&h->pkt);
     avcodec_free_context(&h->ctx);

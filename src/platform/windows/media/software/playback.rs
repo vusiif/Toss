@@ -23,18 +23,9 @@ pub(super) fn promote(state: &mut SoftwareState) {
 /// `Ok(true)` means `pending` now holds a picture; `Ok(false)` is the clean
 /// end of the file.
 pub(super) fn decode_pending(state: &mut SoftwareState) -> Result<bool, TossError> {
-    let Some(frame) = state.reader.next_frame()? else {
-        return Ok(false);
-    };
-    state.pending.set_pixels(
-        frame.data,
-        frame.width,
-        frame.height,
-        frame.pts_100ns,
-        frame.duration_100ns,
-    )?;
-    state.pending_valid = true;
-    Ok(true)
+    state.pending_valid = false;
+    state.pending_valid = state.reader.next_frame(&mut state.pending)?.is_some();
+    Ok(state.pending_valid)
 }
 
 /// Advance the clock, service any seek, then show every due picture within a
@@ -52,7 +43,12 @@ pub(super) fn on_tick(state: &mut SoftwareState, window: HWND) -> bool {
     }
 
     if state.exhausted {
-        let end = units(state.visible.pts.saturating_add(state.visible.dur.max(0)));
+        let end = units(
+            state
+                .visible
+                .pts_100ns
+                .saturating_add(state.visible.duration_100ns.max(0)),
+        );
         return state.clock.media >= end;
     }
     if state.clock.paused {
@@ -74,7 +70,7 @@ pub(super) fn on_tick(state: &mut SoftwareState, window: HWND) -> bool {
                 }
             }
         }
-        if !due(state.clock.media, state.pending.pts) {
+        if !due(state.clock.media, state.pending.pts_100ns) {
             break;
         }
         promote(state);
@@ -127,8 +123,8 @@ fn service_seek(state: &mut SoftwareState, window: HWND) -> bool {
                 return true;
             }
         }
-        let pts = state.pending.pts;
-        let dur = state.pending.dur.max(0);
+        let pts = state.pending.pts_100ns;
+        let dur = state.pending.duration_100ns.max(0);
         if frame_before(pts, dur, target) {
             continue; // preroll: decoded only to reach the target
         }

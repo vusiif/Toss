@@ -3,7 +3,7 @@
 //! One rule makes this module what the design called for (§5): **FFmpeg
 //! native types stop here.** `AVFrame`, `AVFormatContext`, `AVCodecContext`
 //! and friends exist only inside `hevc_shim.c`; what crosses out is plain
-//! C data — a session handle and a `BgraFrame` of bytes Toss can point at.
+//! C data — opaque session and output handles, pixels and frame metadata.
 //! No `av*` function is called from anywhere else in Toss (§32's narrow
 //! FFI, one file deep).
 //!
@@ -63,7 +63,13 @@ unsafe extern "C" {
     fn toss_hevc_init();
     fn toss_hevc_check_frame(width: i32, height: i32) -> i32;
     fn toss_hevc_open(path: *const c_char, err_out: *mut i32) -> *mut c_void;
-    fn toss_hevc_next(session: *mut c_void, out: *mut ShimFrame, bgra: *mut *const u8) -> i32;
+    fn toss_hevc_next(
+        session: *mut c_void,
+        out: *mut ShimFrame,
+        bgra: *mut *const u8,
+        storage: *mut *mut c_void,
+    ) -> i32;
+    fn toss_hevc_free_buffer(storage: *mut c_void);
     fn toss_hevc_duration(session: *const c_void) -> i64;
     fn toss_hevc_seek(session: *mut c_void, pos_100ns: i64) -> i32;
     fn toss_hevc_close(session: *mut c_void);
@@ -85,19 +91,18 @@ fn init_logging() {
     });
 }
 
-/// One decoded picture, BGRA8, borrowed from the reader that produced it.
-///
-/// The pixels live in the reader's own reusable buffer (design §6): the
-/// borrow ends at the next `next_frame` or when the reader drops, and the
-/// slice's length is checked against the stride the shim reported rather
-/// than trusted.
-pub(super) struct BgraFrame<'a> {
+/// One reusable output slot. Its allocation is independent of the reader
+/// so decoding ahead or seeking cannot overwrite the displayed picture.
+#[derive(Default)]
+pub(super) struct BgraFrame {
+    storage: *mut c_void,
+    data: *const u8,
+    len: usize,
     pub(super) width: u32,
     pub(super) height: u32,
     /// Bytes per row: `width * 4` (BGRA8).
     #[allow(dead_code)] // GDI derives the stride from the width; tests assert it
     pub(super) stride: u32,
-    pub(super) data: &'a [u8],
     /// 0-based position of this frame in the presentation.
     #[allow(dead_code)] // evidence the sequence is gapless; tests read it
     pub(super) index: u64,
@@ -114,6 +119,26 @@ pub(super) struct BgraFrame<'a> {
     /// How long the picture holds, in 100-ns units; never negative (the
     /// shim substitutes a sensible default when the source has none).
     pub(super) duration_100ns: i64,
+}
+
+impl BgraFrame {
+    pub(super) fn pixels(&self) -> &[u8] {
+        if self.len == 0 {
+            return &[];
+        }
+        // SAFETY: next_frame publishes a nonzero length only after validating
+        // the packed BGRA output. Reuse and release both need exclusive access
+        // to this slot, so neither can invalidate a live slice.
+        unsafe { std::slice::from_raw_parts(self.data, self.len) }
+    }
+}
+
+impl Drop for BgraFrame {
+    fn drop(&mut self) {
+        // SAFETY: only the shim assigns this uniquely owned handle. It accepts
+        // NULL for an unused slot and owns all allocation and release details.
+        unsafe { toss_hevc_free_buffer(self.storage) };
+    }
 }
 
 /// A local HEVC file opened for software decoding.
@@ -162,20 +187,17 @@ impl HevcReader {
         })
     }
 
-    /// Decode the next picture into BGRA, or `Ok(None)` at the end.
-    ///
-    /// Errors arrive classified by the shim and are re-typed here (§9's
-    /// mapping, at the top of this file); the returned frame borrows this
-    /// reader, so `&mut self` is the whole concurrency story in Slice 1 —
-    /// no locks, no workers.
-    pub(super) fn next_frame(&mut self) -> Result<Option<BgraFrame<'_>>, TossError> {
+    /// Decode into the supplied slot. EOF and errors leave no readable pixels.
+    pub(super) fn next_frame<'a>(
+        &mut self,
+        slot: &'a mut BgraFrame,
+    ) -> Result<Option<&'a BgraFrame>, TossError> {
         let mut raw = ShimFrame::default();
         let mut bgra: *const u8 = std::ptr::null();
-
-        // SAFETY: `self.session` is alive until this reader drops (the
-        // guarantee `Drop` states below); both out-pointers are locals
-        // the shim fills only on success.
-        let code = unsafe { toss_hevc_next(self.session, &mut raw, &mut bgra) };
+        slot.len = 0;
+        // SAFETY: the reader and slot are exclusively borrowed. The shim can
+        // replace the slot's handle even on error, but never retains the slot.
+        let code = unsafe { toss_hevc_next(self.session, &mut raw, &mut bgra, &mut slot.storage) };
 
         match code {
             0 => Ok(None),
@@ -206,27 +228,24 @@ impl HevcReader {
                     ));
                 }
                 let len = raw.bytes as usize;
-                if bgra.is_null() || len != (stride as usize) * (height as usize) {
+                if bgra.is_null()
+                    || slot.storage.is_null()
+                    || len != (stride as usize) * (height as usize)
+                {
                     return Err(TossError::other(
                         "software decode handed back an inconsistent frame",
                     ));
                 }
-                // SAFETY: on code 1 the shim promises `bgra` points at
-                // `bytes` readable pixels in its own buffer, valid until
-                // the next call on this session — which cannot happen
-                // while `&mut self` is held. The length was just checked
-                // against the reported stride and height.
-                let data = unsafe { std::slice::from_raw_parts(bgra, len) };
-                Ok(Some(BgraFrame {
-                    width,
-                    height,
-                    stride,
-                    data,
-                    index: raw.index.max(0) as u64,
-                    src_pix_fmt: raw.src_pix_fmt,
-                    pts_100ns: raw.pts_100ns.max(0),
-                    duration_100ns: raw.duration_100ns.max(0),
-                }))
+                slot.width = width;
+                slot.height = height;
+                slot.stride = stride;
+                slot.index = raw.index.max(0) as u64;
+                slot.src_pix_fmt = raw.src_pix_fmt;
+                slot.pts_100ns = raw.pts_100ns.max(0);
+                slot.duration_100ns = raw.duration_100ns.max(0);
+                slot.data = bgra;
+                slot.len = len;
+                Ok(Some(slot))
             }
             other => Err(from_shim(other, &self.path)),
         }
@@ -338,24 +357,28 @@ mod tests {
     /// Returns `(frames, width, height, first src_pix_fmt)`.
     fn drain(path: &Path) -> (u64, u32, u32, i32) {
         let mut reader = HevcReader::open(path).expect("the fixture must open");
+        let mut slot = BgraFrame::default();
         let mut frames: u64 = 0;
         let (mut width, mut height, mut fmt) = (0, 0, -1);
 
-        while let Some(frame) = reader.next_frame().expect("the fixture must decode") {
+        while let Some(frame) = reader
+            .next_frame(&mut slot)
+            .expect("the fixture must decode")
+        {
             assert_eq!(
                 frame.stride,
                 frame.width * 4,
                 "every row is BGRA8: stride == width * 4"
             );
             assert_eq!(
-                frame.data.len(),
+                frame.pixels().len(),
                 (frame.stride * frame.height) as usize,
                 "the buffer must cover exactly the picture"
             );
             assert_eq!(frame.index, frames, "indices count from zero, without gaps");
             if frames == 0 {
                 assert!(
-                    frame.data.iter().any(|&byte| byte != 0),
+                    frame.pixels().iter().any(|&byte| byte != 0),
                     "the first picture must not be empty"
                 );
                 (width, height, fmt) = (frame.width, frame.height, frame.src_pix_fmt);
@@ -543,6 +566,7 @@ mod tests {
         // step and MF's clock already speak (design §7 — timing lives with
         // the decoder's timestamps, not with a frame counter).
         let mut reader = HevcReader::open(Path::new(MAIN10_MKV)).expect("the fixture must open");
+        let mut slot = BgraFrame::default();
         let duration = reader.duration_100ns();
         assert!(
             (5_000_000..=20_000_000).contains(&duration),
@@ -551,7 +575,10 @@ mod tests {
 
         let mut previous = -1_i64;
         let mut count = 0_u64;
-        while let Some(frame) = reader.next_frame().expect("the fixture must decode") {
+        while let Some(frame) = reader
+            .next_frame(&mut slot)
+            .expect("the fixture must decode")
+        {
             assert!(
                 frame.duration_100ns > 0,
                 "every picture says how long it holds"
@@ -591,16 +618,20 @@ mod tests {
         // "at or before" here means all the way back to the single keyframe;
         // that is the demuxer honouring the flag, not a bug to pin tighter.
         let mut reader = HevcReader::open(Path::new(MAIN10_MKV)).expect("the fixture must open");
+        let mut slot = BgraFrame::default();
 
         let mut seen = 0_i64;
         for _ in 0..3 {
-            let frame = reader.next_frame().expect("decodes").expect("frames");
+            let frame = reader
+                .next_frame(&mut slot)
+                .expect("decodes")
+                .expect("frames");
             seen = frame.pts_100ns;
         }
 
         reader.seek(5_000_000).expect("a position inside the file");
         let frame = reader
-            .next_frame()
+            .next_frame(&mut slot)
             .expect("decoding resumes")
             .expect("a picture is waiting after the jump");
         assert!(
@@ -616,7 +647,11 @@ mod tests {
         // And the file still plays out afterwards: a seek must not cost the
         // rest of the presentation its ending.
         let mut rest = 0_u64;
-        while reader.next_frame().expect("decodes after a seek").is_some() {
+        while reader
+            .next_frame(&mut slot)
+            .expect("decodes after a seek")
+            .is_some()
+        {
             rest += 1;
         }
         assert!(rest > 0, "frames after the seek must still arrive");
@@ -625,16 +660,20 @@ mod tests {
     #[test]
     fn seeking_backwards_rewinds_the_clock() {
         let mut reader = HevcReader::open(Path::new(MAIN10_MKV)).expect("the fixture must open");
+        let mut slot = BgraFrame::default();
 
         let mut seen = 0_i64;
         for _ in 0..5 {
-            let frame = reader.next_frame().expect("decodes").expect("frames");
+            let frame = reader
+                .next_frame(&mut slot)
+                .expect("decodes")
+                .expect("frames");
             seen = frame.pts_100ns;
         }
 
         reader.seek(0).expect("the start of the file");
         let frame = reader
-            .next_frame()
+            .next_frame(&mut slot)
             .expect("decoding resumes")
             .expect("the first picture is back");
         assert!(
@@ -651,6 +690,7 @@ mod tests {
         // path must not repeat it: asking for the end lands on the end,
         // and the next read is a clean end of file.
         let mut reader = HevcReader::open(Path::new(MAIN10_MKV)).expect("the fixture must open");
+        let mut slot = BgraFrame::default();
         let duration = reader.duration_100ns();
         assert!(duration != i64::MAX, "the fixture states its length");
 
@@ -659,7 +699,7 @@ mod tests {
             .expect("landing on the end is not a failure");
         assert!(
             reader
-                .next_frame()
+                .next_frame(&mut slot)
                 .expect("still a valid session")
                 .is_none(),
             "the end of the file is Ok(None), never an error"
@@ -671,6 +711,11 @@ mod tests {
         reader
             .seek(duration + 50_000_000)
             .expect("past the end is not a failure");
-        assert!(reader.next_frame().expect("valid session").is_none());
+        assert!(
+            reader
+                .next_frame(&mut slot)
+                .expect("valid session")
+                .is_none()
+        );
     }
 }
