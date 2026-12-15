@@ -47,6 +47,7 @@ impl ArchiveFormat {
 pub enum CompressionMethod {
     Store,
     Deflate,
+    Gzip,
     Lzma,
     Lzma2,
     Unknown,

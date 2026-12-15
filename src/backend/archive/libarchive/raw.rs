@@ -79,6 +79,14 @@ unsafe extern "C" {
         option: *const c_char,
         value: *const c_char,
     ) -> c_int;
+    pub fn archive_read_open(
+        archive: *mut Archive,
+        client: *mut c_void,
+        open: Option<unsafe extern "C" fn(*mut Archive, *mut c_void) -> c_int>,
+        read: unsafe extern "C" fn(*mut Archive, *mut c_void, *mut *const c_void) -> isize,
+        close: Option<unsafe extern "C" fn(*mut Archive, *mut c_void) -> c_int>,
+    ) -> c_int;
+    pub fn archive_filter_bytes(archive: *mut Archive, index: c_int) -> i64;
     /// RAR 4.x.
     pub fn archive_read_support_format_rar(archive: *mut Archive) -> c_int;
     /// RAR 5.x — a separate reader from the above, so both must be named.

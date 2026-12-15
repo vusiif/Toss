@@ -21,7 +21,7 @@ strip = "debuginfo"
 [features]
 default = []
 
-archive = ["dep:tempfile", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys"]
+archive = ["dep:tempfile", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys", "dep:flate2"]
 # Enables the image viewer. On Windows that is WIC + GDI through the
 # `windows` dependency; everywhere else it is the portable viewer — bundled
 # codecs and a winit/softbuffer window — whose dependencies are gated to
@@ -85,6 +85,7 @@ full = [
 ]
 
 [dependencies]
+flate2 = { version = "1.1.10", optional = true }
 sha2 = { version = "0.11", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }

@@ -111,6 +111,8 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 
 ### Rust crates (Cargo.toml / Cargo.lock)
 
+- The `archive` feature uses flate2 1.1.10 (MIT OR Apache-2.0) to decode
+  gzip streams and verify their trailers before publishing TAR results.
 - KindProbe 0.2.1 (GPL-3.0-or-later) is linked when `content-detection` is
   enabled. Source is pinned to commit `2233899a8a71c0ad14505cf7fe69d895bc444209`
   from <https://github.com/vusiif/KindProbe>.

@@ -2,6 +2,39 @@ use super::*;
 use crate::backend::archive::{ArchiveInput, ExtractRequest, budget::ExtractionLimits};
 
 #[test]
+fn compressed_tar_validates_the_trailer_even_when_preflight_stops_early() {
+    use crate::backend::archive::types::CompressionMethod;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/archive/valid");
+    encoder
+        .write_all(&std::fs::read(corpus.join("simple.tar")).unwrap())
+        .unwrap();
+    encoder.write_all(&vec![0; 128 * 1024]).unwrap();
+    let mut bytes = encoder.finish().unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("truncated.bin");
+    let output = scratch.path().join("staging");
+    std::fs::create_dir(&output).unwrap();
+    bytes.pop();
+    std::fs::write(&path, bytes).unwrap();
+    let probe = Reader::probe(&path).unwrap();
+    assert_eq!(probe.format, ArchiveFormat::Tar);
+    assert_eq!(probe.compression, CompressionMethod::Gzip);
+    let limits = ExtractionLimits::default();
+    let summary = Reader::summary_with_timeout(&path, limits, std::time::Duration::ZERO).unwrap();
+    assert!(summary.incomplete);
+    let result = Reader::extract(&ExtractRequest {
+        input: ArchiveInput::single(path),
+        output_root: output,
+        limits,
+    });
+    assert!(
+        matches!(result, Err(ArchiveError::CorruptArchive(_))),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn partial_preflight_never_reports_a_complete_space_estimate() {
     use crate::backend::archive::budget::space_required;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/archive/valid/simple.zip");

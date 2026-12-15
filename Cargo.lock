@@ -3757,6 +3757,7 @@ version = "0.1.2"
 dependencies = [
  "cfb 0.10.0",
  "doxx",
+ "flate2",
  "hayro",
  "image",
  "kindprobe",

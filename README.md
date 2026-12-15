@@ -17,7 +17,7 @@ may support fewer features.
 
 | Input | Default action |
 |---|---|
-| ZIP, 7z, RAR, TAR | Extract beside the archive into a new directory |
+| ZIP, 7z, RAR, TAR, TAR.GZ, TGZ | Extract beside the archive into a new directory |
 | Directory | Create a 7z archive |
 | JPEG, PNG, BMP, GIF | Open the native Windows image viewer |
 | MP4, MKV, WebM, AVI, MOV, MP3, FLAC, WAV | Attempt playback through Windows Media Foundation |
@@ -78,7 +78,7 @@ member names per archive. A successful listing does not certify individual
 files or extraction paths. To open a path literally named `list`, use
 `toss -- list`.
 
-Toss reads nonempty ustar, PAX and GNU archives as `.tar`.
+Toss reads nonempty ustar, PAX and GNU archives as `.tar`, `.tar.gz` or `.tgz`.
 Use `toss list backup.tar` to inspect the members or `toss backup.tar`
 to extract them into `backup/`. Links appear as `other` and are skipped.
 On Windows, Toss interprets untagged TAR names as UTF-8. Archives using
@@ -86,6 +86,15 @@ legacy local encodings may fail to open.
 You can list sparse members and see their logical sizes, but extraction stops
 if it encounters a sparse map. Empty or legacy TAR files without a recognizable
 header are unsupported.
+
+For compressed TAR, listing and extraction verify the entire stream before
+publishing results. Toss accepts one gzip member containing
+TAR. It rejects concatenated streams and unexpected trailing data.
+The expanded stream, including skipped entries and headers,
+is limited to the total output budget plus 128 MiB per pass. Listing uses the
+default 64 GiB budget. Up to 1 MiB of zero padding may follow the TAR end blocks.
+
+Gzip verification covers the CRC and original length.
 
 When passing multiple paths without an explicit command, Toss processes them in
 order and continues after an individual error. Per-file results and a final

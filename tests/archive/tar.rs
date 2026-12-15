@@ -173,3 +173,144 @@ fn a_truncated_tar_payload_never_publishes_a_partial_file() {
     assert_eq!(output.status.code(), Some(6), "{}", stderr(&output));
     assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
 }
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn utf8_ustar_names_survive_listing_and_extraction_with_or_without_gzip() {
+    let mut tar = Vec::new();
+    let name = "内部/报告.txt";
+    member(&mut tar, name, b'0', "", b"hello");
+    tar.extend_from_slice(&[0; 1024]);
+    for (file, bytes) in [("test.tgz", gzip(&tar)), ("test.tar", tar)] {
+        let scratch = Scratch::new("tar-utf8");
+        let path = scratch.path().join(file);
+        std::fs::write(&path, bytes).unwrap();
+        let listing = toss(&[Path::new("list"), &path]);
+        assert!(listing.status.success(), "{}", stderr(&listing));
+        assert!(String::from_utf8(listing.stdout).unwrap().contains(name));
+        let output = toss(&[&path]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(
+            std::fs::read(scratch.path().join("test").join(name)).unwrap(),
+            b"hello"
+        );
+    }
+}
+
+#[test]
+fn gzip_tar_lists_and_extracts_under_the_base_name() {
+    let mut tar = Vec::new();
+    let data = vec![b'a'; 128 * 1024 + 1];
+    member(&mut tar, "docs/note", b'0', "", &data);
+    tar.extend_from_slice(&[0; 1024]);
+    let bytes = gzip(&tar);
+    for name in [
+        "report.v1.tar.gz",
+        "report.v1.TaR.GZ",
+        "report.v1.tgz",
+        "report.v1.TGZ",
+        "report.v1.bin",
+    ] {
+        let scratch = Scratch::new("tgz-name");
+        let path = scratch.path().join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        let listing = toss(&[Path::new("list"), &path]);
+        assert!(listing.status.success(), "{name}: {}", stderr(&listing));
+        let rows = String::from_utf8(listing.stdout).unwrap();
+        assert_eq!(rows.lines().nth(1), Some("file\t131073\t\"docs/note\""));
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+        let output = if name.ends_with(".bin") {
+            toss(&[Path::new("extract"), &path])
+        } else {
+            toss(&[&path])
+        };
+        assert!(output.status.success(), "{name}: {}", stderr(&output));
+        assert_eq!(
+            std::fs::read(scratch.path().join("report.v1/docs/note")).unwrap(),
+            data
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn gzip_tar_checks_the_entire_stream_before_publishing_anything() {
+    let scratch = Scratch::new("tgz-invalid");
+    let path = scratch.path().join("invalid.tar.gz");
+    let mut tar = Vec::new();
+    member(&mut tar, "first", b'0', "", b"abc");
+    // TAR ends before the decoder reaches the gzip trailer, even with read-ahead.
+    tar.resize(256 * 1024, 0);
+    let valid = gzip(&tar);
+    std::fs::write(&path, &valid).unwrap();
+    let control = toss(&[Path::new("list"), &path]);
+    assert!(control.status.success(), "{}", stderr(&control));
+    let end = valid.len();
+    let mut crc = valid.clone();
+    crc[end - 8] ^= 1;
+    let mut size = valid.clone();
+    size[end - 4] ^= 1;
+    let mut hidden = tar[..4096].to_vec();
+    hidden[3072] = 1;
+    for (label, bytes) in [
+        ("not tar", gzip(b"plain text")),
+        ("hidden data after TAR end", gzip(&hidden)),
+        ("nested gzip", gzip(&valid)),
+        ("bad CRC", crc),
+        ("bad length", size),
+        ("truncated", valid[..end - 1].to_vec()),
+        ("trailing garbage", [valid.as_slice(), b"junk"].concat()),
+        ("second gzip member", valid.repeat(2)),
+    ] {
+        std::fs::write(&path, bytes).unwrap();
+        for verb in ["list", "extract"] {
+            let output = toss(&[Path::new(verb), &path]);
+            assert!(!output.status.success(), "{verb} accepted {label}");
+            if verb == "list" {
+                assert!(output.stdout.is_empty(), "partial list for {label}");
+            }
+            assert_eq!(
+                std::fs::read_dir(scratch.path()).unwrap().count(),
+                1,
+                "{verb}: {label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gzip_tar_keeps_path_and_declared_size_checks() {
+    let scratch = Scratch::new("tgz-policy");
+    let path = scratch.path().join("sample.tgz");
+    let mut tar = Vec::new();
+    member(&mut tar, "first", b'0', "", b"abc");
+    member(&mut tar, "../escape", b'0', "", b"def");
+    tar.extend_from_slice(&[0; 1024]);
+    std::fs::write(&path, gzip(&tar)).unwrap();
+    let limited = toss(&[
+        Path::new("extract"),
+        Path::new("--max-total-bytes"),
+        Path::new("5"),
+        &path,
+    ]);
+    assert!(!limited.status.success());
+    assert!(
+        stderr(&limited).contains("declared total bytes"),
+        "{}",
+        stderr(&limited)
+    );
+    let output = toss(&[&path]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("escape the output directory"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+}

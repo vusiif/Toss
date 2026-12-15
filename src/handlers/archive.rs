@@ -219,9 +219,7 @@ fn confirm_space_risk() -> Result<(), TossError> {
 
 /// `foo.7z` to `foo`, next to the archive (§21).
 ///
-/// A single strip is enough for v0.1: its three formats are single-extension,
-/// and §40 leaves compound names such as `.tar.gz` for later rather than
-/// committing to a rule the detector cannot yet honour.
+/// Strip the whole compound extension for `foo.tar.gz`.
 ///
 /// A file with no extension at all — recognised by its contents rather than
 /// by a suffix — would otherwise strip down to its own name and collide with
@@ -232,8 +230,8 @@ fn output_root(archive: &Path) -> PathBuf {
         return archive.to_path_buf();
     };
 
-    if let Some(stem) = archive
-        .file_stem()
+    if let Some(stem) = crate::detection::compressed_tar_stem(archive)
+        .or_else(|| archive.file_stem())
         .filter(|stem| *stem != "." && *stem != "..")
         && stem != file_name
     {
@@ -262,6 +260,9 @@ mod tests {
         let cases = [
             ("/home/x/archive.zip", "archive"),
             ("./relative/movie.rar", "movie"),
+            ("./relative/backup.TAR.GZ", "backup"),
+            ("./relative/backup.v2.tgz", "backup.v2"),
+            ("./relative/..tar.gz", "..tar.gz-extracted"),
             ("./relative/..zip", "..zip-extracted"),
             ("./relative/...zip", "...zip-extracted"),
         ];

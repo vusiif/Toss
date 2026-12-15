@@ -11,10 +11,15 @@
 //! the reader, because releasing is tied to the value leaving scope rather
 //! than to a code path (§31).
 
-use std::io::Write;
+mod compressed;
+
+use std::cell::RefCell;
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::rc::Rc;
 
+use crate::backend::archive::budget::ExtractionLimits;
 use crate::backend::archive::types::{ArchiveError, ArchiveFormat};
 
 use super::raw;
@@ -32,6 +37,7 @@ thread_local! {
 /// `archive_read_free` on one pointer.
 pub struct Reader {
     inner: NonNull<raw::Archive>,
+    compressed: Option<Rc<RefCell<compressed::Stream>>>,
 }
 
 impl Reader {
@@ -50,7 +56,7 @@ impl Reader {
         timeout: std::time::Duration,
     ) -> Result<super::super::budget::ArchiveSummary, ArchiveError> {
         let started = std::time::Instant::now();
-        let mut reader = Self::from_path(path)?;
+        let mut reader = Self::from_path(path, limits.total_bytes)?;
         let mut summary = super::super::budget::ArchiveSummary::default();
         while let Some(entry) = reader.next_header("preflight")? {
             let (_, regular) = entry_kind(entry);
@@ -88,14 +94,34 @@ impl Reader {
         #[cfg(test)]
         LIVE.set(LIVE.get() + 1);
 
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            compressed: None,
+        })
     }
 
-    fn from_path(path: &Path) -> Result<Self, ArchiveError> {
+    fn from_path(path: &Path, total_bytes: u64) -> Result<Self, ArchiveError> {
         let mut reader = Self::new()?;
-        reader.register(ArchiveFormat::Unknown)?;
-        reader.open(path)?;
+        let file = std::fs::File::open(path).map_err(|err| reader.io_failure(path, err))?;
+        if let Some(stream) = compressed::Stream::detect(BufReader::new(file), total_bytes)? {
+            // Only TAR is admitted inside a compressed stream.
+            reader.register(ArchiveFormat::Tar)?;
+            let stream = reader.compressed.insert(Rc::new(RefCell::new(stream)));
+            let code = compressed::open(reader.inner.as_ptr(), stream);
+            if code < 0 {
+                return Err(reader
+                    .compressed_error()
+                    .unwrap_or_else(|| reader.open_failure(code)));
+            }
+        } else {
+            reader.register(ArchiveFormat::Unknown)?;
+            reader.open(path)?;
+        }
         Ok(reader)
+    }
+
+    fn compressed_error(&self) -> Option<ArchiveError> {
+        self.compressed.as_ref()?.borrow().error.clone()
     }
 
     /// Ask the reader to handle one of the formats Toss supports (§18.1).
@@ -197,6 +223,10 @@ impl Reader {
         let mut entry = std::ptr::null_mut();
         // SAFETY: the reader owns the header until the next read or drop.
         let code = unsafe { raw::archive_read_next_header(self.inner.as_ptr(), &mut entry) };
+        // TAR may treat failed read-ahead for a second zero block as EOF.
+        if let Some(err) = self.compressed_error() {
+            return Err(err);
+        }
         if code < 0 {
             return Err(self.read_failure(code, operation));
         }
@@ -207,6 +237,11 @@ impl Reader {
             return Err(ArchiveError::UnsupportedFormat);
         }
         if code == raw::ARCHIVE_EOF {
+            if let Some(input) = &self.compressed {
+                // SAFETY: filter zero counts bytes consumed by the live TAR parser.
+                let consumed = unsafe { raw::archive_filter_bytes(self.inner.as_ptr(), 0) };
+                input.borrow_mut().finish(consumed)?;
+            }
             return Ok(None);
         }
         if entry.is_null() {
@@ -236,7 +271,7 @@ impl Reader {
     pub fn probe(
         path: &std::path::Path,
     ) -> Result<crate::backend::archive::types::ArchiveProbe, ArchiveError> {
-        let mut reader = Self::from_path(path)?;
+        let mut reader = Self::from_path(path, ExtractionLimits::default().total_bytes)?;
 
         reader.next_header("probe")?;
 
@@ -250,7 +285,7 @@ impl Reader {
     pub fn list(
         path: &std::path::Path,
     ) -> Result<Vec<crate::backend::archive::types::ArchiveEntry>, ArchiveError> {
-        let mut reader = Self::from_path(path)?;
+        let mut reader = Self::from_path(path, ExtractionLimits::default().total_bytes)?;
 
         let mut entries = Vec::new();
         let mut listing = super::super::budget::ListingBudget::default();
@@ -286,7 +321,11 @@ impl Reader {
                 raw::ARCHIVE_FORMAT_RAR | raw::ARCHIVE_FORMAT_RAR_V5 => ArchiveFormat::Rar,
                 _ => ArchiveFormat::Unknown,
             },
-            compression: compression_of(self.inner.as_ptr(), filter),
+            compression: if let Some(stream) = &self.compressed {
+                stream.borrow().method()
+            } else {
+                compression_of(self.inner.as_ptr(), filter)
+            },
         }
     }
 
@@ -309,6 +348,9 @@ impl Reader {
     /// going wrong is about the contents — which is §24's corrupt-input case
     /// (exit code 6), not "unsupported".
     fn read_failure(&self, code: std::os::raw::c_int, what: &str) -> ArchiveError {
+        if let Some(err) = self.compressed_error() {
+            return err;
+        }
         let detail = self.error_string().unwrap_or_default();
         ArchiveError::CorruptArchive(if detail.is_empty() {
             format!("{what} failed with status {code}")
@@ -351,7 +393,7 @@ impl Reader {
     pub fn extract(
         request: &crate::backend::archive::types::ExtractRequest,
     ) -> Result<crate::backend::archive::types::ExtractResult, ArchiveError> {
-        let mut reader = Self::from_path(request.input.primary())?;
+        let mut reader = Self::from_path(request.input.primary(), request.limits.total_bytes)?;
         let root = &request.output_root;
         let directory = crate::platform::archive_fs::ArchiveDir::open(root)
             .map_err(|err| super::directory_walk::directory_failure(root, &err))?;
