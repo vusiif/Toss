@@ -725,6 +725,44 @@ across runs, with a 95th percentile of 46.1–48.6 ms and a maximum of
 66.0 ms. Both versions sometimes skipped intermediate pictures while
 catching up.
 
+#### Where the 4K seek time went (2026-12-15)
+
+A follow-up probe timed calls on the window thread for 12 alternating
+pairs of single presses on the same 4K30 clip. Each seek landed at 5 s
+after 38 ticks and 168 video packet submissions with 16 decoder threads.
+These are **means in milliseconds** so the rows can be added. The gap
+includes the wait for the first timer tick and time between ticks after
+the key message reached the window.
+
+| Window-thread interval | 4989dcef | a421154b |
+| --- | ---: | ---: |
+| Key dispatch | 0.68 | 0.61 |
+| Gaps outside timer callbacks | 336.23 | 213.25 |
+| Seek and decoder flush | 3.78 | 4.86 |
+| Packet reads | 16.46 | 20.99 |
+| Decoder send and receive | 334.89 | 537.37 |
+| Convert and publish the landing picture | 9.65 | 11.75 |
+| GDI stretch | 22.02 | 25.98 |
+| Other time inside ticks | 5.06 | 4.55 |
+| **Key post to GDI return** | **728.78** | **819.36** |
+
+Most of the difference occurred inside `avcodec_send_packet`. FFmpeg
+can retrieve a decoded picture there and wait for a frame worker
+(`third_party/ffmpeg/libavcodec/decode.c` and `pthread_frame.c`).
+Workers also run between ticks. These times measure how long the window
+thread spent in each call and cannot separate CPU work from worker waits.
+
+Two copies of the same executable differed by up to 184 ms within a pair
+over ten rounds. Fixed counts of 6, 8 and 12 workers showed no consistent
+advantage over automatic selection on this machine. The cause of the
+run-to-run variation remains open.
+
+`6e1e7c88` checks elapsed time only when an extra picture is eligible.
+This removes 188 clock reads for this 4K seek without changing the
+four-picture limit. In a separate 12-pair check against `a421154b`,
+single-press medians went from 742.0 to 763.6 ms and repeat medians from
+719.4 to 727.3 ms. The change did not demonstrate a latency improvement.
+
 ## 10. Non-goals
 
 Repeated because they are what gets added "while we are in here":
