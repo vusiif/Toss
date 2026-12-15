@@ -219,7 +219,7 @@ fn confirm_space_risk() -> Result<(), TossError> {
 
 /// `foo.7z` to `foo`, next to the archive (§21).
 ///
-/// Strip the whole compound extension for `foo.tar.gz`.
+/// Strip the whole compound extension for `foo.tar.gz` and `foo.tar.xz`.
 ///
 /// A file with no extension at all — recognised by its contents rather than
 /// by a suffix — would otherwise strip down to its own name and collide with
@@ -261,6 +261,7 @@ mod tests {
             ("/home/x/archive.zip", "archive"),
             ("./relative/movie.rar", "movie"),
             ("./relative/backup.TAR.GZ", "backup"),
+            ("./relative/backup.TAR.XZ", "backup"),
             ("./relative/backup.v2.tgz", "backup.v2"),
             ("./relative/..tar.gz", "..tar.gz-extracted"),
             ("./relative/..zip", "..zip-extracted"),

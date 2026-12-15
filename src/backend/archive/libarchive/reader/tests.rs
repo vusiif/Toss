@@ -89,6 +89,7 @@ fn probe_identifies_every_supported_container() {
         ("valid/simple.zip", ArchiveFormat::Zip),
         ("valid/simple.7z", ArchiveFormat::SevenZip),
         ("valid/simple.tar", ArchiveFormat::Tar),
+        ("valid/simple.tar.xz", ArchiveFormat::Tar),
         ("valid/simple-rar4.rar", ArchiveFormat::Rar),
         ("valid/simple-rar5.rar", ArchiveFormat::Rar),
     ];

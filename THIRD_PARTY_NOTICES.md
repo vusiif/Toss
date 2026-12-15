@@ -175,7 +175,7 @@ Provenance and tarball hashes: `third_party/UPSTREAM.md`.
 |---|---|---|---|---|
 | libarchive | 3.8.11 | **BSD-2-Clause-form primary notice** (2 conditions: retain / reproduce in docs) with per-file exceptions documented in its `COPYING` (3-clause UC Regents for two files, public domain for one, CC0/OpenSSL/Apache-2.0 for the BLAKE2 files) | archive read/write behind `ArchiveBackend` | YES |
 | zlib | 1.4 | zlib license (permissive) | Deflate for ZIP entries | YES |
-| xz / liblzma | 5.8.4 | 0BSD (liblzma only; the xz *tools* are GPL and are not built) | LZMA/LZMA2 for 7z entries | YES |
+| xz / liblzma | 5.8.4 | 0BSD (liblzma only; the xz *tools* are GPL and are not built) | LZMA/LZMA2 for 7z entries and memory-limited XZ decoding for TAR | YES |
 
 > Correction 2026-10-11 (bounded audit): the libarchive label used to
 > read "BSD-3-Clause"; the tree's own `third_party/libarchive/COPYING`

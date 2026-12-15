@@ -1,5 +1,7 @@
-//! Supply one checked gzip stream to the TAR reader. Neither native
+//! Supply one checked gzip or XZ stream to the TAR reader. Neither native
 //! libarchive filters nor external programs participate in decoding.
+
+mod xz;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -19,8 +21,13 @@ use crate::backend::archive::types::CompressionMethod;
 const TAR_OVERHEAD: u64 = 128 * 1024 * 1024;
 const MAX_END_PADDING: u64 = 1024 * 1024;
 
+enum Decoder {
+    Gzip(GzDecoder<BufReader<File>>),
+    Xz(xz::Xz),
+}
+
 pub(super) struct Stream {
-    decoder: GzDecoder<BufReader<File>>,
+    decoder: Decoder,
     buffer: Box<[u8]>,
     limit: u64,
     delivered: u64,
@@ -40,17 +47,24 @@ impl Stream {
         let prefix = input
             .fill_buf()
             .map_err(|err| ArchiveError::BackendFailure(err.to_string()))?;
-        if !prefix.starts_with(&[0x1f, 0x8b]) {
+        let decoder = if prefix.starts_with(&[0x1f, 0x8b]) {
+            Decoder::Gzip(GzDecoder::new(input))
+        } else if prefix.starts_with(b"\xfd7zXZ\0") {
+            Decoder::Xz(xz::Xz::new(input)?)
+        } else {
             return Ok(None);
-        }
-        Ok(Some(Self::new(GzDecoder::new(input), total_bytes)))
+        };
+        Ok(Some(Self::new(decoder, total_bytes)))
     }
 
     pub(super) fn method(&self) -> CompressionMethod {
-        CompressionMethod::Gzip
+        match self.decoder {
+            Decoder::Gzip(_) => CompressionMethod::Gzip,
+            Decoder::Xz(_) => CompressionMethod::Xz,
+        }
     }
 
-    fn new(decoder: GzDecoder<BufReader<File>>, total_bytes: u64) -> Self {
+    fn new(decoder: Decoder, total_bytes: u64) -> Self {
         Self {
             decoder,
             buffer: vec![0; 64 * 1024].into_boxed_slice(),
@@ -66,7 +80,10 @@ impl Stream {
         // Read one byte past the limit to distinguish exact EOF from excess.
         let size = remaining.saturating_add(1).min(self.buffer.len() as u64) as usize;
         let block = &mut self.buffer[..size];
-        let n = self.decoder.read(block).map_err(gzip_error)?;
+        let n = match &mut self.decoder {
+            Decoder::Gzip(decoder) => decoder.read(block).map_err(gzip_error)?,
+            Decoder::Xz(decoder) => decoder.read(block)?,
+        };
         if n as u64 > remaining {
             return Err(ArchiveError::BudgetExceeded(format!(
                 "expanded TAR stream exceeds {} bytes",
@@ -99,12 +116,8 @@ impl Stream {
                 break;
             }
         }
-        if !self
-            .decoder
-            .get_mut()
-            .fill_buf()
-            .map_err(gzip_error)?
-            .is_empty()
+        if let Decoder::Gzip(decoder) = &mut self.decoder
+            && !decoder.get_mut().fill_buf().map_err(gzip_error)?.is_empty()
         {
             return Err(ArchiveError::CorruptArchive(
                 "unexpected data after gzip member".into(),

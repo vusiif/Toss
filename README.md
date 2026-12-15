@@ -17,7 +17,7 @@ may support fewer features.
 
 | Input | Default action |
 |---|---|
-| ZIP, 7z, RAR, TAR, TAR.GZ, TGZ | Extract beside the archive into a new directory |
+| ZIP, 7z, RAR, TAR, TAR.GZ, TGZ, TAR.XZ, TXZ | Extract beside the archive into a new directory |
 | Directory | Create a 7z archive |
 | JPEG, PNG, BMP, GIF | Open the native Windows image viewer |
 | MP4, MKV, WebM, AVI, MOV, MP3, FLAC, WAV | Attempt playback through Windows Media Foundation |
@@ -78,8 +78,9 @@ member names per archive. A successful listing does not certify individual
 files or extraction paths. To open a path literally named `list`, use
 `toss -- list`.
 
-Toss reads nonempty ustar, PAX and GNU archives as `.tar`, `.tar.gz` or `.tgz`.
-Use `toss list backup.tar` to inspect the members or `toss backup.tar`
+Toss reads nonempty ustar, PAX and GNU archives as `.tar`, `.tar.gz`, `.tgz`,
+`.tar.xz` or `.txz`. Use `toss list backup.tar.xz` to inspect the members
+or `toss backup.tar.xz`
 to extract them into `backup/`. Links appear as `other` and are skipped.
 On Windows, Toss interprets untagged TAR names as UTF-8. Archives using
 legacy local encodings may fail to open.
@@ -88,13 +89,17 @@ if it encounters a sparse map. Empty or legacy TAR files without a recognizable
 header are unsupported.
 
 For compressed TAR, listing and extraction verify the entire stream before
-publishing results. Toss accepts one gzip member containing
+publishing results. Toss accepts one gzip member or one XZ stream containing
 TAR. It rejects concatenated streams and unexpected trailing data.
 The expanded stream, including skipped entries and headers,
 is limited to the total output budget plus 128 MiB per pass. Listing uses the
 default 64 GiB budget. Up to 1 MiB of zero padding may follow the TAR end blocks.
 
-Gzip verification covers the CRC and original length.
+Gzip verification covers the CRC and original length. XZ verification covers
+the blocks, index and footer. XZ files must include a supported data check
+(CRC32, CRC64 or SHA-256). The XZ decoder has a 96 MiB memory limit, including
+its dictionary. This limit applies only to the decoder. XZ stream padding
+may contain up to 1 MiB of zeros in groups of four bytes.
 
 When passing multiple paths without an explicit command, Toss processes them in
 order and continues after an individual error. Per-file results and a final

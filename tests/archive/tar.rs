@@ -314,3 +314,115 @@ fn gzip_tar_keeps_path_and_declared_size_checks() {
     );
     assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
 }
+
+// Python lzma.compress(simple.tar) with the default single CRC64 block.
+const SIMPLE_XZ: &[u8] = include_bytes!("../corpus/archive/valid/simple.tar.xz");
+
+#[test]
+fn xz_tar_lists_and_extracts_under_the_base_name() {
+    for name in [
+        "report.v1.tar.xz",
+        "report.v1.TaR.XZ",
+        "report.v1.txz",
+        "report.v1.TXZ",
+        "report.v1.bin",
+    ] {
+        let scratch = Scratch::new("txz-name");
+        let path = scratch.path().join(name);
+        std::fs::write(&path, SIMPLE_XZ).unwrap();
+        let listing = toss(&[Path::new("list"), &path]);
+        assert!(listing.status.success(), "{name}: {}", stderr(&listing));
+        let rows = String::from_utf8(listing.stdout).unwrap();
+        assert_eq!(rows.lines().nth(1), Some("file\t6\t\"docs/note.txt\""));
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+        let output = if name.ends_with(".bin") {
+            toss(&[Path::new("extract"), &path])
+        } else {
+            toss(&[&path])
+        };
+        assert!(output.status.success(), "{name}: {}", stderr(&output));
+        assert_eq!(
+            std::fs::read(scratch.path().join("report.v1/docs/note.txt")).unwrap(),
+            b"hello\n"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), SIMPLE_XZ);
+    }
+}
+
+#[test]
+fn xz_tar_checks_the_block_index_and_footer_before_publishing() {
+    let scratch = Scratch::new("txz-invalid");
+    let path = scratch.path().join("invalid.tar.xz");
+    // The 12-byte index and 12-byte footer follow the block's CRC64.
+    let end = SIMPLE_XZ.len();
+    let flip = |offset: usize| {
+        let mut bytes = SIMPLE_XZ.to_vec();
+        bytes[end - offset] ^= 1;
+        bytes
+    };
+    for (label, bytes) in [
+        ("block CRC64", flip(25)),
+        ("index CRC32", flip(13)),
+        ("footer CRC32", flip(12)),
+        ("truncated", SIMPLE_XZ[..end - 1].to_vec()),
+        ("trailing garbage", [SIMPLE_XZ, b"junk"].concat()),
+        ("unaligned stream padding", [SIMPLE_XZ, &[0, 0]].concat()),
+        ("second XZ stream", SIMPLE_XZ.repeat(2)),
+    ] {
+        std::fs::write(&path, bytes).unwrap();
+        for verb in ["list", "extract"] {
+            let output = toss(&[Path::new(verb), &path]);
+            assert_eq!(
+                output.status.code(),
+                Some(6),
+                "{verb} {label}: {}",
+                stderr(&output)
+            );
+            assert!(output.stdout.is_empty(), "partial {verb} for {label}");
+            assert_eq!(
+                std::fs::read_dir(scratch.path()).unwrap().count(),
+                1,
+                "{verb}: {label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn xz_tar_accepts_aligned_padding_but_requires_a_payload_check() {
+    let scratch = Scratch::new("txz-check");
+    let unchecked = super::sample(scratch.path(), "limits/unchecked.tar.xz");
+    for verb in ["list", "extract"] {
+        let result = toss(&[Path::new(verb), &unchecked]);
+        assert_eq!(result.status.code(), Some(3), "{}", stderr(&result));
+        assert!(result.stdout.is_empty());
+    }
+    assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+    let path = scratch.path().join("padded.tar.xz");
+    std::fs::write(&path, [SIMPLE_XZ, &[0; 8]].concat()).unwrap();
+    let result = toss(&[&path]);
+    assert!(result.status.success(), "{}", stderr(&result));
+    assert_eq!(
+        std::fs::read(scratch.path().join("padded/docs/note.txt")).unwrap(),
+        b"hello\n"
+    );
+}
+
+#[test]
+fn xz_tar_rejects_an_oversized_dictionary_even_for_a_tiny_payload() {
+    // Same bytes as simple.tar.xz except LZMA2 property 30 (128 MiB)
+    // at offset 16 and the recomputed block header CRC32 at 20..24.
+    let scratch = Scratch::new("txz-memory");
+    let path = super::sample(scratch.path(), "limits/dictionary-128m.tar.xz");
+    for verb in ["list", "extract"] {
+        let output = toss(&[Path::new(verb), &path]);
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("memory"),
+            "{verb}: {}",
+            stderr(&output)
+        );
+        assert!(output.stdout.is_empty());
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+    }
+}

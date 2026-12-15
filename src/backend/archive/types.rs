@@ -48,6 +48,7 @@ pub enum CompressionMethod {
     Store,
     Deflate,
     Gzip,
+    Xz,
     Lzma,
     Lzma2,
     Unknown,

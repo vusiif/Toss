@@ -168,7 +168,7 @@ fn probe(path: &Path, hint: Option<Kind>) -> Option<Kind> {
 /// Recognize only the compound suffix. Keep the original, possibly non-UTF-8 stem.
 pub(crate) fn compressed_tar_stem(path: &Path) -> Option<&std::ffi::OsStr> {
     let ext = path.extension()?;
-    if !ext.eq_ignore_ascii_case("gz") {
+    if !ext.eq_ignore_ascii_case("gz") && !ext.eq_ignore_ascii_case("xz") {
         return None;
     }
     let inner = Path::new(path.file_stem()?);
@@ -185,9 +185,9 @@ fn kind_from_extension(path: &Path) -> Option<Kind> {
     let extension = path.extension()?.to_str()?;
 
     match extension.to_ascii_lowercase().as_str() {
-        // The reader checks TAR headers. A standalone .gz is not a TAR hint.
-        "zip" | "7z" | "rar" | "tar" | "tgz" => Some(Kind::Archive),
-        "gz" if compressed_tar_stem(path).is_some() => Some(Kind::Archive),
+        // The reader checks TAR headers. A standalone .gz or .xz is not a TAR hint.
+        "zip" | "7z" | "rar" | "tar" | "tgz" | "txz" => Some(Kind::Archive),
+        "gz" | "xz" if compressed_tar_stem(path).is_some() => Some(Kind::Archive),
         // v0.1 images (§18.3)
         "jpg" | "jpeg" | "png" | "bmp" | "gif" => Some(Kind::Image),
         // v0.1 media (§18.4)
@@ -310,6 +310,8 @@ mod tests {
             ("a.rar", Kind::Archive),
             ("a.TAR", Kind::Archive),
             ("a.TgZ", Kind::Archive),
+            ("a.TXZ", Kind::Archive),
+            ("a.Tar.Xz", Kind::Archive),
             ("a.Tar.GZ", Kind::Archive),
             ("a.jpg", Kind::Image),
             ("a.jpeg", Kind::Image),

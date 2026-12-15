@@ -10,28 +10,36 @@ fn compressed_tar_validates_the_trailer_even_when_preflight_stops_early() {
         .write_all(&std::fs::read(corpus.join("simple.tar")).unwrap())
         .unwrap();
     encoder.write_all(&vec![0; 128 * 1024]).unwrap();
-    let mut bytes = encoder.finish().unwrap();
-    let scratch = tempfile::tempdir().unwrap();
-    let path = scratch.path().join("truncated.bin");
-    let output = scratch.path().join("staging");
-    std::fs::create_dir(&output).unwrap();
-    bytes.pop();
-    std::fs::write(&path, bytes).unwrap();
-    let probe = Reader::probe(&path).unwrap();
-    assert_eq!(probe.format, ArchiveFormat::Tar);
-    assert_eq!(probe.compression, CompressionMethod::Gzip);
-    let limits = ExtractionLimits::default();
-    let summary = Reader::summary_with_timeout(&path, limits, std::time::Duration::ZERO).unwrap();
-    assert!(summary.incomplete);
-    let result = Reader::extract(&ExtractRequest {
-        input: ArchiveInput::single(path),
-        output_root: output,
-        limits,
-    });
-    assert!(
-        matches!(result, Err(ArchiveError::CorruptArchive(_))),
-        "{result:?}"
-    );
+    // multiblock.tar.xz is simple.tar padded to 192 KiB in three 64 KiB
+    // blocks. Its last two blocks are beyond the end of TAR.
+    let xz = std::fs::read(corpus.join("multiblock.tar.xz")).unwrap();
+    for (compression, mut bytes) in [
+        (CompressionMethod::Gzip, encoder.finish().unwrap()),
+        (CompressionMethod::Xz, xz),
+    ] {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("truncated.bin");
+        let output = scratch.path().join("staging");
+        std::fs::create_dir(&output).unwrap();
+        bytes.pop();
+        std::fs::write(&path, bytes).unwrap();
+        let probe = Reader::probe(&path).unwrap();
+        assert_eq!(probe.format, ArchiveFormat::Tar);
+        assert_eq!(probe.compression, compression);
+        let limits = ExtractionLimits::default();
+        let summary =
+            Reader::summary_with_timeout(&path, limits, std::time::Duration::ZERO).unwrap();
+        assert!(summary.incomplete);
+        let result = Reader::extract(&ExtractRequest {
+            input: ArchiveInput::single(path),
+            output_root: output,
+            limits,
+        });
+        assert!(
+            matches!(result, Err(ArchiveError::CorruptArchive(_))),
+            "{result:?}"
+        );
+    }
 }
 
 #[test]
@@ -88,6 +96,7 @@ fn every_registered_format_enforces_actual_bytes_without_preflight() {
         "simple.zip",
         "simple.7z",
         "simple.tar",
+        "simple.tar.xz",
         "simple-rar4.rar",
         "simple-rar5.rar",
     ] {
