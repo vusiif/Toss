@@ -183,6 +183,31 @@ fn preroll_keeps_only_the_picture_covering_the_target() {
 }
 
 #[test]
+fn catch_up_draws_once_per_tick_and_keeps_the_last_frame_at_eof() {
+    let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
+    let mut shown = Vec::new();
+    state.clock.seek_to(units(3_500_000));
+    assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
+    assert_eq!(shown, [3_000_000]);
+    assert!(state.pending_valid);
+    assert_eq!(state.pending.pts_100ns, 4_000_000);
+    assert!(!playback::service_tick(&mut state, |_| panic!(
+        "early frame"
+    )));
+
+    state.clock.seek_to(units(9_500_000));
+    assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
+    assert_eq!(shown, [3_000_000, 7_000_000]);
+    assert!(!state.exhausted);
+    assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
+    assert_eq!(shown, [3_000_000, 7_000_000, 9_000_000]);
+    assert!(state.exhausted);
+    assert!(!playback::service_tick(&mut state, |_| panic!("redraw")));
+    state.clock.seek_to(units(10_000_000));
+    assert!(playback::service_tick(&mut state, |_| panic!("redraw")));
+}
+
+#[test]
 fn repeated_seek_keeps_each_ticks_progress_while_paused() {
     let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
     state.clock.paused = true;
@@ -191,14 +216,14 @@ fn repeated_seek_keeps_each_ticks_progress_while_paused() {
     // Eight preroll pictures at 10 fps consume two full ticks.
     for _ in 0..2 {
         request_seek(&mut state, 8_500_000);
-        assert!(!playback::service_seek(&mut state, |s| shown.push(s.visible.pts_100ns)));
+        assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
         assert!(shown.is_empty());
         assert_eq!(state.visible.pixels(), first);
         assert!(!state.pending_valid);
         assert!(state.seeking.as_ref().unwrap().started);
     }
     request_seek(&mut state, 8_500_000);
-    assert!(!playback::service_seek(&mut state, |s| shown.push(s.visible.pts_100ns)));
+    assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
     assert_eq!(shown, [8_000_000]);
     assert_eq!(state.clock.media, units(8_500_000));
     assert!(state.clock.paused);
@@ -209,17 +234,17 @@ fn repeated_seek_keeps_each_ticks_progress_while_paused() {
 fn a_different_target_replaces_preroll_and_eof_keeps_the_visible_picture() {
     let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
     request_seek(&mut state, 8_500_000);
-    assert!(!playback::service_seek(&mut state, |_| panic!(
+    assert!(!playback::service_tick(&mut state, |_| panic!(
         "still in preroll"
     )));
     request_seek(&mut state, 1_500_000);
-    assert!(!playback::service_seek(&mut state, |_| {}));
+    assert!(!playback::service_tick(&mut state, |_| {}));
     assert_eq!(state.visible.pts_100ns, 1_000_000);
     assert!(state.seeking.is_none());
     let displayed = state.visible.pixels().to_vec();
     request_seek(&mut state, i64::MAX);
     assert_eq!(state.seeking.as_ref().unwrap().target, state.duration);
-    assert!(!playback::service_seek(&mut state, |_| panic!("EOF")));
+    assert!(!playback::service_tick(&mut state, |_| panic!("EOF")));
     assert!(state.exhausted);
     assert!(state.seeking.is_none());
     assert_eq!(state.visible.pixels(), displayed);

@@ -28,18 +28,21 @@ pub(super) fn decode_pending(state: &mut SoftwareState) -> Result<bool, TossErro
     Ok(state.pending_valid)
 }
 
-/// Advance the clock, service any seek, then show every due picture within a
-/// budget. Returns `true` when the window should close.
+/// Advance the clock and display the latest due picture within the budget.
+/// Returns `true` when the window should close.
 pub(super) fn on_tick(state: &mut SoftwareState, window: HWND) -> bool {
     let now = Instant::now();
     let elapsed = now.duration_since(state.last_tick);
     state.last_tick = now;
     state.clock.advance(elapsed);
+    service_tick(state, |state| present(state, window))
+}
 
+pub(super) fn service_tick(state: &mut SoftwareState, show: impl FnOnce(&SoftwareState)) -> bool {
     // A pending seek is serviced first, and even while paused, so the sought
     // picture appears without resuming and Esc stays responsive throughout.
     if state.seeking.is_some() {
-        return service_seek(state, |state| present(state, window));
+        return service_seek(state, show);
     }
 
     if state.exhausted {
@@ -74,10 +77,14 @@ pub(super) fn on_tick(state: &mut SoftwareState, window: HWND) -> bool {
             break;
         }
         promote(state);
-        present(state, window);
         budget -= 1;
     }
 
+    // A late tick can promote several pictures. Only the last one needs
+    // a GDI stretch, including when decoding reached EOF in this tick.
+    if budget < MAX_FRAMES_PER_TICK {
+        show(state);
+    }
     false
 }
 
@@ -86,7 +93,7 @@ pub(super) fn on_tick(state: &mut SoftwareState, window: HWND) -> bool {
 /// The key handler never decodes: it records the target and returns, and this
 /// runs a few preroll pictures per tick until a picture covering or following
 /// the target is shown. A long GOP therefore never blocks the queue.
-pub(super) fn service_seek(state: &mut SoftwareState, show: impl FnOnce(&SoftwareState)) -> bool {
+fn service_seek(state: &mut SoftwareState, show: impl FnOnce(&SoftwareState)) -> bool {
     let (target, started) = match &state.seeking {
         Some(seek) => (seek.target, seek.started),
         None => return false,
