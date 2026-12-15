@@ -47,6 +47,7 @@ pub fn search_document_with_status(document: &Document, query: &str) -> SearchOu
         }
     };
     let mut retained = 0usize;
+    let mut scratch = String::new();
     for (element_index, element) in document.elements.iter().enumerate() {
         let mut part_index = 0;
         let mut append = |text: &str| {
@@ -80,18 +81,10 @@ pub fn search_document_with_status(document: &Document, query: &str) -> SearchOu
             DocumentElement::Heading { text, .. } | DocumentElement::CodeBlock { text } => {
                 append(text)
             }
-            DocumentElement::Paragraph { runs } => {
-                append(&runs.iter().map(|r| r.text.as_str()).collect::<String>())
-            }
-            DocumentElement::List { items, .. } => items.iter().all(|item| {
-                append(
-                    &item
-                        .runs
-                        .iter()
-                        .map(|r| r.text.as_str())
-                        .collect::<String>(),
-                )
-            }),
+            DocumentElement::Paragraph { runs } => append(run_text(runs, &mut scratch)),
+            DocumentElement::List { items, .. } => items
+                .iter()
+                .all(|item| append(run_text(&item.runs, &mut scratch))),
             DocumentElement::Table { table } => {
                 (!table.metadata.has_headers
                     || table.headers.iter().all(|cell| append(&cell.content)))
@@ -111,6 +104,20 @@ pub fn search_document_with_status(document: &Document, query: &str) -> SearchOu
         }
     }
     outcome
+}
+
+// A match may span formatting boundaries. Only multi-run elements need
+// contiguous scratch storage. Retained hits own their text through Arc.
+fn run_text<'a>(runs: &'a [FormattedRun], scratch: &'a mut String) -> &'a str {
+    match runs {
+        [] => "",
+        [run] => &run.text,
+        runs => {
+            scratch.clear();
+            scratch.extend(runs.iter().map(|run| run.text.as_str()));
+            scratch
+        }
+    }
 }
 
 pub fn generate_outline(document: &Document) -> Vec<OutlineItem> {

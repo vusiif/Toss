@@ -854,6 +854,45 @@ mod search_reliability {
         assert_eq!(&hit.text[hit.start_pos..hit.end_pos], "中文🙂");
     }
     #[test]
+    fn reused_search_buffer_keeps_prior_hits_and_empty_list_positions() {
+        let run = |text: &str| FormattedRun {
+            text: text.to_owned(),
+            formatting: TextFormatting::default(),
+        };
+        let doc = document(vec![
+            DocumentElement::Paragraph {
+                runs: vec![run("É er"), run("ror repeated")],
+            },
+            DocumentElement::List {
+                items: vec![
+                    ListItem {
+                        runs: vec![],
+                        level: 0,
+                    },
+                    ListItem {
+                        runs: vec![run("ER"), run("ROR")],
+                        level: 0,
+                    },
+                    ListItem {
+                        runs: vec![run("single error")],
+                        level: 0,
+                    },
+                ],
+                ordered: false,
+            },
+            DocumentElement::Paragraph {
+                runs: vec![run("no"), run(" match")],
+            },
+        ]);
+        let hits = search_document(&doc, "error");
+        assert_eq!(hits.len(), 3);
+        assert_eq!(&*hits[0].text, "É error repeated");
+        assert_eq!((hits[0].start_pos, hits[0].end_pos), (3, 8));
+        assert_eq!((hits[1].part_index, &*hits[1].text), (1, "ERROR"));
+        assert_eq!((hits[2].part_index, &*hits[2].text), (2, "single error"));
+    }
+
+    #[test]
     fn all_matches_include_run_boundaries_lists_and_table_cells() {
         let mut doc = document(vec![paragraph("ER")]);
         if let DocumentElement::Paragraph { runs } = &mut doc.elements[0] {
