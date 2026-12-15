@@ -4,9 +4,9 @@ use std::time::Instant;
 
 use windows::Win32::Foundation::HWND;
 
+use super::super::libav::DecodeStep;
 use super::{
-    MAX_FRAMES_PER_TICK, MAX_PREROLL_PER_TICK, PendingSeek, SoftwareState, due, frame_before,
-    present, units,
+    MAX_FRAMES_PER_TICK, MAX_PREROLL_PER_TICK, PendingSeek, SoftwareState, due, present, units,
 };
 use crate::core::error::TossError;
 
@@ -84,7 +84,7 @@ pub(super) fn on_tick(state: &mut SoftwareState, window: HWND) -> bool {
 /// Do a bounded slice of a pending seek. Returns `true` only on a fatal error.
 ///
 /// The key handler never decodes: it records the target and returns, and this
-/// runs a few preroll pictures per tick until the first picture at or after
+/// runs a few preroll pictures per tick until a picture covering or following
 /// the target is shown. A long GOP therefore never blocks the queue.
 fn service_seek(state: &mut SoftwareState, window: HWND) -> bool {
     let (target, started) = match &state.seeking {
@@ -106,12 +106,13 @@ fn service_seek(state: &mut SoftwareState, window: HWND) -> bool {
     let mut budget = MAX_PREROLL_PER_TICK;
     while budget > 0 {
         budget -= 1;
-        match decode_pending(state) {
-            Ok(true) => {}
-            Ok(false) => {
+        state.pending_valid = false;
+        match state.reader.decode_step(&mut state.pending, target) {
+            Ok(DecodeStep::Preroll) => continue,
+            Ok(DecodeStep::Ready) => {}
+            Ok(DecodeStep::End) => {
                 // Landed past the end: quiet EOF. Leave the last visible
                 // picture on screen and let the exhausted rule close us.
-                state.pending_valid = false;
                 state.exhausted = true;
                 state.clock.seek_to(units(target));
                 state.seeking = None;
@@ -124,10 +125,6 @@ fn service_seek(state: &mut SoftwareState, window: HWND) -> bool {
             }
         }
         let pts = state.pending.pts_100ns;
-        let dur = state.pending.duration_100ns.max(0);
-        if frame_before(pts, dur, target) {
-            continue; // preroll: decoded only to reach the target
-        }
         promote(state);
         state.exhausted = false;
         state.clock.seek_to(units(target.max(pts)));

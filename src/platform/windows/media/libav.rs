@@ -68,6 +68,7 @@ unsafe extern "C" {
         out: *mut ShimFrame,
         bgra: *mut *const u8,
         storage: *mut *mut c_void,
+        target_100ns: i64,
     ) -> i32;
     fn toss_hevc_free_buffer(storage: *mut c_void);
     fn toss_hevc_duration(session: *const c_void) -> i64;
@@ -141,6 +142,14 @@ impl Drop for BgraFrame {
     }
 }
 
+/// One decoder step. Only Ready exposes new pixels in the output slot.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DecodeStep {
+    End,
+    Preroll,
+    Ready,
+}
+
 /// A local HEVC file opened for software decoding.
 ///
 /// RAII, one level: `open` owns the shim session, `Drop` closes it, and
@@ -192,15 +201,38 @@ impl HevcReader {
         &mut self,
         slot: &'a mut BgraFrame,
     ) -> Result<Option<&'a BgraFrame>, TossError> {
+        match self.decode_step(slot, 0)? {
+            DecodeStep::End => Ok(None),
+            DecodeStep::Ready => Ok(Some(slot)),
+            DecodeStep::Preroll => Err(TossError::other("unexpected preroll during playback")),
+        }
+    }
+
+    /// Decode at most one picture. Discarded preroll counts against the
+    /// window's work budget but needs no colour conversion or allocation.
+    pub(super) fn decode_step(
+        &mut self,
+        slot: &mut BgraFrame,
+        target_100ns: i64,
+    ) -> Result<DecodeStep, TossError> {
         let mut raw = ShimFrame::default();
         let mut bgra: *const u8 = std::ptr::null();
         slot.len = 0;
         // SAFETY: the reader and slot are exclusively borrowed. The shim can
         // replace the slot's handle even on error, but never retains the slot.
-        let code = unsafe { toss_hevc_next(self.session, &mut raw, &mut bgra, &mut slot.storage) };
+        let code = unsafe {
+            toss_hevc_next(
+                self.session,
+                &mut raw,
+                &mut bgra,
+                &mut slot.storage,
+                target_100ns,
+            )
+        };
 
         match code {
-            0 => Ok(None),
+            0 => Ok(DecodeStep::End),
+            2 => Ok(DecodeStep::Preroll),
             1 => {
                 // Validate the shim's shape before trusting a pointer and a
                 // length: a negative dimension or a buffer that does not cover
@@ -245,7 +277,7 @@ impl HevcReader {
                 slot.duration_100ns = raw.duration_100ns.max(0);
                 slot.data = bgra;
                 slot.len = len;
-                Ok(Some(slot))
+                Ok(DecodeStep::Ready)
             }
             other => Err(from_shim(other, &self.path)),
         }
@@ -607,6 +639,18 @@ mod tests {
             previous < duration,
             "the last frame must start before the file ends ({previous} vs {duration})"
         );
+    }
+
+    #[test]
+    fn seek_preroll_leaves_an_empty_bgra_slot_unallocated() {
+        let mut reader = HevcReader::open(Path::new(MAIN10_MKV)).unwrap();
+        let mut slot = BgraFrame::default();
+        reader.seek(5_000_000).unwrap();
+        assert_eq!(
+            reader.decode_step(&mut slot, 5_000_000).unwrap(),
+            DecodeStep::Preroll
+        );
+        assert!(slot.storage.is_null());
     }
 
     #[test]

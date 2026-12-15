@@ -1,7 +1,7 @@
 use super::*;
 
 /// A headless model of the window's promotion rule, built from the very
-/// same `Clock`, `due` and `frame_before` the window uses. It exists so
+/// same `Clock` and `due` the window uses. It exists so
 /// the pacing, pause and lookahead behaviour is proved without Win32.
 struct Model {
     clock: Clock,
@@ -125,6 +125,49 @@ fn the_lookahead_is_not_shown_before_its_pts_and_pause_freezes_it() {
     model.clock.paused = false;
     model.tick(Duration::from_millis(100));
     assert_eq!(model.displayed, vec![0, 1_000_000, 2_000_000]);
+}
+
+/// Reference predicate for the fully converted frames used to check the shim.
+fn frame_before(pts: i64, dur: i64, target: i64) -> bool {
+    pts < target && pts.saturating_add(dur.max(0)) <= target
+}
+
+#[test]
+fn preroll_preserves_the_landing_and_following_frames() {
+    use super::super::libav::DecodeStep;
+    let path = Path::new("tests/corpus/media/hevc.mkv");
+    let mut full = HevcReader::open(path).unwrap();
+    let mut fast = HevcReader::open(path).unwrap();
+    let mut expected = BgraFrame::default();
+    let mut actual = BgraFrame::default();
+    let mut discarded = 0;
+    for target in [5_000_000, 2_123_456, 7_000_000, 0] {
+        full.seek(target).unwrap();
+        fast.seek(target).unwrap();
+        loop {
+            let frame = full.next_frame(&mut expected).unwrap().unwrap();
+            let step = fast.decode_step(&mut actual, target).unwrap();
+            if frame_before(frame.pts_100ns, frame.duration_100ns, target) {
+                assert_eq!(step, DecodeStep::Preroll);
+                assert!(actual.pixels().is_empty());
+                discarded += 1;
+                continue;
+            }
+            assert_eq!(step, DecodeStep::Ready);
+            assert_eq!(actual.pts_100ns, frame.pts_100ns);
+            assert_eq!(actual.duration_100ns, frame.duration_100ns);
+            assert_eq!(actual.index, frame.index);
+            assert_eq!(actual.pixels(), frame.pixels());
+            break;
+        }
+        let frame = full.next_frame(&mut expected).unwrap().unwrap();
+        let next = fast.next_frame(&mut actual).unwrap().unwrap();
+        assert_eq!(next.pts_100ns, frame.pts_100ns);
+        assert_eq!(next.duration_100ns, frame.duration_100ns);
+        assert_eq!(next.index, frame.index);
+        assert_eq!(next.pixels(), frame.pixels());
+    }
+    assert!(discarded > 0);
 }
 
 #[test]

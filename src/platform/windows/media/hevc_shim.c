@@ -72,7 +72,7 @@ typedef struct TossHevcFrame {
     int stride;      /* bytes per row: width * 4 (BGRA8) */
     int bytes;       /* stride * height */
     int src_pix_fmt; /* AVPixelFormat the decoder produced */
-    long index;      /* 0-based count of frames handed out before this one */
+    long index;      /* 0-based decoded picture index, including preroll */
     /* Presentation time of this picture, and how long it holds, both in
      * 100-ns units (the units D2's seek step and MF's clock already speak).
      * - pts is AV_NOPTS-resolved: a source with no timestamp advances by the
@@ -95,7 +95,7 @@ typedef struct TossHevc {
     int bytes;
     int src_pix_fmt;
     int vidx;        /* index of the video stream the decoder was opened on */
-    long produced;   /* frames handed out so far */
+    long produced;   /* decoded pictures, including preroll */
     int finished;    /* terminal: flush exhausted or a fatal read/convert error */
     int have_packet; /* a read packet sits in `pkt`, not yet accepted by the decoder */
     int flush_sent;  /* the NULL flush marker has been sent: drain only */
@@ -157,10 +157,7 @@ void toss_hevc_free_buffer(void *storage)
 /* Each slot may still have an older shape after a resolution change. */
 static int ensure_buffer(void **storage, int width, int height)
 {
-    int check = toss_hevc_check_frame(width, height);
-    if (check < 0) {
-        return check;
-    }
+    /* Dimensions were validated immediately after avcodec_receive_frame. */
     AVFrame *current = *storage;
     if (current && current->width == width && current->height == height) {
         return 0;
@@ -247,11 +244,8 @@ static void publish(TossHevc *h, TossHevcFrame *out)
     out->bytes = h->bytes;
     out->src_pix_fmt = h->src_pix_fmt;
     out->index = h->produced;
-    out->pts_100ns = frame_pts_100ns(h);
-    out->duration_100ns = frame_duration_100ns(h);
-    h->last_pts = out->pts_100ns;
-    h->last_dur = out->duration_100ns;
-    h->produced++;
+    out->pts_100ns = h->last_pts;
+    out->duration_100ns = h->last_dur;
 }
 
 /* Stream discovery can itself open temporary decoders. Supply their pixel
@@ -442,8 +436,11 @@ static int midstream_error(TossHevc *h, int error)
     return TOSS_HEVC_E_DATA;
 }
 
+/* One picture per call, including preroll, to preserve the timer budget.
+ * 0 = EOF, 1 = published BGRA, 2 = decoded but wholly before target.
+ * A zero target requests ordinary playback. */
 int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra,
-                   void **storage)
+                   void **storage, long long target_100ns)
 {
     if (h->finished) {
         return 0;
@@ -523,13 +520,28 @@ int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra,
             return TOSS_HEVC_E_INTERNAL;
         }
 
-        int code = publish_frame(h, out, bgra, storage);
+        /* A skipped picture still counts for limits, missing timestamps
+         * and frame numbering. Never touch either BGRA slot for it. */
+        int code = toss_hevc_check_frame(h->frame->width, h->frame->height);
+        if (code < 0) {
+            av_frame_unref(h->frame);
+            h->finished = 1;
+            return code;
+        }
+        h->last_pts = frame_pts_100ns(h);
+        h->last_dur = frame_duration_100ns(h);
+        int skip = h->last_pts < target_100ns &&
+                   av_sat_add64(h->last_pts, h->last_dur) <= target_100ns;
+        if (!skip) {
+            code = publish_frame(h, out, bgra, storage);
+        }
         av_frame_unref(h->frame);
         if (code != 0) {
             h->finished = 1;
             return code;
         }
-        return 1;
+        h->produced++;
+        return skip ? 2 : 1;
     }
 }
 

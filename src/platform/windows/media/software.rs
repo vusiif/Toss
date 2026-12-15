@@ -133,13 +133,6 @@ fn due(media: Duration, pts_100ns: i64) -> bool {
     media >= units(pts_100ns)
 }
 
-/// Whether a decoded picture lies wholly before `target` — the preroll a seek
-/// discards. The picture covering the target (or the first one after it) is
-/// kept, which is what keeps a Right-arrow from flashing seconds-old frames.
-fn frame_before(pts: i64, dur: i64, target: i64) -> bool {
-    pts < target && pts.saturating_add(dur.max(0)) <= target
-}
-
 /// A seek the timer is still working through. `started` records that
 /// `av_seek_frame` has run, so the key handler never blocks on it.
 struct PendingSeek {
