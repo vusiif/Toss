@@ -153,6 +153,7 @@ fn route(
         // (§4.2), so it goes straight to the handler that performs it.
         Some(Verb::Extract) => crate::handlers::archive::extract(input.path()),
         Some(Verb::List) => crate::handlers::archive::list(input.path()),
+        Some(Verb::Test) => crate::handlers::archive::verify(input.path()),
 
         // `toss pack folder/` — same, and the handler is the one that says
         // whether the input is something a directory packer can use (§4.2).
@@ -358,14 +359,16 @@ mod tests {
 
     #[cfg(not(feature = "archive"))]
     #[test]
-    fn a_build_without_archive_refuses_list_without_falling_back_to_info() {
-        let err = run(Command::Explicit {
-            verb: Verb::List,
-            args: vec![manifest("Cargo.toml")],
-        })
-        .unwrap_err();
-        assert_eq!(err.exit_code(), ExitCode::UnsupportedFormat);
-        assert!(err.to_string().contains("listing"));
+    fn a_build_without_archive_refuses_read_only_verbs_without_falling_back_to_info() {
+        for (verb, action) in [(Verb::List, "listing"), (Verb::Test, "verification")] {
+            let err = run(Command::Explicit {
+                verb,
+                args: vec![manifest("Cargo.toml")],
+            })
+            .unwrap_err();
+            assert_eq!(err.exit_code(), ExitCode::UnsupportedFormat);
+            assert!(err.to_string().contains(action));
+        }
     }
 
     #[cfg(not(feature = "hash"))]

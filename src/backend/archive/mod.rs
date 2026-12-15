@@ -41,6 +41,9 @@ pub trait ArchiveBackend {
     /// a safer, read-only surface first (§45 step 5).
     fn list(&self, input: &ArchiveInput) -> Result<Vec<ArchiveEntry>, ArchiveError>;
 
+    /// Read all payloads without extracting. Return the member count on success.
+    fn verify(&self, input: &ArchiveInput) -> Result<u64, ArchiveError>;
+
     fn summary(
         &self,
         _input: &ArchiveInput,
@@ -197,6 +200,10 @@ mod tests {
         }
 
         fn list(&self, _input: &ArchiveInput) -> Result<Vec<ArchiveEntry>, ArchiveError> {
+            Err(ArchiveError::UnsupportedFormat)
+        }
+
+        fn verify(&self, _input: &ArchiveInput) -> Result<u64, ArchiveError> {
             Err(ArchiveError::UnsupportedFormat)
         }
 

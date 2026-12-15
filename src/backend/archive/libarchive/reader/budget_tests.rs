@@ -2,6 +2,37 @@ use super::*;
 use crate::backend::archive::{ArchiveInput, ExtractRequest, budget::ExtractionLimits};
 
 #[test]
+fn verification_enforces_member_and_payload_limits() {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/archive/valid");
+    let path = corpus.join("simple.tar");
+    let limits = ExtractionLimits {
+        entries: 1,
+        total_bytes: 6,
+        file_bytes: 6,
+    };
+    assert_eq!(Reader::verify(&path, limits).unwrap(), 1);
+    for smaller in [
+        ExtractionLimits {
+            entries: 0,
+            ..limits
+        },
+        ExtractionLimits {
+            file_bytes: 5,
+            ..limits
+        },
+        ExtractionLimits {
+            total_bytes: 5,
+            ..limits
+        },
+    ] {
+        assert!(matches!(
+            Reader::verify(&path, smaller),
+            Err(ArchiveError::BudgetExceeded(_))
+        ));
+    }
+}
+
+#[test]
 fn compressed_tar_validates_the_trailer_even_when_preflight_stops_early() {
     use crate::backend::archive::types::CompressionMethod;
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());

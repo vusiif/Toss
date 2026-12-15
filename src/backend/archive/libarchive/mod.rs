@@ -55,6 +55,10 @@ impl ArchiveBackend for LibarchiveBackend {
         Reader::list(input.primary())
     }
 
+    fn verify(&self, input: &ArchiveInput) -> Result<u64, ArchiveError> {
+        Reader::verify(input.primary(), super::budget::ExtractionLimits::default())
+    }
+
     fn summary(
         &self,
         input: &ArchiveInput,

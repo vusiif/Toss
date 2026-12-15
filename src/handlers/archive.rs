@@ -59,6 +59,42 @@ pub fn list(path: &Path) -> Result<(), TossError> {
     }
 }
 
+/// Report success only after the final member and compression trailer.
+pub fn verify(path: &Path) -> Result<(), TossError> {
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = path;
+        Err(TossError::not_implemented("archive verification"))
+    }
+    #[cfg(feature = "archive")]
+    {
+        use std::io::Write;
+
+        if !crate::core::input::metadata(path)?.is_file() {
+            return Err(TossError::invalid_arguments(
+                "test requires an archive file",
+            ));
+        }
+        let router = archive::router();
+        let backend = router
+            .select(ArchiveFormat::Unknown, false)
+            .ok_or_else(|| TossError::not_implemented("archive verification"))?;
+        let count = backend
+            .verify(&ArchiveInput::single(path))
+            .map_err(|err| match err {
+                archive::ArchiveError::BudgetExceeded(context) => {
+                    TossError::other(format!("archive verification limit exceeded: {context}"))
+                }
+                archive::ArchiveError::SparseTarMember => {
+                    TossError::not_implemented("verifying sparse TAR members")
+                }
+                other => super::translate(other, path),
+            })?;
+        writeln!(std::io::stdout().lock(), "Tested {path:?}: {count} entries")
+            .map_err(TossError::Io)
+    }
+}
+
 /// Extract `archive` beside itself: `foo.7z` becomes `foo/` (§21).
 pub fn extract(archive: &Path) -> Result<(), TossError> {
     extract_with_options(archive, crate::cli::ExtractOptions::default())

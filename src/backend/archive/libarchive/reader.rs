@@ -214,7 +214,7 @@ impl Reader {
         }
     }
 
-    /// All four read paths must make the same admission decision, including
+    /// All read paths must make the same admission decision, including
     /// when the very first header is an end marker.
     fn next_header(
         &mut self,
@@ -297,6 +297,33 @@ impl Reader {
         }
 
         Ok(entries)
+    }
+
+    /// Walk the same decoder as extraction without resolving any member path.
+    /// Drain even non-regular entries, since a PAX hard link can carry data.
+    pub fn verify(path: &Path, limits: ExtractionLimits) -> Result<u64, ArchiveError> {
+        use super::super::budget::{ArchiveSummary, ExtractionBudget};
+
+        let mut reader = Self::from_path(path, limits.total_bytes)?;
+        let mut summary = ArchiveSummary::default();
+        let mut budget = ExtractionBudget::new(limits);
+        let mut buffer = vec![0_u8; 64 * 1024];
+        while let Some(entry) = reader.next_header("test")? {
+            reader.check_extractable(entry)?;
+            // SAFETY: the current header belongs to the live reader.
+            if unsafe { raw::archive_entry_is_encrypted(entry) } != 0 {
+                return Err(ArchiveError::UnsupportedFormat);
+            }
+            let (_, regular) = entry_kind(entry);
+            let size = entry_size(entry);
+            summary.add(regular, size, limits)?;
+            budget.member()?;
+            let read = reader.stream_member("test", &mut budget, &mut buffer, |_| Ok(()))?;
+            if regular && size.is_some_and(|expected| expected != read) {
+                return Err(ArchiveError::CorruptArchive("member size mismatch".into()));
+            }
+        }
+        Ok(summary.entries)
     }
 
     /// What the reader has settled on so far.
@@ -448,7 +475,10 @@ impl Reader {
                     }
                 })?;
                 let written =
-                    reader.write_member(&mut file, &destination, &mut budget, &mut buffer)?;
+                    reader.stream_member("extract", &mut budget, &mut buffer, |data| {
+                        file.write_all(data)
+                            .map_err(|err| reader.io_failure(&destination, err))
+                    })?;
                 if info.size != Some(written) && reader.describe().format == ArchiveFormat::Tar {
                     return Err(ArchiveError::CorruptArchive(
                         "TAR member size mismatch".into(),
@@ -477,13 +507,13 @@ impl Reader {
         Ok(())
     }
 
-    /// Write one regular member, returning the bytes it produced.
-    fn write_member(
+    /// Charge each decoded chunk before passing it to the consumer.
+    fn stream_member(
         &self,
-        file: &mut std::fs::File,
-        destination: &Path,
+        operation: &str,
         budget: &mut super::super::budget::ExtractionBudget,
         buffer: &mut [u8],
+        mut consume: impl FnMut(&[u8]) -> Result<(), ArchiveError>,
     ) -> Result<u64, ArchiveError> {
         let mut written = 0_u64;
 
@@ -502,7 +532,7 @@ impl Reader {
                 // On failure libarchive returns one of its small ARCHIVE_*
                 // codes here rather than a byte count, so narrowing to c_int
                 // cannot lose anything.
-                return Err(self.read_failure(read as std::os::raw::c_int, "extract"));
+                return Err(self.read_failure(read as std::os::raw::c_int, operation));
             }
             if read == 0 {
                 break;
@@ -510,8 +540,7 @@ impl Reader {
 
             let count = read as usize;
             budget.output(count as u64)?;
-            file.write_all(&buffer[..count])
-                .map_err(|err| self.io_failure(destination, err))?;
+            consume(&buffer[..count])?;
             written += read as u64;
         }
 

@@ -75,6 +75,44 @@ fn stderr(output: &Output) -> String {
 }
 
 #[test]
+fn test_reads_payloads_without_creating_output_or_following_paths() {
+    for name in [
+        "valid/simple.zip",
+        "valid/simple.7z",
+        "valid/simple-rar4.rar",
+        "valid/simple-rar5.rar",
+        "valid/simple.tar",
+        "valid/simple.tar.xz",
+        "valid/multiblock.tar.xz",
+        "security/traversal.zip",
+        "security/symlink.zip",
+    ] {
+        let scratch = Scratch::new("verify");
+        let path = sample(scratch.path(), name);
+        let bytes = std::fs::read(&path).unwrap();
+        let output = toss(&[Path::new("test"), &path]);
+        assert!(output.status.success(), "{name}: {}", stderr(&output));
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        assert!(text.starts_with("Tested ") && text.trim_end().ends_with(" entries"));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn test_rejects_damaged_payloads_even_when_headers_list_successfully() {
+    let scratch = Scratch::new("verify-corrupt");
+    let path = sample(scratch.path(), "corrupt/corrupt-member.zip");
+    assert!(toss(&[Path::new("list"), &path]).status.success());
+    let output = toss(&[Path::new("test"), &path]);
+    assert_eq!(output.status.code(), Some(6), "{}", stderr(&output));
+    assert!(output.stdout.is_empty());
+    assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+    assert!(!toss(&[Path::new("test"), scratch.path()]).status.success());
+}
+
+#[test]
 fn list_inspects_real_archives_without_creating_output() {
     for name in [
         "valid/simple.zip",

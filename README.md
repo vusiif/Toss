@@ -55,9 +55,13 @@ Keep the executable wherever convenient. No installation is required.
 
 Explicit commands are available when you want to choose the action:
 
+Check that `toss --help` lists `test` before using it. Older builds treat
+unknown verbs as paths and may automatically extract the following archive.
+
 ```powershell
 .\toss.exe extract archive.zip
 .\toss.exe list archive.zip
+.\toss.exe test archive.zip
 .\toss.exe pack .\Documents\
 .\toss.exe view report.docx
 .\toss.exe play music.flac
@@ -77,6 +81,15 @@ characters are escaped. Listing stops at 100,000 members or 16 MiB of retained
 member names per archive. A successful listing does not certify individual
 files or extraction paths. To open a path literally named `list`, use
 `toss -- list`.
+
+Use `toss test backup.tar.xz` to stream the contents without writing files.
+Toss reports the entry count only after reading the archive and checking
+the sizes and checksums available to the decoder. The default limits are
+100,000 entries, 32 GiB per member and 64 GiB in total. Encrypted entries and
+sparse TAR members are unsupported. Plain TAR has header checksums only,
+so same-length changes to file data can go undetected. A successful test
+does not establish that paths are safe to extract or that the files are
+authentic. Use `toss -- test` for a path literally named `test`.
 
 Toss reads nonempty ustar, PAX and GNU archives as `.tar`, `.tar.gz`, `.tgz`,
 `.tar.xz` or `.txz`. Use `toss list backup.tar.xz` to inspect the members

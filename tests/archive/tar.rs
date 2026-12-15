@@ -109,6 +109,9 @@ fn sparse_tar_lists_logical_size_but_does_not_expand_holes() {
             .unwrap()
             .contains("file\t4096\t\"sparse\"")
     );
+    let checked = toss(&[Path::new("test"), &path]);
+    assert_eq!(checked.status.code(), Some(3), "{}", stderr(&checked));
+    assert!(checked.stdout.is_empty());
     let capped = toss(&[
         Path::new("extract"),
         Path::new("--max-file-bytes"),
@@ -194,6 +197,9 @@ fn utf8_ustar_names_survive_listing_and_extraction_with_or_without_gzip() {
         let listing = toss(&[Path::new("list"), &path]);
         assert!(listing.status.success(), "{}", stderr(&listing));
         assert!(String::from_utf8(listing.stdout).unwrap().contains(name));
+        let checked = toss(&[Path::new("test"), &path]);
+        assert!(checked.status.success(), "{}", stderr(&checked));
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
         let output = toss(&[&path]);
         assert!(output.status.success(), "{}", stderr(&output));
         assert_eq!(
@@ -269,11 +275,11 @@ fn gzip_tar_checks_the_entire_stream_before_publishing_anything() {
         ("second gzip member", valid.repeat(2)),
     ] {
         std::fs::write(&path, bytes).unwrap();
-        for verb in ["list", "extract"] {
+        for verb in ["list", "test", "extract"] {
             let output = toss(&[Path::new(verb), &path]);
             assert!(!output.status.success(), "{verb} accepted {label}");
-            if verb == "list" {
-                assert!(output.stdout.is_empty(), "partial list for {label}");
+            if verb != "extract" {
+                assert!(output.stdout.is_empty(), "partial {verb} for {label}");
             }
             assert_eq!(
                 std::fs::read_dir(scratch.path()).unwrap().count(),
@@ -370,7 +376,7 @@ fn xz_tar_checks_the_block_index_and_footer_before_publishing() {
         ("second XZ stream", SIMPLE_XZ.repeat(2)),
     ] {
         std::fs::write(&path, bytes).unwrap();
-        for verb in ["list", "extract"] {
+        for verb in ["list", "test", "extract"] {
             let output = toss(&[Path::new(verb), &path]);
             assert_eq!(
                 output.status.code(),
@@ -392,7 +398,7 @@ fn xz_tar_checks_the_block_index_and_footer_before_publishing() {
 fn xz_tar_accepts_aligned_padding_but_requires_a_payload_check() {
     let scratch = Scratch::new("txz-check");
     let unchecked = super::sample(scratch.path(), "limits/unchecked.tar.xz");
-    for verb in ["list", "extract"] {
+    for verb in ["list", "test", "extract"] {
         let result = toss(&[Path::new(verb), &unchecked]);
         assert_eq!(result.status.code(), Some(3), "{}", stderr(&result));
         assert!(result.stdout.is_empty());
@@ -414,7 +420,7 @@ fn xz_tar_rejects_an_oversized_dictionary_even_for_a_tiny_payload() {
     // at offset 16 and the recomputed block header CRC32 at 20..24.
     let scratch = Scratch::new("txz-memory");
     let path = super::sample(scratch.path(), "limits/dictionary-128m.tar.xz");
-    for verb in ["list", "extract"] {
+    for verb in ["list", "test", "extract"] {
         let output = toss(&[Path::new(verb), &path]);
         assert!(!output.status.success());
         assert!(

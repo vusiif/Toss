@@ -1001,6 +1001,13 @@ estimate through the normal disk-risk prompt. This cannot interrupt an
 individual libarchive call. Runtime member and byte counters remain active.
 [Windows native file open API](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile)
 
+Explicit `test` reads every member through the extraction decoder in one
+pass. It charges the default declared and actual byte limits, discards each
+chunk and waits for the final header and any compressed TAR trailer before
+reporting success. It never resolves member names against a destination.
+Integrity coverage depends on the format and decoder. Plain TAR provides
+no per-file payload checksum. Encrypted entries and sparse TAR are refused.
+
 ---
 
 # 18. Archive Bomb / Resource Protection

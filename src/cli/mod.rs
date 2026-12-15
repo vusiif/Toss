@@ -25,6 +25,7 @@ pub use spreadsheet::SheetOptions;
 pub enum Verb {
     Extract,
     List,
+    Test,
     Pack,
     Play,
     View,
@@ -34,9 +35,10 @@ pub enum Verb {
 
 impl Verb {
     /// Every verb Toss recognises, in the order `--help` lists them.
-    pub const ALL: [Verb; 7] = [
+    pub const ALL: [Verb; 8] = [
         Verb::Extract,
         Verb::List,
+        Verb::Test,
         Verb::Pack,
         Verb::Play,
         Verb::View,
@@ -53,6 +55,7 @@ impl Verb {
         match value {
             "extract" => Some(Self::Extract),
             "list" => Some(Self::List),
+            "test" => Some(Self::Test),
             "pack" => Some(Self::Pack),
             "play" => Some(Self::Play),
             "view" => Some(Self::View),
@@ -67,6 +70,7 @@ impl Verb {
         match self {
             Self::Extract => "extract",
             Self::List => "list",
+            Self::Test => "test",
             Self::Pack => "pack",
             Self::Play => "play",
             Self::View => "view",
@@ -79,6 +83,7 @@ impl Verb {
         match self {
             Self::Extract => "unpack an archive",
             Self::List => "list archive members without extracting",
+            Self::Test => "read archive contents and check available checksums without extracting",
             Self::Pack => "compress a directory",
             Self::Play => "play a video or audio file",
             Self::View => "open an image, document, PDF or spreadsheet",
@@ -381,6 +386,7 @@ mod tests {
         assert_eq!(automatic(&["--", "--help"]), vec![PathBuf::from("--help")]);
         assert_eq!(automatic(&["--", "-h"]), vec![PathBuf::from("-h")]);
         assert_eq!(automatic(&["--", "list"]), vec![PathBuf::from("list")]);
+        assert_eq!(automatic(&["--", "test"]), vec![PathBuf::from("test")]);
     }
 
     #[test]
