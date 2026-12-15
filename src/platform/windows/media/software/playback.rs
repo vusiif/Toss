@@ -39,7 +39,7 @@ pub(super) fn on_tick(state: &mut SoftwareState, window: HWND) -> bool {
     // A pending seek is serviced first, and even while paused, so the sought
     // picture appears without resuming and Esc stays responsive throughout.
     if state.seeking.is_some() {
-        return service_seek(state, window);
+        return service_seek(state, |state| present(state, window));
     }
 
     if state.exhausted {
@@ -86,7 +86,7 @@ pub(super) fn on_tick(state: &mut SoftwareState, window: HWND) -> bool {
 /// The key handler never decodes: it records the target and returns, and this
 /// runs a few preroll pictures per tick until a picture covering or following
 /// the target is shown. A long GOP therefore never blocks the queue.
-fn service_seek(state: &mut SoftwareState, window: HWND) -> bool {
+pub(super) fn service_seek(state: &mut SoftwareState, show: impl FnOnce(&SoftwareState)) -> bool {
     let (target, started) = match &state.seeking {
         Some(seek) => (seek.target, seek.started),
         None => return false,
@@ -129,7 +129,7 @@ fn service_seek(state: &mut SoftwareState, window: HWND) -> bool {
         state.exhausted = false;
         state.clock.seek_to(units(target.max(pts)));
         state.seeking = None;
-        present(state, window);
+        show(state);
         return false;
     }
 
@@ -143,8 +143,18 @@ pub(super) fn request_seek(state: &mut SoftwareState, target: i64) {
     } else {
         i64::MAX
     };
+    let target = target.clamp(0, ceiling);
+    // Key repeat uses the same visible PTS until landing. Restarting the
+    // decoder on each repeat can keep a long GOP in preroll indefinitely.
+    if state
+        .seeking
+        .as_ref()
+        .is_some_and(|seek| seek.target == target)
+    {
+        return;
+    }
     state.seeking = Some(PendingSeek {
-        target: target.clamp(0, ceiling),
+        target,
         started: false,
     });
 }
