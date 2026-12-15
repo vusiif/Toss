@@ -639,26 +639,53 @@ toss <tone.wav>..<tone.mov>  unchanged: MF plays them, software never runs
 truncated.mp4 -> 6   Cargo.toml -> 3   missing -> 4   directory -> 2
 ```
 
-The retry rule is now one predicate: only a capability refusal may degrade
-(previously topology/start errors retried indiscriminately, and a
-video-only `UnsupportedFormat` returned before the software link). The
-software path is single-threaded by design (design §7: prove ownership,
-lifetime, pacing and the exit contract first; a decode worker is a later
-measurement, not this milestone). v1 is **silent video only** — no audio
-stream is opened, `Up`/`Down` do nothing, and the console says so in one
-honest line. `Space` pauses; `Left`/`Right` step a fixed ±5 s, clamped into
-the file, with preroll frames decoded but never shown; `F` is pure window
-geometry (there is no renderer interface to ask); `Esc`/`X`, or the
-title-bar cross, exit 0. Pacing follows the file's own PTS on a monotonic
-`std::time::Instant`, not a frame counter. The decoder reuses one BGRA
-buffer across frames — no per-frame allocation — and each timer tick
-decodes a bounded number of pictures so input stays responsive.
+Only a capability refusal allows a retry. The software player drives
+decoding and painting from the window thread. FFmpeg chooses its internal
+decoder worker count. Playback is **silent video only**. The console
+reports this when playback starts. `Up` and `Down` have no effect.
+`Space` pauses, `F` toggles fullscreen, and `Esc`, `X` or closing the window
+exits with code 0.
 
-Two things the FFmpeg boundary keeps: no `av*` type crosses out of
-`src/platform/windows/media/libav.rs`, and `av_log` prints nothing (`config.h`
-is checked at build time for `CONFIG_GPL 0` / `CONFIG_NONFREE 0` — the
-vendored build stays LGPL and needs no GPL component). `docs/HEVC_PLAYBACK_
-WORK_REPORT.md` carries the commands, exit codes and measured sizes.
+The clock follows presentation timestamps using `std::time::Instant`.
+The visible picture and one picture of lookahead occupy two reusable
+BGRA buffers. When playback falls behind, one timer tick can promote up
+to four due pictures. It draws only the latest of those pictures, even
+if the decoder reaches EOF during that tick.
+
+`Left` and `Right` seek five seconds from the visible picture, clamped to
+the file. Repeating a pending target keeps the decoder's progress. A
+different target replaces it. Each tick decodes at most four pictures
+during a seek, including while paused. Pictures ending at or before the
+target still count toward that budget and pass the size checks. They
+advance decoder state, timestamps and frame numbers without allocating
+or filling a BGRA buffer. The picture covering the target or the first
+one after it replaces the visible picture.
+
+The FFmpeg boundary keeps all `av*` types in the C shim and silences
+`av_log`. The build checks `config.h` for `CONFIG_GPL 0` and
+`CONFIG_NONFREE 0`. The local report `docs/HEVC_PLAYBACK_WORK_REPORT.md`
+records the original commands, exit codes and measured sizes.
+
+#### Windows software seek measurements (2026-12-15)
+
+A local probe used two BGRA buffers and compared the decoder shims at
+`dfcbef5d` and `790fda15`, linked to the same FFmpeg libraries.
+Each eight-second clip had one keyframe. After one warm-up per version,
+five runs per version in alternating order measured a seek to 5 s and a
+return to 2.0123456 s. Times are medians from the seek call through the first
+retained picture. They exclude timer waits and GDI drawing.
+
+| Clip | Preroll pictures at 5 s | To 5 s, before → after | Return, before → after | Peak working set, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 1080p60 | 300 | 282.7 → 152.4 ms | 137.6 → 89.3 ms | 136.4 → 136.6 MiB |
+| 4K30 10-bit | 150 | 1300.7 → 737.6 ms | 694.0 → 280.8 ms | 769.7 → 770.1 MiB |
+
+Peak working set covers the whole probe process and stayed roughly
+flat. Across six clips, including one with a resolution change, the
+landing and following pictures matched in timestamp, duration, index
+and pixel hash. The tests also cover repeated seeks while paused,
+changing targets, catch-up and the final picture at EOF.
+
 ## 10. Non-goals
 
 Repeated because they are what gets added "while we are in here":
