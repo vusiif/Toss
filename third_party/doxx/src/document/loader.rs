@@ -128,9 +128,9 @@ fn load_document_inner(
         None
     };
 
-    // Enhanced content extraction with style information
-    for child in &docx.document.children {
-        match child {
+    // Release each parsed block as its viewer representation is built.
+    for child in docx.document.children {
+        match &child {
             docx_rs::DocumentChild::Paragraph(para) => {
                 // Check for heading with potential numbering first
                 let heading_info = detect_heading_with_numbering(para);
@@ -267,9 +267,7 @@ fn load_document_inner(
 
                     // Priority: code block > list numbering > heading style > text heuristics
                     if is_code_block {
-                        let code_text: String =
-                            formatted_runs.iter().map(|r| r.text.as_str()).collect();
-                        elements.push(DocumentElement::CodeBlock { text: code_text });
+                        elements.push(DocumentElement::CodeBlock { text: total_text });
                     } else if let Some(list_info) = list_info {
                         // This is an automatic Word list item - format with proper indentation
                         let indent = "  ".repeat(list_info.level as usize);
@@ -311,8 +309,7 @@ fn load_document_inner(
                     } else {
                         // Check for headings (with or without numbering)
                         if let Some(heading_info) = heading_info {
-                            let heading_text =
-                                heading_info.clean_text.unwrap_or(total_text.clone());
+                            let heading_text = heading_info.clean_text.unwrap_or(total_text);
 
                             let number = if heading_info.number.is_some() {
                                 heading_info.number

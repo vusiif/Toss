@@ -96,14 +96,15 @@ pub struct FormattedRun {
 impl FormattedRun {
     /// Consolidate adjacent runs with identical formatting into single runs
     pub fn consolidate_runs(runs: Vec<FormattedRun>) -> Vec<FormattedRun> {
-        if runs.is_empty() {
+        if runs.len() < 2 {
             return runs;
         }
 
         let mut consolidated = Vec::new();
-        let mut current_run = runs[0].clone();
+        let mut runs = runs.into_iter();
+        let mut current_run = runs.next().expect("at least two runs");
 
-        for run in runs.into_iter().skip(1) {
+        for run in runs {
             if current_run.formatting == run.formatting {
                 // Same formatting - merge the text
                 current_run.text.push_str(&run.text);

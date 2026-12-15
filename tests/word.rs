@@ -769,6 +769,41 @@ fn layout_cache_bounds_entries_bytes_and_invalidates_style() {
     assert!(cache.get(1, 40).is_some());
 }
 #[cfg(feature = "word")]
+#[test]
+fn docx_block_conversion_preserves_order_run_styles_and_code_text() {
+    use doxx::document::{DocumentElement, load_document_for_text};
+
+    let scratch = Scratch::new("block-conversion");
+    let path = scratch.path().join("blocks.docx");
+    create_test_docx(
+        &path,
+        r#"
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Heading</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Hello</w:t></w:r><w:r><w:t>世界</w:t></w:r>
+          <w:r><w:rPr><w:b/></w:rPr><w:t>bold</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="SourceCode"/></w:pPr>
+          <w:r><w:t>left</w:t><w:tab/></w:r><w:r><w:t>right</w:t></w:r></w:p>
+        "#,
+    );
+    let doc = load_document_for_text(&path).unwrap();
+    let [
+        DocumentElement::Heading { text, .. },
+        DocumentElement::Paragraph { runs },
+        DocumentElement::CodeBlock { text: code },
+    ] = doc.elements.as_slice()
+    else {
+        panic!("unexpected block order: {:?}", doc.elements);
+    };
+    assert_eq!(text, "Heading");
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].text, "Hello世界");
+    assert!(!runs[0].formatting.bold);
+    assert_eq!(runs[1].text, "bold");
+    assert!(runs[1].formatting.bold);
+    assert_eq!(code, "left\tright");
+}
+
+#[cfg(feature = "word")]
 mod search_reliability {
     use doxx::ratatui::{Terminal, backend::TestBackend, style::Color};
     use doxx::{App, AppOptions, document::*};
