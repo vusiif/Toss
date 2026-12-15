@@ -655,11 +655,18 @@ if the decoder reaches EOF during that tick.
 `Left` and `Right` seek five seconds from the visible picture, clamped to
 the file. Repeating a pending target keeps the decoder's progress. A
 different target replaces it. Each seek tick allows four pictures,
-including while paused. For a visible frame of up to 1920 × 1080 pixels
-by area, the player can start additional pictures while the tick is
-under 10 ms old, up to 16 pictures in total. The visible frame estimates
-the work even when the seek crosses a resolution change. Individual
-decode calls can exceed 10 ms. Pictures ending at or before the target
+including while paused. The visible frame's area determines whether
+the player can start more pictures during that tick.
+
+| Visible area in pixels | Maximum pictures per tick | Start extra pictures while elapsed time is |
+| --- | ---: | --- |
+| 1 through 1920 × 1080 | 16 | Under 10 ms |
+| Above 1920 × 1080 through 3840 × 2160 | 8 | Under 2 ms |
+| Larger or unknown | 4 | No extra pictures |
+
+The player rechecks the time before each extra picture. A single decode
+can exceed the time limit. The visible picture estimates cost even when
+the seek crosses a resolution change. Pictures ending at or before the target
 still count toward that budget and pass the size checks. They
 advance decoder state, timestamps and frame numbers without allocating
 or filling a BGRA buffer. The picture covering the target or the first
@@ -762,6 +769,44 @@ This removes 188 clock reads for this 4K seek without changing the
 four-picture limit. In a separate 12-pair check against `a421154b`,
 single-press medians went from 742.0 to 763.6 ms and repeat medians from
 719.4 to 727.3 ms. The change did not demonstrate a latency improvement.
+
+#### 4K seek latency and decoder CPU time (2026-12-15)
+
+A separate instrumented build tracked the 16 FFmpeg frame workers from
+the end of the seek flush through the landing draw. It summed kernel
+and user time from `GetThreadTimes` and timed condition waits for reference
+frame progress. On the original long-GOP clip at `db9d9f8c`, the workers
+used a median 4.60 CPU seconds and spent 0.75 aggregate seconds waiting
+for reference progress. Tasks overlap across cores. Neither sum can be
+added to wall time. The 12 measurements include a second container with
+identical video packet hashes, timestamps and keyframe flags.
+
+In those runs, waits for decoder setup and completed output accounted
+for 95% of the window thread's total time inside send and receive calls.
+Median time outside timer callbacks was 503 ms per seek. Median total
+latency was 660 ms.
+The probe helps locate waits in these runs. It cannot explain all of
+the variation seen in the earlier trials.
+
+The table compares `db9d9f8c` with `f5640c8d` on eight-second 3840 × 2160
+clips at 30 fps. Each window latency is the median of six alternating
+pairs from posting Right to GDI return at 5 s, using the original FFmpeg
+libraries. CPU figures come from five separate pairs with instrumentation.
+The long-GOP clips have a single keyframe. The short-GOP variant has a
+keyframe every two seconds, so it starts decoding at 4 s.
+
+| Clip | Single press (ms) | Repeated press (ms) | Frame worker CPU (s) |
+| --- | ---: | ---: | ---: |
+| 10-bit motion, long GOP | 668 → 558 | 644 → 597 | 5.59 → 5.91 |
+| 8-bit motion, long GOP | 621 → 371 | 620 → 387 | 2.39 → 3.42 |
+| 10-bit static bars, long GOP | 650 → 486 | 648 → 505 | 3.56 → 4.77 |
+| 10-bit motion, short GOP | 193 → 184 | 189 → 184 | 1.80 → 1.81 |
+
+The two-millisecond rule reduced latency in all 36 long-GOP pairs.
+For 8-bit motion, decoder CPU time increased by 43%. On 10-bit motion
+with key repeat, the median longest tick rose from 64 to 69 ms. The
+short-GOP repeat case improved in only three of six pairs. Regular
+playback and decoder thread selection are unchanged.
 
 ## 10. Non-goals
 
