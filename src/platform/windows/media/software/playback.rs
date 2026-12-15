@@ -3,6 +3,9 @@
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetQueueStatus, QS_KEY, QS_MOUSEBUTTON, QS_POSTMESSAGE,
+};
 
 use super::super::libav::DecodeStep;
 use super::{
@@ -43,7 +46,7 @@ pub(super) fn service_tick(state: &mut SoftwareState, show: impl FnOnce(&Softwar
     // A pending seek is serviced first, and even while paused, so the sought
     // picture appears without resuming and Esc stays responsive throughout.
     if state.seeking.is_some() {
-        return service_seek(state, show);
+        return service_seek(state, show, input_pending);
     }
 
     if state.exhausted {
@@ -112,12 +115,24 @@ pub(super) fn allow_preroll(
     decoded < limit && elapsed() < Duration::from_millis(start_before_ms.into())
 }
 
+fn input_pending() -> bool {
+    // SAFETY: Query only the calling thread's queue. This dispatches no
+    // messages while the window procedure holds the mutable state borrow.
+    let status = unsafe { GetQueueStatus(QS_KEY | QS_MOUSEBUTTON | QS_POSTMESSAGE) };
+    // The high word reports messages still queued, including older input.
+    status >> 16 != 0
+}
+
 /// Do a bounded slice of a pending seek. Returns `true` only on a fatal error.
 ///
 /// The key handler never decodes: it records the target and returns, and this
 /// runs a few preroll pictures per tick until a picture covering or following
 /// the target is shown. A long GOP therefore never blocks the queue.
-fn service_seek(state: &mut SoftwareState, show: impl FnOnce(&SoftwareState)) -> bool {
+pub(super) fn service_seek(
+    state: &mut SoftwareState,
+    show: impl FnOnce(&SoftwareState),
+    mut should_yield: impl FnMut() -> bool,
+) -> bool {
     let (target, started) = match &state.seeking {
         Some(seek) => (seek.target, seek.started),
         None => return false,
@@ -139,10 +154,17 @@ fn service_seek(state: &mut SoftwareState, show: impl FnOnce(&SoftwareState)) ->
     let pixels = u64::from(state.visible.width) * u64::from(state.visible.height);
     let mut decoded = 0;
     while allow_preroll(decoded, pixels, || state.last_tick.elapsed()) {
-        decoded += 1;
         state.pending_valid = false;
         match state.reader.decode_step(&mut state.pending, target) {
-            Ok(DecodeStep::Preroll) => continue,
+            Ok(step @ (DecodeStep::NeedInput | DecodeStep::Preroll)) => {
+                if step == DecodeStep::Preroll {
+                    decoded += 1;
+                }
+                if should_yield() {
+                    break;
+                }
+                continue;
+            }
             Ok(DecodeStep::Ready) => {}
             Ok(DecodeStep::End) => {
                 // Landed past the end: quiet EOF. Leave the last visible

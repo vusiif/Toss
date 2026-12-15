@@ -146,6 +146,7 @@ impl Drop for BgraFrame {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum DecodeStep {
     End,
+    NeedInput,
     Preroll,
     Ready,
 }
@@ -201,10 +202,13 @@ impl HevcReader {
         &mut self,
         slot: &'a mut BgraFrame,
     ) -> Result<Option<&'a BgraFrame>, TossError> {
-        match self.decode_step(slot, 0)? {
+        // A negative target lets the shim feed packets until a picture is ready.
+        match self.decode_step(slot, -1)? {
             DecodeStep::End => Ok(None),
             DecodeStep::Ready => Ok(Some(slot)),
-            DecodeStep::Preroll => Err(TossError::other("unexpected preroll during playback")),
+            DecodeStep::NeedInput | DecodeStep::Preroll => {
+                Err(TossError::other("unexpected seek step during playback"))
+            }
         }
     }
 
@@ -233,6 +237,7 @@ impl HevcReader {
         match code {
             0 => Ok(DecodeStep::End),
             2 => Ok(DecodeStep::Preroll),
+            3 => Ok(DecodeStep::NeedInput),
             1 => {
                 // Validate the shim's shape before trusting a pointer and a
                 // length: a negative dimension or a buffer that does not cover
@@ -646,11 +651,14 @@ mod tests {
         let mut reader = HevcReader::open(Path::new(MAIN10_MKV)).unwrap();
         let mut slot = BgraFrame::default();
         reader.seek(5_000_000).unwrap();
-        assert_eq!(
-            reader.decode_step(&mut slot, 5_000_000).unwrap(),
-            DecodeStep::Preroll
-        );
-        assert!(slot.storage.is_null());
+        loop {
+            let step = reader.decode_step(&mut slot, 5_000_000).unwrap();
+            assert!(slot.storage.is_null());
+            if step != DecodeStep::NeedInput {
+                assert_eq!(step, DecodeStep::Preroll);
+                break;
+            }
+        }
     }
 
     #[test]

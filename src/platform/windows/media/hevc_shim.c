@@ -436,9 +436,10 @@ static int midstream_error(TossHevc *h, int error)
     return TOSS_HEVC_E_DATA;
 }
 
-/* One picture per call, including preroll, to preserve the timer budget.
+/* At most one picture per call, including preroll.
  * 0 = EOF, 1 = published BGRA, 2 = decoded but wholly before target.
- * A zero target requests ordinary playback. */
+ * 3 = no picture yet, resume with the packet state intact.
+ * A negative target requests ordinary playback without packet yields. */
 int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra,
                    void **storage, long long target_100ns)
 {
@@ -472,6 +473,9 @@ int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra,
                     /* Only the stream this decoder was opened on. Any other
                      * video stream in the container is somebody else's. */
                     av_packet_unref(h->pkt);
+                    if (target_100ns >= 0) {
+                        return 3;
+                    }
                     continue;
                 } else {
                     h->have_packet = 1;
@@ -504,6 +508,11 @@ int toss_hevc_next(TossHevc *h, TossHevcFrame *out, const unsigned char **bgra,
                  * EAGAIN here means the flush found nothing left. */
                 h->finished = 1;
                 return 0;
+            }
+            /* During seek, let the window check for input while the frame
+             * threads fill their pipeline, even before the first picture. */
+            if (target_100ns >= 0) {
+                return 3;
             }
             continue;
         }

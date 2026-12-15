@@ -146,7 +146,13 @@ fn preroll_preserves_the_landing_and_following_frames() {
         fast.seek(target).unwrap();
         loop {
             let frame = full.next_frame(&mut expected).unwrap().unwrap();
-            let step = fast.decode_step(&mut actual, target).unwrap();
+            let step = loop {
+                let step = fast.decode_step(&mut actual, target).unwrap();
+                if step != DecodeStep::NeedInput {
+                    break step;
+                }
+                assert!(actual.pixels().is_empty());
+            };
             if frame_before(frame.pts_100ns, frame.duration_100ns, target) {
                 assert_eq!(step, DecodeStep::Preroll);
                 assert!(actual.pixels().is_empty());
@@ -247,6 +253,43 @@ fn fixed_preroll_decisions_do_not_read_the_clock() {
     assert!(!allow_preroll(16, hd, unexpected));
     assert!(allow_preroll(3, uhd, unexpected));
     assert!(!allow_preroll(8, uhd, unexpected));
+}
+
+#[test]
+fn yielding_for_input_preserves_the_seek_and_visible_picture() {
+    let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
+    state.clock.paused = true;
+    assert!(decode_pending(&mut state).unwrap());
+    let first = state.visible.pixels().to_vec();
+    let mut shown = Vec::new();
+    let mut yields = 0;
+    // Yield at every packet or discarded picture. Repeating the target
+    // must still finish even when the decoder needs several packets.
+    for _ in 0..32 {
+        request_seek(&mut state, 5_500_000);
+        assert!(!playback::service_seek(
+            &mut state,
+            |s| shown.push(s.visible.pts_100ns),
+            || true,
+        ));
+        if state.seeking.is_none() {
+            break;
+        }
+        yields += 1;
+        assert!(state.seeking.as_ref().unwrap().started);
+        assert!(!state.pending_valid);
+        assert!(state.pending.pixels().is_empty());
+        assert_eq!(state.visible.pixels(), first);
+        assert!(shown.is_empty());
+    }
+    // The fixture has reordered pictures, so there are more yield points
+    // than the five pictures preceding the target.
+    assert!(yields > 5);
+    assert_eq!(shown, [5_000_000]);
+    assert!(state.clock.paused);
+    assert_eq!(state.clock.media, units(5_500_000));
+    assert!(decode_pending(&mut state).unwrap());
+    assert_eq!(state.pending.pts_100ns, 6_000_000);
 }
 
 #[test]
