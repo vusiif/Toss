@@ -293,6 +293,46 @@ fn yielding_for_input_preserves_the_seek_and_visible_picture() {
 }
 
 #[test]
+fn a_posted_message_keeps_interrupting_preroll_until_removed() {
+    use windows::Win32::Foundation::WPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetQueueStatus, PostMessageW, QS_POSTMESSAGE, WM_APP,
+    };
+
+    let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
+    state.clock.paused = true;
+    request_seek(&mut state, 8_500_000);
+
+    let mut msg = MSG::default();
+    // SAFETY: Create the calling thread's queue and post a private message
+    // to it with no pointers. Reading the status clears the "new" bit but
+    // leaves the message queued. No window or interactive desktop is needed.
+    unsafe {
+        assert!(!PeekMessageW(&mut msg, None, WM_APP, WM_APP, PM_REMOVE).as_bool());
+        PostMessageW(None, WM_APP, WPARAM(0), LPARAM(0)).unwrap();
+        let _ = GetQueueStatus(QS_POSTMESSAGE);
+    }
+
+    // Three uninterrupted ticks suffice to land. With a pending message,
+    // each tick may only advance one packet or preroll picture.
+    let mut shown = Vec::new();
+    for _ in 0..3 {
+        assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
+    }
+    // SAFETY: Remove only the private message posted above on this thread.
+    assert!(unsafe { PeekMessageW(&mut msg, None, WM_APP, WM_APP, PM_REMOVE) }.as_bool());
+    assert!(shown.is_empty());
+    assert!(state.seeking.as_ref().unwrap().started);
+
+    for _ in 0..3 {
+        assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
+    }
+    assert_eq!(shown, [8_000_000]);
+    assert!(state.seeking.is_none());
+    assert!(state.clock.paused);
+}
+
+#[test]
 fn repeated_seek_keeps_each_ticks_progress_while_paused() {
     let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
     state.clock.paused = true;
