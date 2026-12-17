@@ -647,6 +647,9 @@ reports this when playback starts. `Up` and `Down` have no effect.
 exits with code 0.
 
 The clock follows presentation timestamps using `std::time::Instant`.
+The first decoded picture sets the initial media timestamp. Elapsed
+time starts when the initial `UpdateWindow` returns, so window creation
+and the first paint cannot consume the start of the clip.
 The visible picture and one picture of lookahead occupy two reusable
 BGRA buffers. When playback falls behind, one timer tick can promote up
 to four due pictures. After promoting a picture whose display interval
@@ -1071,6 +1074,46 @@ pictures in five pairs (2,071 versus 2,199 draws in total). No tick
 ended early for queued input in those traces. The change improves
 responsiveness in the controlled Esc test. Smooth playback under these
 conditions remains unresolved.
+
+#### Window setup and GDI timing (2026-12-17)
+
+Eight alternating pairs at `1280eed5` compared the usual `HALFTONE`
+downscaling with a diagnostic `COLORONCOLOR` build on the same 1080p60
+clip and inactive desktop. Four pairs used 16 logical processors, two
+used four and two used two. A second thread sampled system and process
+CPU counters after each 5 ms sleep. All runs decoded all 480 pictures.
+
+| Measurement | HALFTONE | COLORONCOLOR |
+| --- | ---: | ---: |
+| Median total time in StretchDIBits per run (ms) | 3,096 | 301 |
+| Median process CPU time per run (s) | 4.70 | 2.12 |
+| Distinct pictures drawn across eight runs (out of 3,840) | 3,837 | 3,829 |
+
+The faster mode drops samples when shrinking and did not improve draw
+counts. The player keeps `HALFTONE`. Average system CPU use ranged from
+11% to 41% across runs. The longest stretch took 21.1 ms. In the three
+intervals with missed draws under `HALFTONE`, the gap from callback exit
+to the next entry was 25–30 ms. The sampling thread still ran at least
+every 6.1 ms in two of those intervals. This leaves the window thread's
+wait and scheduling time unresolved. The earlier stalls over 100 ms
+did not recur in these runs.
+
+The traces also showed that the first callback could count time spent
+creating the window. Four more pairs added a 100 ms delay between
+priming the decoder and creating the window, using `HALFTONE` throughout.
+Before `c0607226`, the first tick reported 115–128 ms of media time and
+each run skipped five or six early pictures. Starting the clock after
+the initial paint brought the first tick down to 0.07–10.53 ms. All
+four runs drew pictures 0 through 8 in sequence. One later picture
+(index 222) was still skipped across the four runs.
+
+The desktop regression test simulates two seconds of setup on a
+one-second clip and checks that playback lasts at least one second.
+Run it without interacting with the window.
+
+```powershell
+cargo test --locked --all-features --bin toss slow_window_setup_does_not_consume_the_first_second -- --ignored
+```
 
 ## 10. Non-goals
 
