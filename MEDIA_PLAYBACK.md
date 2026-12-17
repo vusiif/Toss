@@ -649,8 +649,12 @@ exits with code 0.
 The clock follows presentation timestamps using `std::time::Instant`.
 The visible picture and one picture of lookahead occupy two reusable
 BGRA buffers. When playback falls behind, one timer tick can promote up
-to four due pictures. It draws only the latest of those pictures, even
-if the decoder reaches EOF during that tick.
+to four due pictures. After promoting a picture whose display interval
+has already ended, the player checks for queued keys, mouse buttons or
+posted messages before starting another decode. If any are waiting,
+it draws the latest picture promoted so far and returns to the message
+loop. An on-time picture still gets its usual lookahead. Only the last
+picture promoted in the tick is drawn, including at EOF.
 
 For adjacent timestamps up to 20 ms apart (50 fps or faster), the
 message loop can also wait for the next picture's presentation time.
@@ -1028,6 +1032,45 @@ No new picture appeared during the pause and all five resumed drawing
 before Esc closed the window. A forced fallback run drew 470 pictures
 and reached the last timestamp. In one 4K30 comparison both versions
 drew all 240 pictures.
+
+#### CPU time, stalls and input during catch-up (2026-12-17)
+
+On the same 1080p60 clip, six alternating pairs sampled process and
+window-thread CPU time only at entry to and return from software playback.
+With no per-frame tracing, median process CPU time rose from 4.67 s at
+`bb7d3c33` to 4.84 s at `f99af78d`. Four pairs showed an increase.
+Window-thread CPU time rose from 3.01 to 3.22 s. Playback took about
+8.07 s in both versions.
+
+The earlier 201 ms callback spent 178 ms in the fourth decode before
+BGRA conversion. That trace cannot distinguish reading from waiting for
+the decoder. Further runs at `f99af78d` timed packet reads, decoder
+calls, worker waits and GDI separately with 16, 4 or 2 logical processors
+available. One read took 328 ms. In another run, 123 of 124 ms inside
+a packet send went to waiting for worker setup. A 256 ms GDI stretch
+used about 31 ms of window-thread CPU time. These stalls occurred in
+different calls. Their underlying causes remain open.
+
+To simulate a late callback, the probe moved the previous tick's
+timestamp back by 100 ms, then posted Esc as the first decode of the
+tick completed. Across eight alternating pairs, `f99af78d`
+decoded three more pictures each time. `cd05cd27` drew the ready picture
+and handled Esc without decoding another one. Median time from post to
+key handling fell from 15.0 to 8.9 ms. This change cannot interrupt a
+decoder or GDI call already in progress.
+
+An initial experiment checked the queue after every promotion with
+budget left. Process CPU time increased in all four pairs. The shipped
+check runs only during catch-up. In four fresh pairs without per-frame
+tracing, median process CPU time was 6.29 s before and 6.06 s after.
+The runs varied too much to establish a CPU saving.
+
+In six further pairs without input, two per processor count, both
+versions decoded all 480 pictures per run. The updated build drew fewer
+pictures in five pairs (2,071 versus 2,199 draws in total). No tick
+ended early for queued input in those traces. The change improves
+responsiveness in the controlled Esc test. Smooth playback under these
+conditions remains unresolved.
 
 ## 10. Non-goals
 
