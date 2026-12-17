@@ -43,6 +43,39 @@ fn expect(b: &Buffer, marker: &str, fg: Color, bg: Color) {
     }
 }
 #[test]
+fn failed_tab_and_backtab_keep_the_active_sheet_and_display_styles() {
+    let mut app = app("Colors", false);
+    let original = app.sheet_names.clone();
+    app.cursor_row = 2;
+    app.search_query = "INDEX".into();
+    let widths = app.column_widths.clone();
+    for (key, index) in [(KeyCode::Tab, 1), (KeyCode::BackTab, 2)] {
+        app.sheet_names[index] = "Missing".into();
+        app.handle_event(Event::Key(KeyEvent::new(
+            key,
+            crossterm::event::KeyModifiers::NONE,
+        )));
+        assert_eq!(app.current_sheet_name(), "Colors");
+        assert_eq!(app.cursor_row, 2);
+        assert_eq!(app.search_query, "INDEX");
+        assert_eq!(app.column_widths, widths);
+        let b = render(&mut app);
+        find(&b, "Sheet switch failed");
+        expect(
+            &b,
+            "RGB_MARK",
+            Color::Rgb(192, 0, 0),
+            Color::Rgb(255, 242, 204),
+        );
+        app.copy_feedback = None;
+    }
+    app.sheet_names = original;
+    app.switch_to_next_sheet().unwrap();
+    assert_eq!(app.current_sheet_index, 1);
+    assert_eq!(app.cursor_row, 0);
+    assert!(app.search_query.is_empty());
+}
+#[test]
 fn starts_monochrome_and_key_toggle_restores_exact_excel_colors() {
     let mut app = TuiState::new(
         Workbook::open(fixture("colors.xlsx")).unwrap(),
@@ -178,6 +211,8 @@ fn real_number_formats_render_search_and_switch_without_changing_raw_values() {
     app.toggle_colors().unwrap();
     let cell = app.sheet_data.get_cell(0, 1).0.unwrap();
     assert_eq!(cell.to_raw_string(), "0.25");
+    assert!(app.workbook.load_sheet_lazy("Missing").is_err());
+    assert_eq!(app.workbook.display_value(1, 1, &cell), "25%");
     app.switch_to_next_sheet().unwrap();
     let cell = app.sheet_data.get_cell(0, 1).0.unwrap();
     assert_eq!(app.workbook.display_value(1, 1, &cell), "0.25");
@@ -187,7 +222,7 @@ fn real_number_formats_render_search_and_switch_without_changing_raw_values() {
         &["25%".to_owned(), "001234".to_owned()]
     );
     let mut workbook = Workbook::open(fixture("number-formats.xlsx")).unwrap();
-    workbook.enable_number_formats();
+    workbook.enable_number_formats().unwrap();
     let raw = workbook.load_sheet("Numbers").unwrap();
     let mut after = Vec::new();
     crate::export::json(&mut after, &raw, "Numbers").unwrap();
@@ -277,7 +312,7 @@ fn grid_keeps_scrolled_cursor_visible_in_small_viewports() {
 fn explicit_borders_parse_inheritance_and_render_separately_from_gray_grid() {
     use crate::colors::BorderKind;
     let mut workbook = Workbook::open(fixture("borders.xlsx")).unwrap();
-    workbook.enable_colors();
+    workbook.enable_colors().unwrap();
     workbook.load_sheet("Colors").unwrap();
     let black = workbook.color_at(1, 1).unwrap().borders[0].unwrap();
     assert_eq!(black.color, Color::Rgb(0, 0, 0));
@@ -455,25 +490,37 @@ fn custom_palette_exports_untouched_and_csv_no_colors() {
     let mut w = Workbook::open(fixture("colors-custom.xlsx")).unwrap();
     assert!(w.color_at(3, 1).is_none());
     let before = w.load_sheet("Colors").unwrap().rows[2][1].to_raw_string();
-    w.enable_colors();
+    w.enable_colors().unwrap();
     w.load_sheet("Colors").unwrap();
     let c = w.color_at(3, 1).unwrap();
     assert_eq!(c.fg, Color::Rgb(18, 52, 86));
     assert_eq!(c.bg, Color::Rgb(101, 67, 33));
     assert_eq!(before, "INDEX_MARK");
     let mut csv = Workbook::open(fixture("edge.csv")).unwrap();
-    csv.enable_colors();
+    csv.enable_colors().unwrap();
     assert!(csv.color_at(0, 0).is_none());
 }
 #[test]
 fn invalid_or_oversized_theme_metadata_falls_back_without_losing_data() {
     for name in ["colors-invalid.xlsx", "colors-large-style.xlsx"] {
         let mut w = Workbook::open(fixture(name)).unwrap();
-        w.enable_colors();
+        w.enable_colors().unwrap_err();
         assert!(w.color_at(1, 1).is_none());
         assert_eq!(
             w.load_sheet("Colors").unwrap().rows[0][1].to_raw_string(),
             "RGB_MARK"
         );
+        let mut app = TuiState::new(w, "Colors", &crate::config::Config::default(), true).unwrap();
+        if name == "colors-large-style.xlsx" {
+            find(&render(&mut app), "Showing raw numbers");
+        }
+        app.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('t'),
+            crossterm::event::KeyModifiers::NONE,
+        )));
+        assert!(!app.excel_colors);
+        let b = render(&mut app);
+        find(&b, "Excel colors unavailable");
+        expect(&b, "RGB_MARK", Color::White, Color::Black);
     }
 }

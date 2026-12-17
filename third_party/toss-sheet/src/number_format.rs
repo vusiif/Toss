@@ -20,10 +20,6 @@ impl StyleIndices {
     fn key(pos: (u32, u32)) -> u64 {
         u64::from(pos.0) * 16_384 + u64::from(pos.1)
     }
-    pub fn clear(&mut self) {
-        self.runs.clear();
-        self.unordered = None;
-    }
     pub fn insert(&mut self, pos: (u32, u32), index: usize) {
         if let Some(map) = &mut self.unordered {
             if index == 0 {
@@ -460,8 +456,6 @@ mod tests {
         indices.insert((0, 8), 0);
         assert_eq!(indices.get(&(0, 8)), None);
         assert_eq!(indices.get(&(1, 8)), Some(&3));
-        indices.clear();
-        assert_eq!(indices.get(&(1, 8)), None);
     }
     #[test]
     fn style_inheritance_and_general_override_are_resolved() {

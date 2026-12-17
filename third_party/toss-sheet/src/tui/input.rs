@@ -155,10 +155,15 @@ impl TuiState {
                 self.show_cell_detail = true;
                 self.cell_detail_scroll = 0;
             } else if self.key_matches(code, modifiers, "next_sheet") {
-                let _ = self.switch_to_next_sheet();
+                if let Err(error) = self.switch_to_next_sheet() {
+                    self.copy_feedback =
+                        Some((format!("Sheet switch failed: {error}"), Instant::now()));
+                }
             } else if self.key_matches(code, modifiers, "prev_sheet") || code == KeyCode::BackTab {
-                // BackTab is another way to detect Shift+Tab on some terminals
-                let _ = self.switch_to_prev_sheet();
+                if let Err(error) = self.switch_to_prev_sheet() {
+                    self.copy_feedback =
+                        Some((format!("Sheet switch failed: {error}"), Instant::now()));
+                }
             } else if self.key_matches(code, modifiers, "up") {
                 self.move_up();
             } else if self.key_matches(code, modifiers, "down") {

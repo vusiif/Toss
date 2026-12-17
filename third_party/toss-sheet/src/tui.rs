@@ -200,8 +200,8 @@ pub(crate) struct TuiState {
     // Jump mode state
     jump_mode: bool,    // Whether we're in jump input mode
     jump_input: String, // Current jump input (row number or cell address)
-    // Clipboard state
-    copy_feedback: Option<(String, Instant)>, // Message and timestamp for copy feedback
+    // Short-lived notices for clipboard, navigation and loading errors.
+    copy_feedback: Option<(String, Instant)>,
     // Progress state
     progress: Option<ProgressInfo>, // Current operation progress
     excel_colors: bool,             // Show workbook colors instead of monochrome cells.
@@ -220,32 +220,14 @@ impl TuiState {
         config: &crate::config::Config,
         horizontal_scroll: bool,
     ) -> Result<Self> {
-        workbook.enable_number_formats();
+        let format_error = workbook.enable_number_formats().err();
         let sheet_names = workbook.sheet_names();
         let current_sheet_index = sheet_names
             .iter()
             .position(|name| name == initial_sheet_name)
             .ok_or_else(|| anyhow::anyhow!("Sheet not found: {initial_sheet_name}"))?;
 
-        // Load sheet lazily first to check size
-        let lazy_data = workbook.load_sheet_lazy(&sheet_names[current_sheet_index])?;
-        let sheet_height = lazy_data.height;
-
-        // Choose loading strategy based on size
-        let sheet_data = if sheet_height > Self::LAZY_LOADING_THRESHOLD {
-            eprintln!(
-                "📊 Large file detected ({} rows) - using lazy loading",
-                sheet_height
-            );
-            SheetDataSource::Lazy {
-                data: lazy_data,
-                cache: None,
-                cache_size: Self::ROW_CACHE_SIZE,
-            }
-        } else {
-            // Convert to eager loading for small files
-            SheetDataSource::Eager(lazy_data.to_sheet_data())
-        };
+        let sheet_data = Self::load_sheet(&mut workbook, initial_sheet_name)?;
 
         let mut state = Self {
             workbook,
@@ -271,7 +253,8 @@ impl TuiState {
             current_match_index: None,
             jump_mode: false,
             jump_input: String::new(),
-            copy_feedback: None,
+            copy_feedback: format_error
+                .map(|error| (format!("Showing raw numbers: {error}"), Instant::now())),
             progress: None,
             excel_colors: false,
             original_colors_loaded: false,
@@ -300,69 +283,46 @@ impl TuiState {
     }
 
     fn switch_to_next_sheet(&mut self) -> Result<()> {
-        if self.sheet_names.len() <= 1 {
-            return Ok(()); // No other sheets to switch to
-        }
-
-        self.current_sheet_index = (self.current_sheet_index + 1) % self.sheet_names.len();
-        self.load_current_sheet()?;
-        self.reset_cursor();
-        self.clear_search(); // Clear search when changing sheets
-        Ok(())
+        self.switch_sheet((self.current_sheet_index + 1) % self.sheet_names.len())
     }
 
     fn switch_to_prev_sheet(&mut self) -> Result<()> {
-        if self.sheet_names.len() <= 1 {
-            return Ok(()); // No other sheets to switch to
-        }
-
-        self.current_sheet_index = if self.current_sheet_index == 0 {
+        self.switch_sheet(if self.current_sheet_index == 0 {
             self.sheet_names.len() - 1
         } else {
             self.current_sheet_index - 1
-        };
-        self.load_current_sheet()?;
-        self.reset_cursor();
-        self.clear_search(); // Clear search when changing sheets
-        Ok(())
+        })
     }
 
-    fn load_current_sheet(&mut self) -> Result<()> {
-        let sheet_name = self.sheet_names[self.current_sheet_index].clone();
-
-        // Load sheet lazily first to check size
-        let lazy_data = self.workbook.load_sheet_lazy(&sheet_name)?;
-        let sheet_height = lazy_data.height;
-
-        // Choose loading strategy based on size
-        self.sheet_data = if sheet_height > Self::LAZY_LOADING_THRESHOLD {
-            eprintln!(
-                "📊 Large file detected ({} rows) - using lazy loading",
-                sheet_height
-            );
+    fn load_sheet(workbook: &mut Workbook, name: &str) -> Result<SheetDataSource> {
+        let data = workbook.load_sheet_lazy(name)?;
+        Ok(if data.height > Self::LAZY_LOADING_THRESHOLD {
             SheetDataSource::Lazy {
-                data: lazy_data,
+                data,
                 cache: None,
                 cache_size: Self::ROW_CACHE_SIZE,
             }
         } else {
-            // Convert to eager loading for small files
-            SheetDataSource::Eager(lazy_data.to_sheet_data())
-        };
+            SheetDataSource::Eager(data.to_sheet_data())
+        })
+    }
 
-        // Recalculate column widths if horizontal scrolling is enabled
+    fn switch_sheet(&mut self, index: usize) -> Result<()> {
+        if index == self.current_sheet_index {
+            return Ok(());
+        }
+        self.sheet_data = Self::load_sheet(&mut self.workbook, &self.sheet_names[index])?;
+        self.current_sheet_index = index;
         if self.horizontal_scroll_enabled {
             self.column_widths = self.calculate_column_widths();
         }
-
-        Ok(())
-    }
-
-    fn reset_cursor(&mut self) {
         self.cursor_row = 0;
         self.cursor_col = 0;
         self.scroll_offset = 0;
         self.horizontal_scroll_offset = 0;
+        self.clear_search();
+        self.copy_feedback = None;
+        Ok(())
     }
 }
 
@@ -515,6 +475,63 @@ mod toss_eval_tests {
         assert!(text.contains("second-only"), "actual second sheet render");
         press(&mut app, KeyCode::Char('q'));
         assert!(app.should_quit);
+    }
+    #[test]
+    fn end_shows_the_complete_last_cell_in_one_frame() {
+        let mut app = app();
+        let width = 1024;
+        let mut row = vec![CellValue::String("abc".into()); width];
+        row[width - 1] = CellValue::String("last".into());
+        app.sheet_data = SheetDataSource::Eager(SheetData {
+            headers: vec!["Col".into(); width],
+            rows: vec![row],
+            formulas: vec![vec![None; width]],
+            width,
+            height: 1,
+            data_start: (1, 0),
+        });
+        app.column_widths = app.calculate_column_widths();
+        press(&mut app, KeyCode::End);
+        // Eight cells fit "abc", one separator and "last" exactly.
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(12, 14)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        assert_eq!(app.horizontal_scroll_offset, width - 2);
+        let buffer = terminal.backend().buffer();
+        for (i, c) in "last".chars().enumerate() {
+            let cell = &buffer[(6 + i as u16, 4)];
+            assert_eq!(cell.symbol(), c.to_string());
+            assert_eq!(cell.bg, ratatui::style::Color::Blue);
+        }
+        app.update_horizontal_scroll(0);
+        assert_eq!(app.visible_columns(0), width - 1..width);
+        press(&mut app, KeyCode::Home);
+        assert_eq!(app.visible_columns(7), 0..2);
+        assert_eq!(app.visible_columns(6), 0..1);
+    }
+    #[test]
+    fn help_describes_the_active_column_header() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('?'));
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(120, 70)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("Current column header"));
+        assert!(!text.contains("Current row highlight"));
+    }
+    #[test]
+    fn feedback_fits_tiny_terminals_and_long_unicode_messages() {
+        let mut app = app();
+        app.copy_feedback = Some(("界".repeat(21845), Instant::now()));
+        for (w, h) in [(1, 1), (16, 6), (80, 24)] {
+            let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+            terminal.draw(|frame| app.render(frame)).unwrap();
+        }
     }
     #[test]
     fn column_widths_match_terminal_cells_for_headers_and_values() {

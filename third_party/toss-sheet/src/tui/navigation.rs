@@ -121,17 +121,20 @@ impl TuiState {
             return;
         }
 
-        let visible_end = self.visible_columns(viewport_width).end;
-
-        // Scroll right if cursor is beyond visible area
-        if self.cursor_col >= visible_end {
-            self.horizontal_scroll_offset += 1;
+        // Work backwards from the cursor, even for long jumps such as End.
+        // Keep the existing left edge when the selected column already fits.
+        let mut start = self.cursor_col;
+        let mut remaining = viewport_width
+            .saturating_sub(self.column_widths.get(start).copied().unwrap_or_default());
+        while start > self.horizontal_scroll_offset {
+            let cost = self.column_widths[start - 1] + 1;
+            if cost > remaining {
+                break;
+            }
+            remaining -= cost;
+            start -= 1;
         }
-
-        // Scroll left if cursor is before visible area
-        if self.cursor_col < self.horizontal_scroll_offset {
-            self.horizontal_scroll_offset = self.cursor_col;
-        }
+        self.horizontal_scroll_offset = start;
     }
 
     pub(super) fn visible_columns(&self, viewport_width: usize) -> std::ops::Range<usize> {
@@ -142,13 +145,32 @@ impl TuiState {
         let mut end = start;
         let mut total_width = 0;
         for (column, width) in self.column_widths.iter().enumerate().skip(start) {
-            total_width += width + 1;
-            end = column + 1;
-            if total_width > viewport_width {
+            // Count only inter-column separators. Allow a single clipped
+            // column when even the active cell exceeds the viewport.
+            total_width += width + usize::from(column != start);
+            if column != start && total_width > viewport_width {
                 break;
             }
+            end = column + 1;
         }
         start..end
+    }
+
+    pub(super) fn move_up(&mut self) {
+        if self.cursor_row > 0 {
+            self.cursor_row -= 1;
+            // Auto-scroll up if cursor moves above viewport
+            if self.cursor_row < self.scroll_offset {
+                self.scroll_offset = self.cursor_row;
+            }
+        }
+    }
+
+    pub(super) fn move_down(&mut self) {
+        if self.cursor_row < self.sheet_data.height().saturating_sub(1) {
+            self.cursor_row += 1;
+            // Auto-scroll down will be handled in render based on viewport height
+        }
     }
 
     pub(super) fn move_left(&mut self) {

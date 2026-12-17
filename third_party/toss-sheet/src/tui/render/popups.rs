@@ -151,19 +151,16 @@ impl TuiState {
                 Span::raw("  Current cell (selected)"),
             ]),
             Line::from(vec![
-                Span::styled("  Dark gray bg     ", Style::default().bg(Color::DarkGray)),
-                Span::raw("  Current row highlight"),
-            ]),
-            Line::from(vec![
-                Span::styled("  Cyan text        ", Style::default().fg(Color::Cyan)),
-                Span::raw("  Current column highlight"),
+                Span::styled(
+                    "  Underline        ",
+                    Style::default().add_modifier(Modifier::UNDERLINED),
+                ),
+                Span::raw("  Current column header"),
             ]),
             Line::from(vec![
                 Span::styled(
-                    "  Yellow bold      ",
-                    Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(Modifier::BOLD),
+                    "  Bold             ",
+                    Style::default().add_modifier(Modifier::BOLD),
                 ),
                 Span::raw("  Column headers"),
             ]),
@@ -505,12 +502,15 @@ impl TuiState {
 
         // Create a small popup in the center
         let area = frame.area();
-        let popup_width = (message.len() as u16 + 6).min(60);
-        let popup_height = 3;
+        let popup_width = Span::raw(message)
+            .width()
+            .saturating_add(6)
+            .min(usize::from(area.width.min(60))) as u16;
+        let popup_height = area.height.min(3);
 
         let popup_area = Rect {
-            x: (area.width.saturating_sub(popup_width)) / 2,
-            y: (area.height.saturating_sub(popup_height)) / 2,
+            x: area.x + (area.width - popup_width) / 2,
+            y: area.y + (area.height - popup_height) / 2,
             width: popup_width,
             height: popup_height,
         };
@@ -525,19 +525,19 @@ impl TuiState {
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD),
         )]))
-        .style(Style::default().bg(Color::Green).fg(Color::White))
+        .style(Style::default().bg(Color::Black).fg(Color::White))
         .block(
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(
                     Style::default()
-                        .fg(Color::Green)
+                        .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD),
                 )
-                .title(" ✓ ")
+                .title(" Notice ")
                 .title_alignment(Alignment::Center),
         )
-        .alignment(Alignment::Center);
+        .alignment(Alignment::Left);
 
         frame.render_widget(feedback_paragraph, popup_area);
     }

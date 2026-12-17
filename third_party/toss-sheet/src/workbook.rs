@@ -99,22 +99,22 @@ impl Workbook {
         })
     }
 
-    pub fn enable_colors(&mut self) {
+    pub fn enable_colors(&mut self) -> Result<()> {
         if matches!(self.sheets, Some(Sheets::Xlsx(_))) {
-            match crate::colors::Catalog::load(self.source_bytes.as_ref().unwrap()) {
-                Ok(c) => self.catalog = Some(c),
-                Err(e) => eprintln!("Excel colors unavailable; using terminal theme: {e}"),
-            }
+            self.catalog = Some(crate::colors::Catalog::load(
+                self.source_bytes.as_ref().unwrap(),
+            )?);
         }
+        Ok(())
     }
-    pub(crate) fn enable_number_formats(&mut self) {
+    pub(crate) fn enable_number_formats(&mut self) -> Result<()> {
         if matches!(self.sheets, Some(Sheets::Xlsx(_))) && self.number_catalog.is_none() {
-            match crate::number_format::Catalog::load(self.source_bytes.as_ref().unwrap()) {
-                Ok(c) if c.active() => self.number_catalog = Some(c),
-                Ok(_) => {}
-                Err(e) => eprintln!("Excel number formats unavailable; showing raw values: {e}"),
+            let catalog = crate::number_format::Catalog::load(self.source_bytes.as_ref().unwrap())?;
+            if catalog.active() {
+                self.number_catalog = Some(catalog);
             }
         }
+        Ok(())
     }
     pub(crate) fn display_value(&self, row: usize, col: usize, value: &CellValue) -> String {
         self.number_catalog
@@ -135,7 +135,7 @@ impl Workbook {
     }
     pub fn prepare_colors(&mut self, name: &str) -> Result<()> {
         if self.catalog.is_none() {
-            self.enable_colors();
+            self.enable_colors()?;
         }
         if let (Some(Sheets::Xlsx(book)), Some(catalog)) = (&mut self.sheets, &self.catalog) {
             self.cell_colors = crate::xlsx_stream::collect_styles(book, name, catalog)?;
@@ -160,18 +160,19 @@ impl Workbook {
         Ok(self.load_sheet_lazy(name)?.to_sheet_data())
     }
     pub fn load_sheet_lazy(&mut self, name: &str) -> Result<LazySheetData> {
-        self.cell_colors.clear();
-        self.number_styles.clear();
+        // A failed switch must leave the active sheet's display styles intact.
+        let mut cell_colors = Default::default();
+        let mut number_styles = Default::default();
         let (range, formulas) = if let Some(sheets) = &mut self.sheets {
             let (range, formulas) = match sheets {
                 Sheets::Xlsx(book) => crate::xlsx_stream::load_formatted(
                     book,
                     name,
                     self.catalog.as_ref(),
-                    &mut self.cell_colors,
+                    &mut cell_colors,
                     self.number_catalog
                         .as_ref()
-                        .map(|c| (c, &mut self.number_styles)),
+                        .map(|c| (c, &mut number_styles)),
                 )?,
                 other => {
                     let range = other
@@ -195,6 +196,8 @@ impl Workbook {
             range.start().zip(range.end()),
             formulas.as_ref().and_then(|f| f.start().zip(f.end())),
         )?;
+        self.cell_colors = cell_colors;
+        self.number_styles = number_styles;
         let mut data = LazySheetData::with_shared(range.clone(), formulas, self.no_header);
         if !self.no_header
             && self.number_catalog.is_some()

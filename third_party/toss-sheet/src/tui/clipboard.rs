@@ -65,21 +65,4 @@ impl TuiState {
             }
         }
     }
-
-    pub(super) fn move_up(&mut self) {
-        if self.cursor_row > 0 {
-            self.cursor_row -= 1;
-            // Auto-scroll up if cursor moves above viewport
-            if self.cursor_row < self.scroll_offset {
-                self.scroll_offset = self.cursor_row;
-            }
-        }
-    }
-
-    pub(super) fn move_down(&mut self) {
-        if self.cursor_row < self.sheet_data.height().saturating_sub(1) {
-            self.cursor_row += 1;
-            // Auto-scroll down will be handled in render based on viewport height
-        }
-    }
 }
