@@ -66,7 +66,9 @@ pub(super) fn build(manifest: &Path, out: &Path) {
         );
     }
 
-    let fingerprint = ffmpeg_fingerprint(manifest);
+    // cl accepts '-' as well as '/'. Use '-' to avoid MSYS path conversion.
+    let crt = if crate::static_crt() { "-MT" } else { "-MD" };
+    let fingerprint = ffmpeg_fingerprint(manifest, crt);
     let cache = manifest
         .join(NATIVE_CACHE)
         .join(format!("{fingerprint}-ffmpeg"));
@@ -133,7 +135,7 @@ pub(super) fn build(manifest: &Path, out: &Path) {
          command -v make >/dev/null 2>&1 || \
          {{ echo 'MSYS2 make not found — install it: pacman -S make' >&2; exit 127; }}\n\
          cd '{build}'\n\
-         '{source}/configure' {options}\n\
+         '{source}/configure' {options} --extra-cflags={crt}\n\
          make -j{jobs}\n",
         build = windows_to_posix(&build),
         source = windows_to_posix(&source),
@@ -172,7 +174,7 @@ pub(super) fn build(manifest: &Path, out: &Path) {
     let mut compile = Command::new(&cl);
     compile
         // `/utf-8` matches the flag FFmpeg's own MSVC build passes to cl.
-        .args(["/nologo", "/O2", "/W3", "/utf-8", "/c"])
+        .args(["/nologo", "/O2", "/W3", "/utf-8", crt, "/c"])
         .arg(&shim)
         .arg(format!("/Fo{}", obj.display()))
         // Two roots: the vendored headers, plus the *generated* ones —
@@ -208,10 +210,11 @@ pub(super) fn build(manifest: &Path, out: &Path) {
 /// What the FFmpeg build would have been built from (mirrors
 /// `native_fingerprint`, with FFmpeg's own inputs and two extra tool
 /// identities: NASM decides whether asm objects exist at all).
-fn ffmpeg_fingerprint(manifest: &Path) -> String {
+fn ffmpeg_fingerprint(manifest: &Path, crt: &str) -> String {
     let mut state = Fnv::new();
 
     state.feed(env::consts::OS.as_bytes());
+    state.feed(crt.as_bytes());
     for name in [
         "CARGO_CFG_TARGET",
         "CARGO_CFG_TARGET_ARCH",

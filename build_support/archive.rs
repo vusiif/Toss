@@ -424,11 +424,7 @@ fn configure(cmake: &str, source: &Path, build: &Path, options: &[&str]) {
 /// Match Cargo's selected CRT so a static Rust EXE never imports a dynamic
 /// C heap through libarchive, zlib or liblzma.
 fn msvc_runtime() -> &'static str {
-    if env::var("CARGO_CFG_TARGET_FEATURE")
-        .unwrap_or_default()
-        .split(',')
-        .any(|feature| feature == "crt-static")
-    {
+    if crate::static_crt() {
         "MultiThreaded"
     } else {
         "MultiThreadedDLL"

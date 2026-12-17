@@ -40,7 +40,7 @@ jobs:
           rustup default stable
           rustup component add --toolchain stable rustfmt clippy
 
-      # The native libraries zlib + liblzma + libarchive are keyed by their
+      # The native libraries zlib, liblzma, libarchive and FFmpeg are keyed by their
       # real inputs — toolchain, configure flags, vendored sources, build scripts —
       # not by the per-invocation OUT_DIR, so clippy, tests and release all
       # share one build. rust-cache handles Rust dependencies; this handles
@@ -49,13 +49,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .native-cache
-          key: ${{ runner.os }}-toss-native-${{ hashFiles('third_party/**', 'build.rs', 'build_support/**') }}
+          key: ${{ runner.os }}-toss-native-${{ hashFiles('third_party/libarchive/**', 'third_party/zlib/**', 'third_party/xz/**', 'third_party/ffmpeg/**', 'src/platform/windows/media/hevc_shim.c', 'src/platform/portable/media/media_shim.c', '.cargo/config.toml', 'build.rs', 'build_support/**') }}
           restore-keys: |
             ${{ runner.os }}-toss-native-
 
-      # Default behaviour, deliberately. build.rs compiles zlib, liblzma and
-      # libarchive inside target/, so caching target/ caches the native build
-      # too — no separate key, no extra directory to reason about.
+      # Rust dependencies are cached separately from .native-cache.
       - uses: Swatinem/rust-cache@v2
 
       # Windows needs MSYS2's bash+make, NASM and the existing VS toolchain.
@@ -207,7 +205,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .native-cache
-          key: ${{ runner.os }}-toss-native-${{ hashFiles('third_party/**', 'build.rs', 'build_support/**') }}
+          key: ${{ runner.os }}-toss-native-${{ hashFiles('third_party/libarchive/**', 'third_party/zlib/**', 'third_party/xz/**', 'third_party/ffmpeg/**', 'src/platform/windows/media/hevc_shim.c', 'src/platform/portable/media/media_shim.c', '.cargo/config.toml', 'build.rs', 'build_support/**') }}
           restore-keys: |
             ${{ runner.os }}-toss-native-
 

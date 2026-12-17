@@ -41,6 +41,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/platform/windows/media/hevc_shim.c");
     println!("cargo:rerun-if-changed=src/platform/portable/media/media_shim.c");
     println!("cargo:rerun-if-env-changed=TOSS_FFMPEG_NO_ASM");
+    println!("cargo:rerun-if-env-changed=TOSS_BASH");
+    println!("cargo:rerun-if-env-changed=TOSS_NASM");
     println!("cargo:rerun-if-env-changed=CMAKE");
 
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets this"));
@@ -53,6 +55,13 @@ fn main() {
     if env::var_os("CARGO_FEATURE_MEDIA").is_some() {
         ffmpeg::build(&manifest, &out);
     }
+}
+
+fn static_crt() -> bool {
+    env::var("CARGO_CFG_TARGET_FEATURE")
+        .unwrap_or_default()
+        .split(',')
+        .any(|feature| feature == "crt-static")
 }
 
 fn run(command: &mut Command, stage: &str) {
