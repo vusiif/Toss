@@ -329,6 +329,8 @@ fn run(mut state: Box<SoftwareState>, window: Window) -> Result<(), TossError> {
     // `UpdateWindow` could throw away this window's own quit.
     drain_quit();
 
+    // Keep the Box as the owner, but access its contents only through this
+    // pointer until the window procedure has been detached.
     let state_ptr = std::ptr::from_mut(&mut *state);
     // SAFETY: `state` is a live box that outlives the loop below, and
     // `GWLP_USERDATA` is the slot Windows reserves for exactly this use.
@@ -366,11 +368,16 @@ fn run(mut state: Box<SoftwareState>, window: Window) -> Result<(), TossError> {
     let mut message = MSG::default();
     let mut failure: Option<TossError> = None;
     loop {
-        // End the state borrow before waiting for input or dispatching it.
-        if let Some(timer) = frame_timer.as_deref()
-            && let Some(delay) = pacing::frame_delay(&state, state.last_tick.elapsed())
-        {
-            pacing::wait_for_frame(timer, delay, window.handle);
+        if let Some(timer) = frame_timer.as_deref() {
+            // SAFETY: All callbacks run on this thread. Only the delay
+            // escapes this borrow, before any wait or message dispatch.
+            let delay = unsafe {
+                let attached = &*state_ptr;
+                pacing::frame_delay(attached, attached.last_tick.elapsed())
+            };
+            if let Some(delay) = delay {
+                pacing::wait_for_frame(timer, delay, window.handle);
+            }
         }
 
         // SAFETY: `message` is valid writable storage and no other loop runs

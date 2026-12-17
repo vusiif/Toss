@@ -7,13 +7,12 @@
 //! keyboard handling, seeking and fullscreen are P7-C, and an audio-only file
 //! never comes here (D2: no dummy window).
 //!
-//! The event pump is what this file exists to host. P7-A blocked on
-//! `GetEvent`; a window that blocks cannot repaint, so the pump runs off a
-//! timer and consumes events non-blockingly (`MF_EVENT_FLAG_NO_WAIT`). The
-//! state rides in `GWLP_USERDATA` under the same rules Phase 6 established
-//! for the viewer: each arm of the window procedure takes its own reference
-//! and lets go before anything that could re-enter it.
+//! The pump runs off a timer and consumes events non-blockingly
+//! (`MF_EVENT_FLAG_NO_WAIT`). Calls to the renderer or window manager may
+//! re-enter the window procedure on this thread. Every callback shares the
+//! state through `GWLP_USERDATA`, with updates confined to individual cells.
 use crate::core::error::TossError;
+use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{
     ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM,
@@ -68,21 +67,33 @@ struct PlayerState {
     /// Whether playback is paused — Space's other half. The session's own
     /// transitions are asynchronous; this tracks what *Toss asked for*,
     /// which is exactly what the next key press needs to know.
-    paused: bool,
+    paused: Cell<bool>,
     /// Where the window was before full screen, so F can put it back
     /// exactly — position and size, never the style: driving the style to
     /// `WS_POPUP` is what made the first attempt's edges look like another
     /// operating system's.
-    saved_rect: (i32, i32, i32, i32),
-    /// Whether the window is covering the screen, plus the style and
-    /// open — a seek is clamped into it so asking for past-the-end lands on
-    /// the end (and ends) instead of hanging with nothing to play.
+    saved_rect: Cell<(i32, i32, i32, i32)>,
+    /// Duration at open, used to clamp seeks to the end of the file.
     duration: i64,
-    /// A failure the event pump saw, carried out of the message loop — the
-    /// same way the viewer carries a decode failure: the window procedure
-    /// cannot return a `TossError`, so the state holds it until `run` can.
-    error: Option<TossError>,
+    /// Preserve the first failure even if an outer callback also fails
+    /// after returning from a nested message.
+    error: OnceCell<TossError>,
 }
+
+impl PlayerState {
+    fn record_error(&self, error: TossError) {
+        let _ = self.error.set(error);
+    }
+
+    fn is_attached(&self, window: HWND) -> bool {
+        // A nested callback may have closed the window during a COM call.
+        // SAFETY: Only compare the slot value. A dead handle returns zero.
+        unsafe {
+            GetWindowLongPtrW(window, GWLP_USERDATA) == std::ptr::from_ref(self).addr() as isize
+        }
+    }
+}
+
 /// A window, created here and destroyed either by its own `WM_CLOSE` or, on
 /// an error path, by this value's `Drop`.
 pub(super) struct Window {
@@ -163,10 +174,10 @@ pub(super) fn run(
     let mut state = Box::new(PlayerState {
         session,
         path: path.to_path_buf(),
-        error: None,
-        paused: false,
+        error: OnceCell::new(),
+        paused: Cell::new(false),
         duration,
-        saved_rect: (0, 0, 0, 0),
+        saved_rect: Cell::new((0, 0, 0, 0)),
     });
     // A previous attempt's torn-down window may have posted a `WM_QUIT` that
     // would stop this loop before it starts. Discard it *before* attaching or
@@ -182,7 +193,7 @@ pub(super) fn run(
         SetWindowLongPtrW(
             window.handle,
             GWLP_USERDATA,
-            std::ptr::from_mut(&mut *state).expose_provenance() as isize,
+            std::ptr::from_ref(&*state).expose_provenance() as isize,
         );
         // SAFETY: the timer dies with the window; zero means it was never
         // installed, which is a real failure rather than a detail to ignore.
@@ -267,11 +278,7 @@ fn detach_and_destroy(window: HWND) {
         }
     }
 }
-/// The window procedure: host the timer, and nothing else.
-///
-/// There is no key handling here (P7-C) and no painting — the EVR owns the
-/// picture, the class brush owns the black behind it, and `WM_CLOSE` through
-/// `DefWindowProcW` is what a person gets from the title-bar cross.
+/// Handle playback events and keyboard controls. The EVR owns the picture.
 unsafe extern "system" fn window_proc(
     window: HWND,
     message: u32,
@@ -296,7 +303,8 @@ unsafe extern "system" fn window_proc(
             // that blocks stops repainting, which is the whole reason this
             // window exists.
             WM_TIMER if slot != 0 => {
-                if pump(&mut *(slot as *mut PlayerState)) {
+                let state = &*(slot as *const PlayerState);
+                if pump(state) && state.is_attached(window) {
                     let _ = DestroyWindow(window);
                 }
                 LRESULT(0)
@@ -307,30 +315,28 @@ unsafe extern "system" fn window_proc(
             // so this is the same route the event pump uses, and `run`
             // reports whatever was left there.
             WM_KEYDOWN if slot != 0 => {
-                let state = slot as *mut PlayerState;
+                let state = &*(slot as *const PlayerState);
                 let key = wparam.0 as u16;
                 let outcome = match key {
                     // Play/pause: VT_EMPTY on Start means "from here", and
                     // `paused` remembers which half of the toggle the next
                     // press is for.
                     k if k == VK_SPACE.0 => {
-                        let state = &mut *state;
-                        let outcome = if state.paused {
+                        // Publish the intent before COM can dispatch another
+                        // Space. Either operation closes the window on error.
+                        let paused = state.paused.get();
+                        state.paused.set(!paused);
+                        if paused {
                             super::backend::resume(&state.session, &state.path)
                         } else {
                             super::backend::pause(&state.session, &state.path)
-                        };
-                        if outcome.is_ok() {
-                            state.paused = !state.paused;
                         }
-                        outcome
                     }
                     // Seek by the fixed step, from where the clock is now.
                     // A step is added in 100-ns units; the backend clamps
                     // the result at zero, and running off the end is MF's
                     // answer to give.
                     k if k == VK_RIGHT.0 || k == VK_LEFT.0 => {
-                        let state = &*state;
                         let direction = if key == VK_RIGHT.0 { 1 } else { -1 };
                         let current = super::backend::current_time(&state.session, &state.path);
                         current.and_then(|now| {
@@ -347,7 +353,6 @@ unsafe extern "system" fn window_proc(
                     // an OSD, and the console line that could carry it
                     // belongs to the companion milestone, not this one.
                     k if k == VK_UP.0 || k == VK_DOWN.0 => {
-                        let state = &*state;
                         let direction = if key == VK_UP.0 { 1.0_f32 } else { -1.0_f32 };
                         let level = super::backend::volume(&state.session, &state.path);
                         let outcome = level.and_then(|level| {
@@ -386,8 +391,10 @@ unsafe extern "system" fn window_proc(
                     _ => return DefWindowProcW(window, message, wparam, lparam),
                 };
                 if let Err(err) = outcome {
-                    (*state).error = Some(err);
-                    let _ = DestroyWindow(window);
+                    state.record_error(err);
+                    if state.is_attached(window) {
+                        let _ = DestroyWindow(window);
+                    }
                 }
                 LRESULT(0)
             }
@@ -419,32 +426,41 @@ unsafe extern "system" fn window_proc(
 /// A file with no video finds nothing to switch (the backend reports that
 /// as a plain "done"), so the window is left exactly as it was — D2 lists
 /// fullscreen against *video*.
-unsafe fn toggle_fullscreen(window: HWND, state: *mut PlayerState) -> Result<(), TossError> {
-    // SAFETY: The slot points to the state owned by `run`. Copy the data used
-    // below before calling the renderer or any API that can send messages.
+unsafe fn toggle_fullscreen(window: HWND, state: &PlayerState) -> Result<(), TossError> {
+    let session = &state.session;
+    let path = &state.path;
+    let turning_on = !super::backend::fullscreen_active(session, path)?;
+    if !state.is_attached(window) {
+        return Ok(());
+    }
+    // SAFETY: Recheck the window after calls that may dispatch messages.
     unsafe {
-        let session = (*state).session.clone();
-        let path = (*state).path.clone();
-        let turning_on = !super::backend::fullscreen_active(&session, &path)?;
         if turning_on {
             let mut rect = RECT::default();
             let _ = GetWindowRect(window, &mut rect);
-            if super::backend::set_fullscreen(&session, &path, true)? {
-                (*state).saved_rect = (rect.left, rect.top, rect.right, rect.bottom);
-                let _ = SetWindowPos(
-                    window,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    GetSystemMetrics(SM_CXSCREEN),
-                    GetSystemMetrics(SM_CYSCREEN),
-                    Default::default(),
-                );
+            state
+                .saved_rect
+                .set((rect.left, rect.top, rect.right, rect.bottom));
+        }
+        if !super::backend::set_fullscreen(session, path, turning_on)? || !state.is_attached(window)
+        {
+            return Ok(());
+        }
+        if turning_on {
+            let _ = SetWindowPos(
+                window,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                GetSystemMetrics(SM_CXSCREEN),
+                GetSystemMetrics(SM_CYSCREEN),
+                Default::default(),
+            );
+            if state.is_attached(window) {
                 let _ = SetForegroundWindow(window);
             }
         } else {
-            let (left, top, right, bottom) = (*state).saved_rect;
-            super::backend::set_fullscreen(&session, &path, false)?;
+            let (left, top, right, bottom) = state.saved_rect.get();
             let _ = SetWindowPos(
                 window,
                 Some(HWND_NOTOPMOST),
@@ -469,7 +485,7 @@ unsafe fn toggle_fullscreen(window: HWND, state: *mut PlayerState) -> Result<(),
 /// `GetEvent` with `NO_WAIT` returning an error means *nothing is waiting*,
 /// which is the answer most timer ticks get; the failures that matter arrive
 /// as events with a failing **status**, which is the branch below.
-fn pump(state: &mut PlayerState) -> bool {
+fn pump(state: &PlayerState) -> bool {
     loop {
         // SAFETY: the session is owned by `state`, which outlives this call,
         // and the event handed back is owned by this loop until it drops.
@@ -486,21 +502,21 @@ fn pump(state: &mut PlayerState) -> bool {
             let kind = match event.GetType() {
                 Ok(kind) => kind,
                 Err(err) => {
-                    state.error = Some(super::failed(&state.path, "read a media event", err));
+                    state.record_error(super::failed(&state.path, "read a media event", err));
                     return true;
                 }
             };
             let status = match event.GetStatus() {
                 Ok(status) => status,
                 Err(err) => {
-                    state.error = Some(super::failed(&state.path, "read an event's status", err));
+                    state.record_error(super::failed(&state.path, "read an event's status", err));
                     return true;
                 }
             };
             (kind, status)
         };
         if status.is_err() {
-            state.error = Some(super::from_hresult(&state.path, "play the file", status));
+            state.record_error(super::from_hresult(&state.path, "play the file", status));
             return true;
         }
         if kind == MEEndOfPresentation.0 as u32 {
