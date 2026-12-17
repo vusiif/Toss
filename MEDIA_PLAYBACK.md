@@ -652,6 +652,19 @@ BGRA buffers. When playback falls behind, one timer tick can promote up
 to four due pictures. It draws only the latest of those pictures, even
 if the decoder reaches EOF during that tick.
 
+For adjacent timestamps up to 20 ms apart (50 fps or faster), the
+message loop can also wait for the next picture's presentation time.
+It subtracts time spent decoding and drawing since the last clock sample.
+An unnamed high-resolution waitable timer wakes the loop for one
+additional `WM_TIMER` message. Input interrupts the wait. The handler
+checks the clock again before promoting a picture.
+
+The regular window timer stays active if the extra timer is unavailable
+or a wait fails. Pausing, seeking and reaching EOF disable the extra
+wait. The `media` feature enables `Win32_System_Threading` for the timer
+and `Win32_Security` for its creation signature in the existing `windows`
+crate. The player makes no system timer resolution request.
+
 The software path limits each side to 16,384 pixels and each packed
 BGRA picture to 144 MiB. An output slot can briefly hold both its old
 allocation and a replacement when dimensions change. The decoder also
@@ -969,6 +982,52 @@ The small [Main10 regression fixture](tests/corpus/media/hevc-resize.mkv)
 also changes from 192 × 128 to 256 × 96. The pixel count stays constant
 while the row stride changes. The test checks both output slots and
 verifies that decoding ahead leaves the displayed pixels intact.
+
+#### Windows 1080p60 presentation timing (2026-12-17)
+
+Four initial runs of `bb7d3c33` decoded all 1,920 pictures. The player
+skipped drawing 48 while catching up. Before each skip, consecutive
+timer callbacks started more than 17 ms apart (median 30.0 ms). None
+of those preceding callbacks took more than 16.7 ms. Moving the start
+of the clock past the first paint or requesting 1 or 5 ms timer
+resolution still left missed draws on this host.
+
+Eight alternating pairs compared `bb7d3c33` and `259b6252` on an
+eight-second 1080p60 8-bit HEVC clip. Each instrumented process ran
+the software player in a 640 × 480 window on an inactive Windows desktop.
+Draw times mark GDI return for distinct presentation timestamps. They
+exclude composition and physical display refresh. Each value below is
+the median of the eight per-run measurements, including the slowest run.
+
+| Metric | Regular timer | With frame deadlines |
+| --- | ---: | ---: |
+| Distinct pictures drawn out of 480 | 470 | 480 |
+| 95th percentile of draw intervals (ms) | 30.8 | 18.5 |
+| Timer callbacks per run | 510.5 | 971 |
+| Probe process CPU time (s) | 4.49 | 4.77 |
+| Read and decode calls on the window thread (ms) | 31 | 28 |
+| Convert and publish BGRA (ms) | 302 | 279 |
+| GDI stretch (ms) | 2995 | 3067 |
+| Time between timer callbacks (ms) | 4619 | 4591 |
+
+The last four rows sum intervals during timer-driven playback within
+each run. Decoder workers also run outside the window thread's decode
+calls. Process CPU time includes their work, startup, shutdown and
+writing the timing events. More callbacks generate more events.
+
+Frame deadlines improved the draw count in seven pairs. Six runs drew
+all 480 pictures, one drew 476 and one drew 396. In the 396-picture
+run, the longest callback took 201 ms, including 180 ms in read and
+decode calls and 18 ms in GDI. The cause of that stall remains open.
+Across all eight runs the regular timer drew 3,753 pictures and the
+new version drew 3,752. The improvement in typical spacing costs more
+wakeups and about 6% more median process CPU time on this clip.
+
+Five separate trials posted pause, resume and Esc from another thread.
+No new picture appeared during the pause and all five resumed drawing
+before Esc closed the window. A forced fallback run drew 470 pictures
+and reached the last timestamp. In one 4K30 comparison both versions
+drew all 240 pictures.
 
 ## 10. Non-goals
 
