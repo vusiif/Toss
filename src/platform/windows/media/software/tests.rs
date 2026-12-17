@@ -83,6 +83,36 @@ fn the_clock_freezes_while_paused_and_jumps_on_seek() {
 }
 
 #[test]
+fn frame_wakeup_uses_the_remaining_time_to_the_next_picture() {
+    let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
+    let delay = |state: &SoftwareState, ms| pacing::frame_delay(state, Duration::from_millis(ms));
+    assert_eq!(delay(&state, 0), None);
+    assert!(decode_pending(&mut state).unwrap());
+    assert_eq!(delay(&state, 90), None, "10 fps uses the regular timer");
+
+    state.pending.pts_100ns = 170_000;
+    state.clock.media = Duration::from_millis(2);
+    assert_eq!(delay(&state, 6), Some(Duration::from_millis(9)));
+    assert_eq!(delay(&state, 16), Some(Duration::ZERO));
+    state.pending.pts_100ns = 200_001;
+    assert_eq!(delay(&state, 0), None);
+    state.pending.pts_100ns = 200_000;
+    assert_eq!(delay(&state, 0), Some(Duration::from_millis(18)));
+    state.visible.pts_100ns = 200_000;
+    assert_eq!(delay(&state, 0), None);
+
+    state.visible.pts_100ns = 0;
+    state.clock.paused = true;
+    assert_eq!(delay(&state, 0), None);
+    state.clock.paused = false;
+    state.exhausted = true;
+    assert_eq!(delay(&state, 0), None);
+    state.exhausted = false;
+    request_seek(&mut state, 5_000_000);
+    assert_eq!(delay(&state, 0), None);
+}
+
+#[test]
 fn the_lookahead_is_not_shown_before_its_pts_and_pause_freezes_it() {
     // Three pictures 100 ms apart: 0, 100 ms, 200 ms.
     let mut model = Model::new(&[

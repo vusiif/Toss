@@ -47,6 +47,8 @@ image = [
 media = [
     "dep:windows",
     "windows/Win32_System_Console",
+    "windows/Win32_Security",
+    "windows/Win32_System_Threading",
     "dep:unicode-width",
     "dep:winit",
     "dep:softbuffer",

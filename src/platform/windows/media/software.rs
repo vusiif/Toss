@@ -30,6 +30,7 @@
 //! v1 is silent video only: no audio stream is opened, `Up`/`Down` do
 //! nothing, and the console says so plainly rather than implying sound.
 
+mod pacing;
 mod paint;
 mod playback;
 
@@ -76,8 +77,7 @@ const CLASS_NAME: PCWSTR = w!("TossSoftwarePlayer");
 const WIDTH: i32 = 640;
 const HEIGHT: i32 = 480;
 
-/// The timer that drives pacing and decoding, in milliseconds. Short enough
-/// that a 60 fps file is not visibly late, long enough not to spin.
+/// Regular decode timer and fallback when precise presentation is unavailable.
 const TIMER_DECODE: usize = 1;
 const DECODE_INTERVAL_MS: u32 = 10;
 
@@ -357,9 +357,17 @@ fn run(mut state: Box<SoftwareState>, window: Window) -> Result<(), TossError> {
         let _ = UpdateWindow(window.handle);
     }
 
+    let frame_timer = pacing::frame_timer();
     let mut message = MSG::default();
     let mut failure: Option<TossError> = None;
     loop {
+        // End the state borrow before waiting for input or dispatching it.
+        if let Some(timer) = frame_timer.as_deref()
+            && let Some(delay) = pacing::frame_delay(&state, state.last_tick.elapsed())
+        {
+            pacing::wait_for_frame(timer, delay, window.handle);
+        }
+
         // SAFETY: `message` is valid writable storage and no other loop runs
         // on this thread. Positive = a message, zero = `WM_QUIT`, negative =
         // failure — read as a number, never as a boolean.
