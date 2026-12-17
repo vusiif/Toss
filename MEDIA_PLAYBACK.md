@@ -808,6 +808,61 @@ with key repeat, the median longest tick rose from 64 to 69 ms. The
 short-GOP repeat case improved in only three of six pairs. Regular
 playback and decoder thread selection are unchanged.
 
+#### Cancelling a Windows software seek (2026-12-17)
+
+During a seek, the player checks the window thread's queue after
+skipping a non-video packet, receiving a request for more decoder input
+or discarding a preroll picture. A pending key, mouse button or posted
+message ends the tick. The message loop handles it after the player
+releases its mutable borrow of the playback state. A repeated target
+resumes the seek at the current reader position. Only decoded pictures
+count against the picture budget. A single FFmpeg call can still delay
+cancellation.
+
+The probe compared `3a827cec` and `9bbb163d` on one eight-core Windows
+host. It used one logical processor on each of two or four distinct
+cores, or all 16 logical processors. It verified the process affinity
+mask and FFmpeg's CPU count before opening the file. These limits model
+available parallelism on this host. They cannot reproduce the clocks,
+cache or power limits of a smaller machine.
+
+On an inactive desktop, the probe paused the 4K30 10-bit long-GOP motion
+clip and posted Right to seek from the first picture to 5 s. Another
+thread posted Esc after a requested delay of 5 ms (early) or 125 or
+251 ms (later) from the first seek tick. Scheduling delayed some posts,
+especially with two processors. The table gives median milliseconds
+from the actual Esc post, before → after, across five early and ten
+later trials per build and processor count.
+
+| Logical processors | Early Esc to WM_DESTROY | Later Esc to WM_DESTROY | Early Esc to playback return |
+| ---: | ---: | ---: | ---: |
+| 2 | 60.30 → 17.70 | 22.67 → 8.40 | 109.85 → 60.46 |
+| 4 | 56.63 → 30.49 | 7.65 → 5.02 | 107.77 → 72.43 |
+| 16 | 64.15 → 2.11 | 2.99 → 3.16 | 142.41 → 107.29 |
+
+All 90 cancellations kept the initial picture until window destruction.
+The longest early interval to `WM_DESTROY` on the updated build was
+45.2 ms. Playback returns later because it also cleans up the decoder.
+
+Without cancellation, all 96 trials drew the 5 s picture. Each cell
+below gives medians from eight alternating pairs in two batches of four.
+The repeat trial used a 33 ms timer to post more Right messages starting
+after 100 ms. Latency runs from the first Right post to GDI return,
+excluding physical key input and desktop composition. CPU seconds sum
+kernel and user time for the whole process from just before the pause
+request through the landing draw (`GetProcessTimes`). This includes
+more threads than the worker-only measurements above.
+
+| Logical processors | Single press (ms) | Process CPU (s) | Repeated press (ms) | Process CPU (s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 1491 → 1570 | 2.68 → 2.75 | 1500 → 1501 | 2.73 → 2.70 |
+| 4 | 858 → 878 | 3.23 → 3.20 | 944 → 968 | 3.37 → 3.39 |
+| 16 | 597 → 621 | 6.54 → 6.22 | 655 → 597 | 6.30 → 6.33 |
+
+Early cancellation improved at all three processor counts. Single-press
+latency medians rose by 2–5%. Repeat latency and process CPU time varied
+in both directions across the three configurations.
+
 ## 10. Non-goals
 
 Repeated because they are what gets added "while we are in here":
