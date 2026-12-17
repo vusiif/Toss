@@ -322,16 +322,11 @@ fn yielding_for_input_preserves_the_seek_and_visible_picture() {
     assert_eq!(state.pending.pts_100ns, 6_000_000);
 }
 
-#[test]
-fn a_posted_message_keeps_interrupting_preroll_until_removed() {
+fn with_posted_message(run: impl FnOnce()) {
     use windows::Win32::Foundation::WPARAM;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetQueueStatus, PostMessageW, QS_POSTMESSAGE, WM_APP,
     };
-
-    let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
-    state.clock.paused = true;
-    request_seek(&mut state, 8_500_000);
 
     let mut msg = MSG::default();
     // SAFETY: Create the calling thread's queue and post a private message
@@ -342,15 +337,62 @@ fn a_posted_message_keeps_interrupting_preroll_until_removed() {
         PostMessageW(None, WM_APP, WPARAM(0), LPARAM(0)).unwrap();
         let _ = GetQueueStatus(QS_POSTMESSAGE);
     }
+    run();
+    // SAFETY: Remove only the private message posted above on this thread.
+    assert!(unsafe { PeekMessageW(&mut msg, None, WM_APP, WM_APP, PM_REMOVE) }.as_bool());
+}
+
+#[test]
+fn queued_input_preserves_on_time_lookahead_until_the_picture_ends() {
+    let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
+    let mut shown = Vec::new();
+    with_posted_message(|| {
+        state.clock.seek_to(units(1_999_999));
+        assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
+        assert!(state.pending_valid);
+        assert_eq!(state.pending.pts_100ns, 2_000_000);
+
+        state.clock.seek_to(units(3_000_000));
+        assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
+        assert!(!state.pending_valid);
+    });
+    assert_eq!(shown, [1_000_000, 2_000_000]);
+}
+
+#[test]
+fn catch_up_yields_before_decoding_another_picture_for_queued_input() {
+    let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
+    assert!(decode_pending(&mut state).unwrap());
+    state.clock.seek_to(units(3_500_000));
+    let mut shown = Vec::new();
+    with_posted_message(|| {
+        assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
+    });
+    assert_eq!(shown, [1_000_000]);
+    assert!(!state.pending_valid);
+    assert!(!state.exhausted);
+
+    // Resume from the next picture without resetting the presentation clock.
+    assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
+    assert_eq!(shown, [1_000_000, 3_000_000]);
+    assert!(state.pending_valid);
+    assert_eq!(state.pending.pts_100ns, 4_000_000);
+}
+
+#[test]
+fn a_posted_message_keeps_interrupting_preroll_until_removed() {
+    let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
+    state.clock.paused = true;
+    request_seek(&mut state, 8_500_000);
 
     // Three uninterrupted ticks suffice to land. With a pending message,
     // each tick may only advance one packet or preroll picture.
     let mut shown = Vec::new();
-    for _ in 0..3 {
-        assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
-    }
-    // SAFETY: Remove only the private message posted above on this thread.
-    assert!(unsafe { PeekMessageW(&mut msg, None, WM_APP, WM_APP, PM_REMOVE) }.as_bool());
+    with_posted_message(|| {
+        for _ in 0..3 {
+            assert!(!playback::service_tick(&mut state, |s| shown.push(s.visible.pts_100ns)));
+        }
+    });
     assert!(shown.is_empty());
     assert!(state.seeking.as_ref().unwrap().started);
 

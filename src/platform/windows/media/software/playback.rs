@@ -42,6 +42,15 @@ pub(super) fn on_tick(state: &mut SoftwareState, window: HWND) -> bool {
     service_tick(state, |state| present(state, window))
 }
 
+fn visible_end(state: &SoftwareState) -> Duration {
+    units(
+        state
+            .visible
+            .pts_100ns
+            .saturating_add(state.visible.duration_100ns.max(0)),
+    )
+}
+
 pub(super) fn service_tick(state: &mut SoftwareState, show: impl FnOnce(&SoftwareState)) -> bool {
     // A pending seek is serviced first, and even while paused, so the sought
     // picture appears without resuming and Esc stays responsive throughout.
@@ -50,13 +59,7 @@ pub(super) fn service_tick(state: &mut SoftwareState, show: impl FnOnce(&Softwar
     }
 
     if state.exhausted {
-        let end = units(
-            state
-                .visible
-                .pts_100ns
-                .saturating_add(state.visible.duration_100ns.max(0)),
-        );
-        return state.clock.media >= end;
+        return state.clock.media >= visible_end(state);
     }
     if state.clock.paused {
         return false;
@@ -82,6 +85,11 @@ pub(super) fn service_tick(state: &mut SoftwareState, show: impl FnOnce(&Softwar
         }
         promote(state);
         budget -= 1;
+        // While catching up, let queued input interrupt the batch before
+        // another blocking decode. On-time lookahead needs no queue query.
+        if budget > 0 && state.clock.media >= visible_end(state) && input_pending() {
+            break;
+        }
     }
 
     // A late tick can promote several pictures. Only the last one needs
