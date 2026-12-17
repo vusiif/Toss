@@ -44,16 +44,16 @@ pub fn view_with_options(path: &Path, xlsx: bool, options: SheetOptions) -> Resu
             )
         }
         .map_err(|error| {
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
-            {
-                TossError::PermissionDenied(path.to_path_buf())
-            } else {
-                TossError::CorruptInput {
+            use std::io::{Error, ErrorKind};
+            match error.downcast_ref::<Error>().map(Error::kind) {
+                Some(ErrorKind::NotFound) => TossError::InputNotFound(path.to_path_buf()),
+                Some(ErrorKind::PermissionDenied) => {
+                    TossError::PermissionDenied(path.to_path_buf())
+                }
+                _ => TossError::CorruptInput {
                     path: path.to_path_buf(),
                     context: format!("{error:#}"),
-                }
+                },
             }
         })?;
         let names = workbook.sheet_names();

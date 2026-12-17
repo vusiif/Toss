@@ -277,14 +277,19 @@ impl Reader {
         Ok(Some(entry))
     }
 
-    /// Sparse entries can expand far beyond the stored payload. Listing
-    /// reports their logical length, but extraction does not materialize holes.
+    /// Preflight, verification and extraction share these restrictions.
+    /// Listing can still report headers without decoding encrypted data or
+    /// materializing sparse TAR holes.
     fn check_extractable(&self, entry: *mut raw::ArchiveEntry) -> Result<(), ArchiveError> {
         // SAFETY: the caller holds the header at the current reader position.
         if unsafe { raw::archive_entry_sparse_count(entry) } != 0
             && self.describe().format == ArchiveFormat::Tar
         {
             return Err(ArchiveError::SparseTarMember);
+        }
+        // SAFETY: the current header belongs to the live reader.
+        if unsafe { raw::archive_entry_is_encrypted(entry) } != 0 {
+            return Err(ArchiveError::UnsupportedFormat);
         }
         Ok(())
     }
@@ -337,10 +342,6 @@ impl Reader {
         let mut buffer = vec![0_u8; 64 * 1024];
         while let Some(entry) = reader.next_header("test")? {
             reader.check_extractable(entry)?;
-            // SAFETY: the current header belongs to the live reader.
-            if unsafe { raw::archive_entry_is_encrypted(entry) } != 0 {
-                return Err(ArchiveError::UnsupportedFormat);
-            }
             let (_, regular) = entry_kind(entry);
             let size = entry_size(entry);
             summary.add(regular, size, limits)?;

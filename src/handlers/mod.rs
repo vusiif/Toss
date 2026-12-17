@@ -43,6 +43,43 @@ fn handlers_preserve_missing_input_errors_before_opening_a_viewer() {
     ] {
         assert!(matches!(result, Err(TossError::InputNotFound(path)) if path == missing));
     }
+    #[cfg(feature = "spreadsheet")]
+    for (extension, xlsx) in [("csv", false), ("xlsx", true)] {
+        let input = missing.with_extension(extension);
+        let result = spreadsheet::view(&input, xlsx);
+        assert!(matches!(result, Err(TossError::InputNotFound(path)) if path == input));
+    }
+}
+
+#[cfg(any(feature = "archive", feature = "file-parts"))]
+fn canonical_parent(path: &Path) -> Result<std::path::PathBuf, TossError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::canonicalize(parent).map_err(|err| TossError::from_io(parent, err))
+}
+
+fn check_output_absent(target: &Path) -> Result<(), TossError> {
+    match std::fs::symlink_metadata(target) {
+        Ok(_) => Err(TossError::OutputConflict(target.to_path_buf())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(TossError::from_io(target, err)),
+    }
+}
+
+/// A preflight check cannot exclude a concurrent writer. Publish atomically.
+#[cfg(any(feature = "archive", feature = "file-parts"))]
+fn publish_no_replace(staged: &Path, target: &Path) -> Result<(), TossError> {
+    crate::platform::archive_fs::rename_no_replace(staged, target).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::AlreadyExists
+            || std::fs::symlink_metadata(target).is_ok()
+        {
+            TossError::OutputConflict(target.to_path_buf())
+        } else {
+            TossError::from_io(target, err)
+        }
+    })
 }
 
 /// Turn a backend failure into something Toss can report (§23).

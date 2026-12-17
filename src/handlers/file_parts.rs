@@ -29,7 +29,7 @@ mod enabled {
     use serde::{Deserialize, Serialize};
 
     use crate::core::{error::TossError, log, sha256};
-    use crate::platform::archive_fs::rename_no_replace;
+    use crate::handlers::{canonical_parent, check_output_absent, publish_no_replace};
 
     const MAX_PARTS: u64 = 10_000;
     const PART_NUMBER_WIDTH: usize = 6;
@@ -77,7 +77,7 @@ mod enabled {
             let file = File::create(&path).map_err(|err| TossError::from_io(&path, err))?;
             let expected = manifest.expected_len(index);
             let (written, digest) = sha256::copy((&mut input).take(expected), file, &mut buffer)
-                .map_err(|err| TossError::from_io(&path, err))?;
+                .map_err(|err| copy_error(source, &path, err))?;
             if written != expected {
                 return Err(corrupt(source, "source ended while splitting"));
             }
@@ -104,7 +104,7 @@ mod enabled {
             .flush()
             .map_err(|err| TossError::from_io(&manifest_path, err))?;
         drop(writer);
-        publish(staging.path(), &target)?;
+        publish_no_replace(staging.path(), &target)?;
         let _ = staging.keep();
         log::out(&format!(
             "Wrote {count} parts and {}",
@@ -132,7 +132,7 @@ mod enabled {
             let expected_len = manifest.expected_len(index);
             let (written, actual_hash) =
                 sha256::copy((&mut file).take(expected_len), &mut output, &mut buffer)
-                    .map_err(|err| TossError::from_io(&path, err))?;
+                    .map_err(|err| copy_error(&path, destination, err))?;
             if written != expected_len
                 || file
                     .metadata()
@@ -147,7 +147,7 @@ mod enabled {
             }
         }
         drop(output);
-        publish(&temporary, &target)?;
+        publish_no_replace(&temporary, &target)?;
         log::out(&format!(
             "Joined {} parts to {}",
             manifest.sha256.len(),
@@ -278,25 +278,47 @@ mod enabled {
         let name = path
             .file_name()
             .ok_or_else(|| TossError::invalid_arguments("output must have a name"))?;
-        let parent = parent(path);
-        let target = fs::canonicalize(parent)
-            .map_err(|err| TossError::from_io(parent, err))?
-            .join(name);
-        match fs::symlink_metadata(&target) {
-            Ok(_) => Err(TossError::OutputConflict(target)),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(target),
-            Err(err) => Err(TossError::from_io(&target, err)),
-        }
+        let target = canonical_parent(path)?.join(name);
+        check_output_absent(&target)?;
+        Ok(target)
     }
 
-    fn publish(staged: &Path, target: &Path) -> Result<(), TossError> {
-        rename_no_replace(staged, target).map_err(|err| {
-            if err.kind() == io::ErrorKind::AlreadyExists || fs::symlink_metadata(target).is_ok() {
-                TossError::OutputConflict(target.to_path_buf())
-            } else {
-                TossError::from_io(target, err)
+    fn copy_error(source: &Path, destination: &Path, error: sha256::CopyError) -> TossError {
+        let (action, path, err) = match error {
+            sha256::CopyError::Read(err) if err.kind() == io::ErrorKind::NotFound => {
+                return TossError::InputNotFound(source.to_path_buf());
             }
-        })
+            sha256::CopyError::Read(err) => ("read", source, err),
+            sha256::CopyError::Write(err) => ("write", destination, err),
+        };
+        if err.kind() == io::ErrorKind::PermissionDenied {
+            return TossError::PermissionDenied(path.to_path_buf());
+        }
+        TossError::other(format!("cannot {action} {}: {err}", path.display()))
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn copy_failures_identify_the_failing_side() {
+        let source = Path::new("input");
+        let destination = Path::new("output");
+        let mut buffer = [0; 8];
+        struct BrokenReader;
+        impl Read for BrokenReader {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        }
+        let read = sha256::copy(BrokenReader, io::sink(), &mut buffer).unwrap_err();
+        assert!(
+            matches!(copy_error(source, destination, read), TossError::PermissionDenied(path) if path == source)
+        );
+        let write = sha256::copy(&b"x"[..], &mut [][..], &mut buffer).unwrap_err();
+        let error = copy_error(source, destination, write);
+        assert!(
+            error.to_string().contains("cannot write output:"),
+            "{error}"
+        );
     }
 
     fn corrupt(path: &Path, message: impl Into<String>) -> TossError {

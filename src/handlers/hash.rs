@@ -6,6 +6,7 @@ use crate::core::error::TossError;
 
 #[cfg(feature = "hash")]
 pub fn print(path: &Path) -> Result<(), TossError> {
+    use crate::core::sha256::CopyError;
     use std::fs;
     use std::io::{self, Write};
 
@@ -18,8 +19,13 @@ pub fn print(path: &Path) -> Result<(), TossError> {
     }
 
     let file = fs::File::open(path).map_err(|err| TossError::from_io(path, err))?;
-    let (_, line) = crate::core::sha256::copy(file, io::sink(), &mut vec![0; 64 * 1024])
-        .map_err(|err| TossError::from_io(path, err))?;
+    let (_, line) =
+        crate::core::sha256::copy(file, io::sink(), &mut vec![0; 64 * 1024]).map_err(|err| {
+            match err {
+                CopyError::Read(err) => TossError::from_io(path, err),
+                CopyError::Write(err) => TossError::Io(err),
+            }
+        })?;
 
     writeln!(io::stdout().lock(), "{line}").map_err(TossError::Io)
 }

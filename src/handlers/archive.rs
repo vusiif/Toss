@@ -111,23 +111,19 @@ pub fn extract_with_options(
     }
     #[cfg(feature = "archive")]
     {
+        if !crate::core::input::metadata(archive)?.is_file() {
+            return Err(TossError::invalid_arguments(
+                "extract requires an archive file",
+            ));
+        }
         let destination = output_root(archive);
-        let parent = destination
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let parent =
-            std::fs::canonicalize(parent).map_err(|err| TossError::from_io(parent, err))?;
+        let parent = super::canonical_parent(&destination)?;
         let destination = parent.join(
             destination
                 .file_name()
                 .ok_or_else(|| TossError::invalid_arguments("archive has no output name"))?,
         );
-        match std::fs::symlink_metadata(&destination) {
-            Ok(_) => return Err(TossError::OutputConflict(destination)),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(TossError::from_io(&destination, err)),
-        }
+        super::check_output_absent(&destination)?;
         let router = archive::router();
         let backend = router
             .select(ArchiveFormat::Unknown, false)
@@ -163,16 +159,7 @@ pub fn extract_with_options(
             .extract(&request)
             .map_err(|err| super::translate(err, archive))
             .and_then(|result| {
-                crate::platform::archive_fs::rename_no_replace(stage.path(), &destination)
-                    .map_err(|err| {
-                        if err.kind() == std::io::ErrorKind::AlreadyExists
-                            || std::fs::symlink_metadata(&destination).is_ok()
-                        {
-                            TossError::OutputConflict(destination.clone())
-                        } else {
-                            TossError::from_io(&destination, err)
-                        }
-                    })?;
+                super::publish_no_replace(stage.path(), &destination)?;
                 Ok(result)
             });
         match result {

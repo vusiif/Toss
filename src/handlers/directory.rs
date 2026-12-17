@@ -34,11 +34,7 @@ pub fn compress(directory: &Path) -> Result<(), TossError> {
 
     // §27: automatic mode never replaces what the user might already have —
     // including an archive left behind by an earlier run of this same command.
-    match std::fs::symlink_metadata(&output) {
-        Ok(_) => return Err(TossError::OutputConflict(output)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(TossError::from_io(&output, err)),
-    }
+    super::check_output_absent(&output)?;
 
     // The router is built here rather than in dispatch so that the handler
     // remains the only thing that knows a directory is being packed, and so
@@ -87,11 +83,7 @@ fn create_staged(
 ) -> Result<archive::CreateResult, TossError> {
     let source =
         std::fs::canonicalize(directory).map_err(|err| TossError::from_io(directory, err))?;
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let parent = std::fs::canonicalize(parent).map_err(|err| TossError::from_io(parent, err))?;
+    let parent = super::canonical_parent(output)?;
     // A selected directory link can resolve to an ancestor of its apparent
     // parent. Never create staging/output inside the tree being compressed.
     if parent.starts_with(&source) {
@@ -126,17 +118,7 @@ fn create_staged(
                     "archive backend did not finish a regular output of the reported length",
                 ));
             }
-            crate::platform::archive_fs::rename_no_replace(&request.output, &target).map_err(
-                |err| {
-                    if err.kind() == std::io::ErrorKind::AlreadyExists
-                        || std::fs::symlink_metadata(&target).is_ok()
-                    {
-                        TossError::OutputConflict(target.clone())
-                    } else {
-                        TossError::from_io(&target, err)
-                    }
-                },
-            )?;
+            super::publish_no_replace(&request.output, &target)?;
             Ok(result)
         });
     let residual = stage.path().to_path_buf();

@@ -109,7 +109,41 @@ fn test_rejects_damaged_payloads_even_when_headers_list_successfully() {
     assert_eq!(output.status.code(), Some(6), "{}", stderr(&output));
     assert!(output.stdout.is_empty());
     assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
-    assert!(!toss(&[Path::new("test"), scratch.path()]).status.success());
+}
+
+#[test]
+fn archive_verbs_reject_directories_as_invalid_arguments() {
+    let scratch = Scratch::new("directory");
+    let path = scratch.path().join("folder.zip");
+    std::fs::create_dir(&path).unwrap();
+    for verb in ["list", "test", "extract"] {
+        let output = toss(&[Path::new(verb), &path]);
+        assert_eq!(output.status.code(), Some(2), "{verb}: {}", stderr(&output));
+        assert!(output.stdout.is_empty());
+    }
+    assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn encrypted_member_flags_are_unsupported_for_test_and_extract() {
+    let scratch = Scratch::new("encrypted");
+    let path = sample(scratch.path(), "valid/simple.zip");
+    let mut bytes = std::fs::read(&path).unwrap();
+    // Set ZIP general-purpose bit 0 for the second member in both headers.
+    // The flag alone must cause rejection before decoding the payload.
+    for (signature, flags) in [(b"PK\x03\x04", 6), (b"PK\x01\x02", 8)] {
+        let header = bytes.windows(4).rposition(|s| s == signature).unwrap();
+        bytes[header + flags] |= 1;
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(toss(&[Path::new("list"), &path]).status.success());
+    for verb in ["test", "extract"] {
+        let output = toss(&[Path::new(verb), &path]);
+        assert_eq!(output.status.code(), Some(3), "{verb}: {}", stderr(&output));
+        assert!(output.stdout.is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+    }
 }
 
 #[test]
