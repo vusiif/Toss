@@ -652,6 +652,12 @@ BGRA buffers. When playback falls behind, one timer tick can promote up
 to four due pictures. It draws only the latest of those pictures, even
 if the decoder reaches EOF during that tick.
 
+The software path limits each side to 16,384 pixels and each packed
+BGRA picture to 144 MiB. An output slot can briefly hold both its old
+allocation and a replacement when dimensions change. The decoder also
+holds reference pictures and worker state. The per-picture limit does
+not bound total process memory or establish 8K playback performance.
+
 `Left` and `Right` seek five seconds from the visible picture, clamped to
 the file. Repeating a pending target keeps the decoder's progress. A
 different target replaces it. Each seek tick allows four pictures,
@@ -909,6 +915,60 @@ callbacks took another 15.9 ms in aggregate. Waiting for workers to
 finish decoding and joining their threads were separate operations in
 `ff_frame_thread_free`. Joining alone accounted for only 1.1 ms.
 Playback still releases the decoder and its buffers before returning.
+
+#### Frame pool memory and worker count (2026-12-17)
+
+An instrumented build of `4e135f04` counted outstanding bytes requested
+for video planes in FFmpeg's default frame pools, including padding and
+idle buffers retained for reuse. Each trial started a fresh process.
+The peak working set (`GetProcessMemoryInfo`) covers the whole process,
+including resident decoder buffers, worker state and BGRA output.
+The two peaks can occur at different times and must not be added.
+
+The same Windows host used all 16 logical processors. Automatic selection
+created 16 frame workers. The probe also tried 12 and 8 workers in all six
+possible orders across six rounds per clip. Each row gives medians for
+a single Right press on a paused 4K30 clip. Pool release measures the
+main frame pool in `ff_codec_close`. Shutdown runs from `WM_DESTROY` to
+playback return after drawing the target and includes pool release.
+
+| Clip | Workers | Peak pool (MiB) | Peak working set (MiB) | Seek (ms) | Pool release (ms) | Shutdown (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10-bit, long GOP | 16 | 502 | 783 | 648 | 40.5 | 77.0 |
+| 10-bit, long GOP | 12 | 406 | 640 | 633 | 29.7 | 54.4 |
+| 10-bit, long GOP | 8 | 311 | 497 | 692 | 22.3 | 42.9 |
+| 8-bit, long GOP | 16 | 251 | 530 | 389 | 17.7 | 46.2 |
+| 8-bit, long GOP | 12 | 203 | 435 | 473 | 14.6 | 39.1 |
+| 8-bit, long GOP | 8 | 155 | 340 | 558 | 11.7 | 32.9 |
+| 10-bit, short GOP | 16 | 490 | 770 | 195 | 40.7 | 75.4 |
+| 10-bit, short GOP | 12 | 406 | 640 | 215 | 28.0 | 53.1 |
+| 10-bit, short GOP | 8 | 311 | 497 | 191 | 20.4 | 41.0 |
+
+All 54 seeks and a separate 36 trials comparing 14 workers with automatic
+selection landed at 5 s. On the 8-bit clip, each lower worker count took
+longer in all six pairs. With 14 workers the median rose from 390 to
+414 ms. On the long-GOP 10-bit clip, 12 workers reduced median shutdown
+after cancellation from 81.9 to 63.4 ms in six trials per setting with
+Esc requested after 251 ms. All 18 cancellations across 12, 14 and 16
+workers preserved the initial picture.
+
+In three uninterrupted runs per setting on that 10-bit clip, automatic
+selection drew all 240 pictures each time. The 14-worker runs drew
+239–240 and the 12-worker runs drew 235–240. All drew the final picture.
+The lower memory use and faster shutdown came with some slower seeks
+and missed draws. Production keeps FFmpeg's automatic worker selection.
+
+With automatic selection, three 1080p60 8-bit playback trials peaked at
+a median 62.8 MiB in frame pools and 148.9 MiB in the working set. They
+drew 455–477 of 480 pictures, including the last. Three separate seeks
+landed at 5 s. A 36-picture clip switching from 320 × 180 to 480 × 272
+and back drew every picture in three runs, with median peaks of 7.7 and
+32.6 MiB respectively. Every trial released all tracked plane allocations.
+
+The small [Main10 regression fixture](tests/corpus/media/hevc-resize.mkv)
+also changes from 192 × 128 to 256 × 96. The pixel count stays constant
+while the row stride changes. The test checks both output slots and
+verifies that decoding ahead leaves the displayed pixels intact.
 
 ## 10. Non-goals
 
