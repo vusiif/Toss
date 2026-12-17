@@ -534,3 +534,20 @@ fn software_path_plays_the_hevc_fixture_to_its_end() {
     let outcome = play(&fixture);
     assert!(outcome.is_ok(), "software playback failed: {outcome:?}");
 }
+
+#[test]
+#[ignore = "opens a real window: run on a desktop without interrupting playback"]
+fn slow_window_setup_does_not_consume_the_first_second() {
+    let path = Path::new("tests/corpus/media/hevc.mkv");
+    let mut state = open_state(path).unwrap();
+    let instance = super::super::module(path).unwrap();
+    register_class(path, instance).unwrap();
+    let window = Window::new(path, instance).unwrap();
+
+    // Simulate setup taking longer than the entire one-second fixture.
+    // Only check a lower bound: late timer delivery can extend playback.
+    let start = Instant::now();
+    state.last_tick = start - Duration::from_secs(2);
+    run(state, window).unwrap();
+    assert!(start.elapsed() >= Duration::from_secs(1));
+}
