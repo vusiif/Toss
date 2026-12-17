@@ -220,7 +220,6 @@ fn open_state(path: &Path) -> Result<Box<SoftwareState>, TossError> {
     if state.visible_valid {
         state.clock.seek_to(units(state.visible.pts_100ns));
     }
-    state.last_tick = Instant::now();
     Ok(state)
 }
 
@@ -330,13 +329,14 @@ fn run(mut state: Box<SoftwareState>, window: Window) -> Result<(), TossError> {
     // `UpdateWindow` could throw away this window's own quit.
     drain_quit();
 
+    let state_ptr = std::ptr::from_mut(&mut *state);
     // SAFETY: `state` is a live box that outlives the loop below, and
     // `GWLP_USERDATA` is the slot Windows reserves for exactly this use.
     let timer = unsafe {
         SetWindowLongPtrW(
             window.handle,
             GWLP_USERDATA,
-            std::ptr::from_ref(&*state).addr() as isize,
+            state_ptr.expose_provenance() as isize,
         );
         // SAFETY: the timer dies with the window; a zero return means it was
         // never installed, which is a real failure, not a detail to ignore.
@@ -355,6 +355,11 @@ fn run(mut state: Box<SoftwareState>, window: Window) -> Result<(), TossError> {
         let _ = ShowWindow(window.handle, SW_SHOW);
         let _ = SetForegroundWindow(window.handle);
         let _ = UpdateWindow(window.handle);
+
+        // Start counting playback time after the initial paint. Window setup
+        // can take longer than several frames. The synchronous callbacks have
+        // returned, so the attached pointer has no outstanding state borrow.
+        (*state_ptr).last_tick = Instant::now();
     }
 
     let frame_timer = pacing::frame_timer();
