@@ -85,7 +85,11 @@ check "sound with nowhere to play"     3 "${headless[@]}" "$toss" "$corpus/media
 expect "  ...says why"                   grep -qi 'sound' "$work/err"
 check "film with no screen or speaker" 3 "${headless[@]}" "$toss" "$corpus/media/hevc.mkv"
 expect "  ...says why"                   grep -q 'no display' "$work/err"
-# (`hash` is unimplemented on every platform, so it is not asserted here.)
+
+printf abc >hash-input
+check "hash a regular file"            0 "$toss" hash hash-input
+expect "  ...SHA-256 of abc"             test "$(cat "$work/out")" = \
+  ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 
 echo "== $pass passed, $fail failed"
 (( fail == 0 ))

@@ -179,6 +179,26 @@ fn corpus(relative: &str) -> PathBuf {
         .join(relative)
 }
 
+fn tar_samples() -> Vec<(&'static str, Vec<u8>)> {
+    let tar = std::fs::read(corpus("archive/valid/simple.tar")).unwrap();
+    #[cfg(feature = "archive")]
+    let gzip = {
+        use std::io::Write;
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(&tar).unwrap();
+        encoder.finish().unwrap()
+    };
+    vec![
+        ("tar", tar),
+        #[cfg(feature = "archive")]
+        ("tar.gz", gzip),
+        (
+            "tar.xz",
+            std::fs::read(corpus("archive/valid/simple.tar.xz")).unwrap(),
+        ),
+    ]
+}
+
 /// Mutate `bytes` under `rng`: flips, an overwrite, a truncation and an
 /// append — the four shapes a dumb mutator produces, all bounded by
 /// [`MAX_MUTATED`] so a run never allocates by accident.
@@ -335,7 +355,7 @@ fn hostile_name(rng: &mut Rng, index: usize) -> String {
 /// One entry-name attempt: the hostile name goes into its own archive with
 /// an ordinary control member, and afterwards the scratch directory must
 /// hold exactly the archive and the output root — nothing escaped, ever.
-fn entry_name_attempt(rng: &mut Rng, scratch: &Path, index: usize, label: &str) {
+fn entry_name_attempt(rng: &mut Rng, scratch: &Path, index: usize, label: &str) -> usize {
     let name = hostile_name(rng, index);
     let dir = scratch.join(format!("attempt-{index}"));
     std::fs::create_dir_all(&dir).expect("attempt directory");
@@ -362,6 +382,7 @@ fn entry_name_attempt(rng: &mut Rng, scratch: &Path, index: usize, label: &str) 
         },
         "{label} entry {index} ({name:?}): something escaped or was written beside the output root: {beside:?}"
     );
+    output.status.code().unwrap() as usize
 }
 
 /// Deterministic, bounded entry-name mutation — runs in every `cargo test`.
@@ -429,6 +450,7 @@ fn deterministic_byte_mutations_keep_routing_defined() {
             b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n".to_vec(),
         ),
     ]);
+    samples.extend(tar_samples());
 
     for (extension, base) in samples {
         for index in 0..8 {
@@ -437,6 +459,21 @@ fn deterministic_byte_mutations_keep_routing_defined() {
                 let name = format!("mut-{extension}-{index}-{suffix}.{suffix}");
                 let path = scratch.join(&name);
                 std::fs::write(&path, &bytes).expect("mutation written");
+                // Renamed TARs may reach only the info fallback in automatic
+                // mode. Exercise the decoder explicitly on those bytes too.
+                if suffix == "dat" && matches!(extension, "tar" | "tar.gz" | "tar.xz") {
+                    let args: &[&str] = match index % 3 {
+                        0 => &["list"],
+                        1 => &["test"],
+                        _ => &["extract", "--max-total-bytes", "1"],
+                    };
+                    let result = Command::new(env!("CARGO_BIN_EXE_toss"))
+                        .args(args)
+                        .arg(&path)
+                        .output()
+                        .expect("toss runs");
+                    assert_defined(&format!("{args:?} {name}"), &result);
+                }
                 let output = if would_open_window(&path, &bytes) {
                     run_toss(&[Path::new("info"), path.as_path()])
                 } else {
@@ -470,6 +507,15 @@ fn deterministic_argument_vectors_stay_defined() {
         &["-"],
         &["extract"],
         &["extract", "toss-fuzz-missing-1"],
+        &[
+            "extract",
+            "--max-total-bytes",
+            "1",
+            "toss-fuzz-missing.tar.gz",
+        ],
+        &["extract", "--max-total-bytes", "18446744073709551616"],
+        &["list", "toss-fuzz-missing.tar"],
+        &["test", "toss-fuzz-missing.tar.xz"],
         &["pack", "toss-fuzz-missing-2"],
         &["view", "toss-fuzz-missing-3"],
         &["play", "toss-fuzz-missing-4"],
@@ -507,6 +553,9 @@ fn deterministic_argument_vectors_stay_defined() {
     // options and nonexistent paths inside.
     const POOL: &[&str] = &[
         "extract",
+        "--max-total-bytes",
+        "list",
+        "test",
         "pack",
         "view",
         "play",
@@ -566,7 +615,11 @@ fn fuzz_round() {
 
     println!("fuzz_round: seed={seed} iters={iters} (unguided random mutation)");
     let mut rng = Rng::new(seed);
-    let base = std::fs::read(corpus("archive/valid/simple.zip")).expect("sample readable");
+    let mut samples = vec![(
+        "zip",
+        std::fs::read(corpus("archive/valid/simple.zip")).unwrap(),
+    )];
+    samples.extend(tar_samples());
     let scratch = Scratch::new("round");
 
     let mut codes = [0_u64; 7];
@@ -575,16 +628,18 @@ fn fuzz_round() {
 
     for index in 0..iters {
         // Entry names: one archive per iteration, escape invariant each time.
-        entry_name_attempt(&mut rng, scratch.path(), index as usize, "fuzz_round");
+        let code = entry_name_attempt(&mut rng, scratch.path(), index as usize, "fuzz_round");
+        codes[code] += 1;
         counted += 1;
 
         // Byte mutations, both routings.
-        let bytes = mutate(&mut rng, &base);
-        let zip_path = scratch.join(format!("round-{index}.zip"));
-        std::fs::write(&zip_path, &bytes).expect("mutation written");
-        if !would_open_window(&zip_path, &bytes) {
-            let output = run_toss(&[zip_path.as_path()]);
-            assert_defined(&format!("fuzz_round zip {index}"), &output);
+        let (extension, base) = &samples[index as usize % samples.len()];
+        let bytes = mutate(&mut rng, base);
+        let archive_path = scratch.join(format!("round-{index}.{extension}"));
+        std::fs::write(&archive_path, &bytes).expect("mutation written");
+        if !would_open_window(&archive_path, &bytes) {
+            let output = run_toss(&[archive_path.as_path()]);
+            assert_defined(&format!("fuzz_round {extension} {index}"), &output);
             codes[output.status.code().unwrap_or(0) as usize] += 1;
             counted += 1;
         } else {
@@ -602,12 +657,13 @@ fn fuzz_round() {
             skipped += 1;
         }
 
-        let _ = std::fs::remove_file(&zip_path);
+        let _ = std::fs::remove_file(&archive_path);
         let _ = std::fs::remove_file(&dat_path);
         let _ = std::fs::remove_dir_all(scratch.join(format!("round-{index}")));
         let _ = std::fs::remove_dir_all(scratch.join(format!("attempt-{}", index as usize)));
     }
 
+    assert_eq!(codes.iter().sum::<u64>(), counted);
     println!(
         "fuzz_round: {counted} executions, {skipped} skipped (image/media routing), \
          exit-code histogram {codes:?}"
