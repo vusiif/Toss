@@ -1115,6 +1115,37 @@ Run it without interacting with the window.
 cargo test --locked --all-features --bin toss slow_window_setup_does_not_consume_the_first_second -- --ignored
 ```
 
+#### GDI scaling and keyboard latency (2026-12-17)
+
+At `62b9d05b`, the software player decoded the same eight-second 1080p60
+clip on a 2560 × 1440 inactive desktop with 16 logical processors. Each
+of two passes used the same pseudorandom F13 schedule across five sizes.
+The second pass reversed the size order. Each row pools 785 posted keys
+and two runs. Latency starts just before posting and ends on entry to the
+window procedure. Draw counts measure distinct frames returned by GDI.
+These timings exclude the physical keyboard and display.
+
+| Draw size | Median StretchDIBits (ms) | Key latency p95 (ms) | Drawn / 960 |
+| --- | ---: | ---: | ---: |
+| 618 × 348 (default window) | 5.80 | 5.94 | 960 |
+| 640 × 360 | 6.00 | 6.34 | 960 |
+| 960 × 540 | 8.07 | 8.31 | 959 |
+| 1280 × 720 | 11.65 | 12.00 | 958 |
+| 1920 × 1080 (native size) | 0.61 | 1.15 | 959 |
+
+With `HALFTONE` downscaling, 1,351 of 1,354 key delays of at least 2 ms
+spent more than half their time overlapping `StretchDIBits`. At native
+size only seven keys took that long. Synchronous scaling on the window
+thread accounts for much of the ordinary input delay. The longest GDI
+call took 23.28 ms, leaving the earlier stalls over 100 ms unexplained.
+
+A separate memory DC comparison alternated direct `StretchDIBits` with
+copying the decoded frame into a reusable DIB section and calling
+`StretchBlt`. Both paths used `HALFTONE` and waited for `GdiFlush`.
+All 48 BGRA outputs matched byte for byte across 12 frames and four
+downscaled sizes. Including the copy, the alternative cost an extra
+0.27–0.53 ms at the median across sizes. Keep direct `StretchDIBits`.
+
 ## 10. Non-goals
 
 Repeated because they are what gets added "while we are in here":
