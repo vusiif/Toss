@@ -863,6 +863,53 @@ Early cancellation improved at all three processor counts. Single-press
 latency medians rose by 2–5%. Repeat latency and process CPU time varied
 in both directions across the three configurations.
 
+#### Message queue and decoder shutdown costs (2026-12-17)
+
+To isolate the queue check, one instrumented build of `65d57d1f` ran
+eight alternating pairs per processor count with the check enabled and
+bypassed. Both modes kept the same packet boundaries and picture limits.
+The clip, affinity masks and single Right press were the same as above.
+All 48 seeks landed at 5 s. None yielded to a message.
+
+| Logical processors | Checks per seek | Total check time (ms) | Landing with checks (ms) | Landing without checks (ms) | Pairs faster with checks |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 154 | 2.34 | 1473 | 1513 | 6/8 |
+| 4 | 156 | 1.15 | 801 | 835 | 4/8 |
+| 16 | 167 | 2.25 | 565 | 567 | 3/8 |
+
+Times are medians. The check timer includes the status query and
+instrumentation overhead. Bypassing the check gave no consistent gain
+within pairs. This comparison cannot explain the full 2–5% difference
+between revisions above. The player keeps checking the queue when it
+skips a packet, needs more input or discards a picture.
+
+A second probe timed shutdown in five trials per row. A helper posted
+Esc after a requested delay of 5 or 251 ms from the first seek tick.
+All 30 cancellations kept the initial picture. Another 15 trials posted
+Esc after drawing the target. The table gives independent medians in
+milliseconds. The last three columns measure work inside
+`avcodec_free_context` and overlap the first two timing columns.
+
+| Logical processors | Esc timing | WM_DESTROY to playback return | Free codec context | Wait for idle workers | Join threads | Release main frame pool |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 5 ms | 24.1 | 9.2 | <0.01 | 0.16 | 5.5 |
+| 2 | 251 ms | 26.1 | 15.9 | <0.01 | 0.17 | 12.0 |
+| 2 | After draw | 30.0 | 16.2 | <0.01 | 0.15 | 12.4 |
+| 4 | 5 ms | 20.2 | 12.2 | <0.01 | 0.31 | 7.1 |
+| 4 | 251 ms | 36.5 | 22.0 | 1.52 | 0.29 | 12.1 |
+| 4 | After draw | 34.1 | 21.4 | <0.01 | 0.25 | 13.2 |
+| 16 | 5 ms | 53.0 | 39.0 | <0.01 | 1.08 | 26.0 |
+| 16 | 251 ms | 80.8 | 61.3 | 9.24 | 1.10 | 33.3 |
+| 16 | After draw | 56.3 | 45.1 | <0.01 | 0.85 | 29.9 |
+
+FFmpeg created 3, 5 and 16 frame workers respectively. In the 16-worker
+late cancellation trials, releasing the main frame pool in
+`ff_codec_close` took 33.3 ms. The workers' individual codec close
+callbacks took another 15.9 ms in aggregate. Waiting for workers to
+finish decoding and joining their threads were separate operations in
+`ff_frame_thread_free`. Joining alone accounted for only 1.1 ms.
+Playback still releases the decoder and its buffers before returning.
+
 ## 10. Non-goals
 
 Repeated because they are what gets added "while we are in here":
