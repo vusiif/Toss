@@ -76,6 +76,17 @@ ffmpeg -y -v error -f lavfi -i "$picture" -c:v libx265 -pix_fmt yuv420p10le hevc
 # rule. What has to hold is the *filename*, not different content.
 cp hevc.mkv "hevc 中文.mkv"
 
+# Four frames per shape exercise both BGRA slots. The middle shapes
+# have the same area but different strides. Repeat the parameter sets
+# at each boundary and omit B-frames so the raw stream has decode order
+# equal to presentation order when remuxed at 10 fps.
+for segment in red:s=160x120 lime:s=192x128 blue:s=256x96 white:s=160x120; do
+    ffmpeg -v error -f lavfi -i "color=c=$segment:r=10:d=0.4" \
+        -c:v libx265 -pix_fmt yuv420p10le \
+        -x265-params 'log-level=error:pools=none:frame-threads=1:repeat-headers=1:bframes=0:info=0' \
+        -f hevc -
+done | ffmpeg -y -v error -r 10 -f hevc -i - -c:v copy -bitexact hevc-resize.mkv
+
 # Cut inside the header, not at the tail: a file that merely stops early is
 # one some decoders half-accept, while a header that never finishes is
 # refused by all of them (the same reasoning as image/truncated.png).

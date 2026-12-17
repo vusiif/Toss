@@ -378,6 +378,44 @@ fn a_different_target_replaces_preroll_and_eof_keeps_the_visible_picture() {
 }
 
 #[test]
+fn both_bgra_slots_follow_resolution_and_stride_changes() {
+    let mut state = open_state(Path::new("tests/corpus/media/hevc-resize.mkv")).unwrap();
+    // The middle segments have equal byte counts but different row strides.
+    // Each segment lasts four pictures so both slots have to adapt.
+    let segments = [
+        (160, 120, [0, 0, 255]),
+        (192, 128, [0, 255, 0]),
+        (256, 96, [255, 0, 0]),
+        (160, 120, [255, 255, 255]),
+    ];
+    for index in 0..16 {
+        let (width, height, bgr) = segments[index / 4];
+        let frame = &state.visible;
+        assert_eq!(frame.pts_100ns, index as i64 * 1_000_000);
+        assert_eq!((frame.width, frame.height), (width, height));
+        assert_eq!(frame.stride, width * 4);
+        let pixels = frame.pixels();
+        assert_eq!(pixels.len(), (width * height * 4) as usize);
+        for pixel in [
+            pixels.first_chunk::<4>().unwrap(),
+            pixels.last_chunk::<4>().unwrap(),
+        ] {
+            for (actual, expected) in pixel.iter().zip(bgr) {
+                assert!(actual.abs_diff(expected) <= 4, "frame {index}: {pixel:?}");
+            }
+        }
+
+        let displayed = pixels.to_vec();
+        let more = decode_pending(&mut state).unwrap();
+        assert_eq!(state.visible.pixels(), displayed);
+        assert_eq!(more, index < 15);
+        if more {
+            promote(&mut state);
+        }
+    }
+}
+
+#[test]
 fn visible_pixels_survive_lookahead_seek_and_reader_close() {
     let mut state = open_state(Path::new("tests/corpus/media/hevc.mkv")).unwrap();
     assert!(state.visible_valid);
