@@ -62,6 +62,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 $script:SelfPath = $PSCommandPath
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 $script:Packager = Join-Path $PSScriptRoot 'New-ReleasePackage.ps1'
+. (Join-Path $PSScriptRoot 'VendoredLicenses.ps1')
 if (-not $LogDir) {
     $LogDir = Join-Path $script:RepoRoot 'docs\release-work\logs'
 }
@@ -292,6 +293,24 @@ function Test-ReleasePackageCore {
         }
         if ($prov.source.content_sha256 -ne $srcManifestHex) {
             [void]$reasons.Add('provenance source.content_sha256 does not match SOURCE_MANIFEST.sha256')
+        }
+        try {
+            $requiredLicenses = @(Get-VendoredLicenseFiles -Paths $srcMap.Keys)
+            $declared = @($prov.source.vendored_license_files)
+            foreach ($rel in $requiredLicenses) {
+                if ($declared -cnotcontains $rel) {
+                    [void]$reasons.Add("provenance omits required vendored license: $rel")
+                }
+                if (-not $manifestMap.ContainsKey("licenses/$rel") -or $manifestMap["licenses/$rel"] -cne $srcMap[$rel]) {
+                    [void]$reasons.Add("vendored license missing or different from source: $rel")
+                }
+            }
+            if ($declared.Count -ne $requiredLicenses.Count) {
+                [void]$reasons.Add('provenance vendored license count differs from the source inventory')
+            }
+        }
+        catch {
+            [void]$reasons.Add("invalid vendored license inventory: $($_.Exception.Message)")
         }
         foreach ($art in @($prov.artifacts)) {
             $artFull = Join-Path $root ($art.path -replace '/', '\')
@@ -609,7 +628,7 @@ function New-FixtureFile {
 }
 
 function New-FixtureRepo {
-    param([string]$Dir, [ValidateSet('Basic', 'NoLicense', 'NoVendoredLicense', 'MissingCrate')][string]$Variant = 'Basic', [string]$Version = '0.1.0')
+    param([string]$Dir, [ValidateSet('Basic', 'NoLicense', 'NoVendoredLicense', 'NoSheetNotice', 'MissingCrate')][string]$Variant = 'Basic', [string]$Version = '0.1.0')
     [void](New-Item -ItemType Directory -Force -Path $Dir)
     New-FixtureFile -Base $Dir -Rel '.gitignore' -Text "/target/`ndocs/`n*.log`n"
     if ($Variant -ne 'NoLicense') {
@@ -645,6 +664,10 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000000"
     New-FixtureFile -Base $Dir -Rel 'third_party/zlib/LICENSE' -Text "zlib fixture license`n"
     New-FixtureFile -Base $Dir -Rel 'third_party/xz/COPYING.0BSD' -Text "0BSD fixture`n"
     New-FixtureFile -Base $Dir -Rel 'third_party/ffmpeg/COPYING.LGPLv2.1' -Text "LGPL-2.1 fixture`n"
+    New-FixtureFile -Base $Dir -Rel 'third_party/toss-sheet/LICENSE' -Text "Toss adaptations fixture`n"
+    if ($Variant -ne 'NoSheetNotice') {
+        New-FixtureFile -Base $Dir -Rel 'third_party/toss-sheet/LICENSE-MIT' -Text "Upstream MIT fixture`n"
+    }
     New-FixtureFile -Base $Dir -Rel 'docs/private-notes.md' -Text "private, must never be inventoried`n"
     New-FixtureFile -Base $Dir -Rel 'target/junk.txt' -Text "ignored build junk`n"
 
@@ -721,9 +744,9 @@ function Invoke-Test {
     }
 }
 
-# T01: both scripts parse cleanly.
+# T01: both scripts and the shared license rules parse cleanly.
 Invoke-Test 'scripts_parse_cleanly' {
-    foreach ($f in @($script:Packager, $script:SelfPath)) {
+    foreach ($f in @($script:Packager, $script:SelfPath, (Join-Path $PSScriptRoot 'VendoredLicenses.ps1'))) {
         $tokens = $null
         $errors = $null
         [void][System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$errors)
@@ -810,6 +833,55 @@ Invoke-Test 'packager_missing_vendored_license_fails' {
     $res = Invoke-Packager -PackArgs @('-RepoRoot', $repo, '-ExecutablePath', $exe)
     Assert-Exit -Got $res.Exit -Want 3 -Text $res.Text -What 'missing vendored license'
     Assert ($res.Text -match 'libarchive') 'diagnostic names the vendored tree'
+}
+
+Invoke-Test 'packager_requires_sheet_upstream_notice' {
+    $repo = Join-Path $runRoot 'sheet-notice repo'
+    New-FixtureRepo -Dir $repo -Variant NoSheetNotice
+    $exe = Join-Path $runRoot 'sheet-notice exe\toss.exe'
+    New-FakeExe -Path $exe
+    $res = Invoke-Packager -PackArgs @('-RepoRoot', $repo, '-ExecutablePath', $exe)
+    Assert-Exit -Got $res.Exit -Want 3 -Text $res.Text -What 'missing sheet MIT notice'
+    Assert ($res.Text -match 'LICENSE-MIT') 'diagnostic names the missing sheet notice'
+}
+
+Invoke-Test 'verify_sheet_license_copies_against_source' {
+    $base = New-BasicPackage -Tag 'sheet-copies'
+    $provPath = Join-Path $base.Pkg 'PROVENANCE.json'
+    $prov = Get-Content -LiteralPath $provPath -Raw | ConvertFrom-Json
+    foreach ($leaf in @('LICENSE', 'LICENSE-MIT')) {
+        $rel = "third_party/toss-sheet/$leaf"
+        Assert ($prov.source.vendored_license_files -ccontains $rel) "provenance lists $rel"
+        $copy = Join-Path $base.Pkg "licenses/$rel"
+        Assert ((Get-Sha256Hex $copy) -eq (Get-Sha256Hex (Join-Path $base.Repo $rel))) "exact copy of $rel"
+    }
+
+    # An internally consistent package manifest can still describe the wrong notice.
+    $rel = 'third_party/toss-sheet/LICENSE-MIT'
+    $copy = Join-Path $base.Pkg "licenses/$rel"
+    $manifest = Join-Path $base.Pkg 'MANIFEST.sha256'
+    $original = [System.IO.File]::ReadAllText($manifest)
+    Write-Utf8NoBom -Path $copy -Text "wrong notice`n"
+    $changed = $original -replace '(?m)^[0-9a-f]{64}  licenses/third_party/toss-sheet/LICENSE-MIT$', ((Get-Sha256Hex $copy) + "  licenses/$rel")
+    Assert ($changed -ne $original) 'updated MIT notice hash in the fixture manifest'
+    Write-Utf8NoBom -Path $manifest -Text $changed
+    foreach ($level in @('Quick', 'Full')) {
+        $v = Test-ReleasePackageCore -Dir $base.Pkg -CheckLevel $level
+        Assert (-not $v.Ok -and ($v.Reasons -join ' ') -match 'LICENSE-MIT') "$level rejects the substituted MIT notice"
+    }
+
+    # Reproduce the old packager's omission from the standalone files and both records.
+    Remove-Item -LiteralPath $copy
+    $prov.source.vendored_license_files = @($prov.source.vendored_license_files | Where-Object { $_ -cne $rel })
+    Write-Utf8NoBom -Path $provPath -Text ($prov | ConvertTo-Json -Depth 12)
+    $omitted = $original -replace '(?m)^[0-9a-f]{64}  licenses/third_party/toss-sheet/LICENSE-MIT\n', ''
+    $omitted = $omitted -replace '(?m)^[0-9a-f]{64}  PROVENANCE\.json$', ((Get-Sha256Hex $provPath) + '  PROVENANCE.json')
+    Write-Utf8NoBom -Path $manifest -Text $omitted
+    foreach ($level in @('Quick', 'Full')) {
+        $v = Test-ReleasePackageCore -Dir $base.Pkg -CheckLevel $level
+        Assert (-not $v.Ok -and ($v.Reasons -join ' ') -match 'provenance omits required vendored license: third_party/toss-sheet/LICENSE-MIT') "$level detects the omitted MIT notice"
+        Assert (($v.Reasons -join ' ') -notmatch 'hash mismatch|records a file that is missing') 'rewritten fixture manifest is internally consistent'
+    }
 }
 
 # T05: Cargo.lock crate absent from the local registry cache is a hard failure.
@@ -1214,6 +1286,7 @@ Invoke-Test 'selftest_assertion_failure_reports_fail' {
     # Create a small derivative copy of the actual runner script with an appended deliberate assertion failure test,
     # ensuring that the production Invoke-Test, invariant, summary reporting, and exit 1 paths are exercised directly.
     $runnerCopy = Join-Path $runRoot 'Test-ReleasePackage-ProbeFail.ps1'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'VendoredLicenses.ps1') -Destination $runRoot
     $runnerCode = [System.IO.File]::ReadAllText($script:SelfPath)
     $injectedFailTest = @"
 

@@ -65,6 +65,7 @@ archive/media caveats; unperformed tests are never recorded as passed.
 
 ```text
 scripts/New-ReleasePackage.ps1    create a local-draft package
+scripts/VendoredLicenses.ps1     shared rules for standalone license copies
 scripts/Test-ReleasePackage.ps1   verify a package; fixture self-tests; smoke run
 ```
 
@@ -92,6 +93,7 @@ The default run:
    `SOURCE_MANIFEST.sha256`, and packages those exact working-tree bytes;
 4. copies the GPL `LICENSE`, `THIRD_PARTY_NOTICES.md`, the required upstream
    license files of each vendored tree (`third_party/*/COPYING|LICENSE*`),
+   including both `toss-sheet/LICENSE` and `toss-sheet/LICENSE-MIT`,
    and the license files of every `Cargo.lock` crate read from the local
    Cargo cache. For Git dependencies, `cargo vendor --locked --offline`
    collects the crate sources at the locked commits. Populate the cache with
@@ -184,6 +186,10 @@ arguments):
   development-state consistency, and the **non-claims block** (local draft,
   no legal clearance, no reproducibility guarantee, no byte-identical
   rebuild claim, TESTING checkboxes not asserted, R1/M1 assessment retained);
+* vendored license copies under `licenses/third_party/` match the source
+  hashes and the list in `PROVENANCE.json`. Quick and Full both reject
+  drafts missing the upstream MIT notice for `toss-sheet`,
+  even if the package manifest omits it too.
 * GPL/notice text sanity and the executable's MZ signature;
 * source zip entry set equals `SOURCE_MANIFEST.sha256` (Quick), and at
   Full level every entry is decompressed and re-hashed against it;

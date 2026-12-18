@@ -101,14 +101,7 @@ $script:CredentialDenyPatterns = @(
     '(?i)(^|/)secrets\.(json|toml|ya?ml|txt)$'
 )
 
-# Vendored trees that must ship their upstream license file. First existing
-# candidate is required; absence of every candidate is exit 3.
-$script:VendoredLicenseCandidates = [ordered]@{
-    'libarchive' = @('COPYING')
-    'zlib'       = @('LICENSE', 'COPYING')
-    'xz'         = @('COPYING.0BSD', 'COPYING')
-    'ffmpeg'     = @('COPYING.LGPLv2.1', 'COPYING', 'LICENSE.md')
-}
+. (Join-Path $PSScriptRoot 'VendoredLicenses.ps1')
 
 function Write-Err([string]$Message) {
     [Console]::Error.WriteLine("Error: $Message")
@@ -504,22 +497,11 @@ if ($noticesText -notmatch 'GPL-3\.0-or-later') {
     Fail -Code $script:EXIT_INPUT -Message "THIRD_PARTY_NOTICES.md does not declare GPL-3.0-or-later"
 }
 
-$vendoredLicenseFiles = [System.Collections.Generic.List[string]]::new()
-$vendoredLibs = @($inventoryArray | Where-Object { $_ -like 'third_party/*/*' } | ForEach-Object { ($_ -split '/')[1] } | Sort-Object -Unique)
-foreach ($lib in $vendoredLibs) {
-    $rootFiles = @($inventoryArray | Where-Object { $_ -like "third_party/$lib/*" -and $_ -notlike "third_party/$lib/*/*" })
-    $candidates = $script:VendoredLicenseCandidates[$lib]
-    if ($null -eq $candidates) {
-        $candidates = @($rootFiles | Where-Object { $_ -match '(?i)/(COPYING|LICENSE)' } | ForEach-Object { ($_ -split '/')[-1] })
-        if ($candidates.Count -eq 0) {
-            Fail -Code $script:EXIT_INPUT -Message "vendored tree third_party/$lib has no recognizable license file (COPYING*/LICENSE*) in its root; add the upstream license text before packaging"
-        }
-    }
-    $hit = @($candidates | Where-Object { $rootFiles -contains "third_party/$lib/$_" } | Select-Object -First 1)
-    if ($hit.Count -eq 0) {
-        Fail -Code $script:EXIT_INPUT -Message "vendored tree third_party/$lib is missing its required upstream license file ($($candidates -join ' / ')); source/notices completeness cannot be claimed"
-    }
-    [void]$vendoredLicenseFiles.Add("third_party/$lib/$($hit[0])")
+try {
+    $vendoredLicenseFiles = @(Get-VendoredLicenseFiles -Paths $inventoryArray)
+}
+catch {
+    Fail -Code $script:EXIT_INPUT -Message $_.Exception.Message
 }
 
 # Ask Cargo to resolve the root package version, including TOML quoting and
