@@ -255,6 +255,14 @@ impl Reader {
             return Err(err);
         }
         if code < 0 {
+            // An encrypted header can fail before check_extractable runs.
+            // Inspect only this header, since earlier members may be encrypted
+            // even when the current failure is genuine corruption.
+            // SAFETY: the vendored archive_read_next_header returns the reader's
+            // live entry even on failure. It is cleared before each header read.
+            if !entry.is_null() && unsafe { raw::archive_entry_is_metadata_encrypted(entry) } != 0 {
+                return Err(ArchiveError::UnsupportedFormat);
+            }
             return Err(self.read_failure(code, operation));
         }
         // libarchive also bids on a single zero block and legacy headers
@@ -399,9 +407,8 @@ impl Reader {
 
     /// Classify a failure that happened *after* the container was accepted.
     ///
-    /// At that point the format has already been recognised, so anything
-    /// going wrong is about the contents — which is §24's corrupt-input case
-    /// (exit code 6), not "unsupported".
+    /// Once specific cases such as encrypted headers have been handled,
+    /// remaining read failures are treated as corrupt input (§24, exit 6).
     fn read_failure(&self, code: std::os::raw::c_int, what: &str) -> ArchiveError {
         if let Some(err) = self.compressed_error() {
             return err;

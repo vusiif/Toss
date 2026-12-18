@@ -147,6 +147,35 @@ fn encrypted_member_flags_are_unsupported_for_test_and_extract() {
 }
 
 #[test]
+fn encrypted_7z_only_lists_visible_headers() {
+    // Recreate in an empty directory with 7-Zip 26.03 (PowerShell).
+    // Both archives use AES with a fresh IV, so the bytes will vary.
+    // 'Toss archive fixture' | 7za a -t7z -mx=0 -mtm=off -ptoss -mhe=off '-sinote.txt' payload.7z
+    // 'Toss archive fixture' | 7za a -t7z -mx=0 -mtm=off -ptoss -mhe=on '-sinote.txt' headers.7z
+    for (name, list_code) in [("encrypted/payload.7z", 0), ("encrypted/headers.7z", 3)] {
+        let scratch = Scratch::new("encrypted-7z");
+        let path = sample(scratch.path(), name);
+        let bytes = std::fs::read(&path).unwrap();
+        for (verb, code) in [("list", list_code), ("test", 3), ("extract", 3)] {
+            let output = toss(&[Path::new(verb), &path]);
+            assert_eq!(
+                output.status.code(),
+                Some(code),
+                "{verb} {name}: {}",
+                stderr(&output)
+            );
+            if code == 0 {
+                assert!(String::from_utf8_lossy(&output.stdout).contains("note.txt"));
+            } else {
+                assert!(output.stdout.is_empty(), "{verb} {name}");
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "{verb} {name}");
+            assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+        }
+    }
+}
+
+#[test]
 fn list_inspects_real_archives_without_creating_output() {
     for name in [
         "valid/simple.zip",

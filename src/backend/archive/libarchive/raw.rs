@@ -146,6 +146,7 @@ unsafe extern "C" {
     /// Whether `archive_entry_size` carries a real value.
     pub fn archive_entry_size_is_set(entry: *mut ArchiveEntry) -> c_int;
     pub fn archive_entry_is_encrypted(entry: *mut ArchiveEntry) -> c_int;
+    pub fn archive_entry_is_metadata_encrypted(entry: *mut ArchiveEntry) -> c_int;
     pub fn archive_entry_hardlink_is_set(entry: *mut ArchiveEntry) -> c_int;
     pub fn archive_entry_sparse_count(entry: *mut ArchiveEntry) -> c_int;
 

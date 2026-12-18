@@ -116,6 +116,11 @@ member names per archive. A successful listing does not certify individual
 files or extraction paths. To open a path literally named `list`, use
 `toss -- list`.
 
+For 7z archives with encrypted contents, `list` can show member names when
+the headers are readable. If the headers are encrypted too, `list` exits
+with code 3 (unsupported). Both `test` and `extract` exit with code 3 for
+either kind of encryption.
+
 Use `toss test backup.tar.xz` to stream the contents without writing files.
 Toss reports the entry count only after reading the archive and checking
 the sizes and checksums available to the decoder. The default limits are
