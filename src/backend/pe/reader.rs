@@ -60,6 +60,10 @@ impl Reader {
     pub(super) fn limited(&self) -> bool {
         self.limited.get()
     }
+
+    pub(super) fn into_file(self) -> File {
+        self.cache.into_inner().file
+    }
 }
 
 impl<'a> ReadRef<'a> for &'a Reader {

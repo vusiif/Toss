@@ -11,7 +11,7 @@ use object::LittleEndian as LE;
 use object::pe::*;
 use object::read::ReadRef;
 use object::read::pe::{DataDirectories, ImageNtHeaders, ImageOptionalHeader, SectionTable};
-use std::fs::File;
+use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::Path;
 
@@ -34,6 +34,7 @@ pub(crate) struct Details {
     imports: Result<Vec<String>>,
     delay_imports: Result<Vec<String>>,
     certificate: Result<bool>,
+    signature: Option<String>,
     version: Result<Option<Version>>,
 }
 
@@ -43,13 +44,20 @@ struct Image<'a> {
     directories: DataDirectories<'a>,
 }
 
-pub(crate) fn inspect(path: &Path) -> Option<Details> {
+pub(crate) fn inspect(path: &Path, verify_signature: bool) -> Option<Details> {
     // Skip special files before opening (a pipe could block), and check
     // the actual handle as well. Avoid allocating a page for non-MZ inputs.
     if !path.is_file() {
         return None;
     }
-    let mut file = File::open(path).ok()?;
+    let mut options = OpenOptions::new();
+    #[cfg(windows)]
+    if verify_signature {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Deny concurrent writes and replacement throughout both reads.
+        options.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+    }
+    let mut file = options.read(true).open(path).ok()?;
     let initial = file.metadata().ok()?;
     if !initial.is_file() || initial.len() < size_of::<ImageDosHeader>() as u64 {
         return None;
@@ -65,11 +73,19 @@ pub(crate) fn inspect(path: &Path) -> Option<Details> {
     if offset < size_of::<ImageDosHeader>() as u64 {
         return None;
     }
-    let details = match object::read::pe::optional_header_magic(&data).ok()? {
+    let mut details = match object::read::pe::optional_header_magic(&data).ok()? {
         IMAGE_NT_OPTIONAL_HDR32_MAGIC => headers::<ImageNtHeaders32>(&data, offset)?,
         IMAGE_NT_OPTIONAL_HDR64_MAGIC => headers::<ImageNtHeaders64>(&data, offset)?,
         _ => return None,
     };
+    let file = data.into_file();
+    if verify_signature {
+        details.signature = Some(match details.certificate {
+            Ok(true) => crate::platform::signature::verify(path, &file),
+            Ok(false) => "not found (no embedded certificate table)".into(),
+            Err(_) => "not checked (unreadable certificate table)".into(),
+        });
+    }
     let end = path.metadata().ok()?;
     (initial.len() == end.len() && initial.modified().ok() == end.modified().ok())
         .then_some(details)
@@ -115,6 +131,7 @@ fn headers<Pe: ImageNtHeaders>(data: &Reader, mut offset: u64) -> Option<Details
         machine: file.machine.get(LE),
         subsystem: nt.optional_header().subsystem(),
         certificate: image.certificate(image_end, length),
+        signature: None,
         version: image.version(),
         imports: image.import_names(IMAGE_DIRECTORY_ENTRY_IMPORT, |d: &ImageImportDescriptor| {
             Ok((!d.is_null()).then(|| d.name.get(LE)))

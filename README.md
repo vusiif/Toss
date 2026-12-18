@@ -101,6 +101,7 @@ unknown verbs as paths and may automatically extract the following archive.
 .\toss.exe play music.flac
 .\toss.exe info unknown.bin
 .\toss.exe info .\program.exe .\library.dll
+.\toss.exe info --verify-signature .\program.exe
 .\toss.exe hash file.iso
 .\toss.exe --help
 ```
@@ -117,13 +118,31 @@ delay-loaded libraries separately (up to 128 names per table). Toss reads
 the names from the file without loading libraries or resolving dependencies.
 Libraries loaded dynamically at runtime may be absent from both lists.
 
-The certificate table field describes the embedded directory only.
-`present (not verified)` does not establish who signed the file or whether
-it is trustworthy. Toss neither verifies signatures nor checks system catalogs.
-It reads metadata on demand with a 2 MiB data cache limit. Invalid optional
+Plain `info` reads metadata on demand with a 2 MiB data cache limit. Its
+`Certificate table` field describes the embedded directory only. A table
+marked `present (not verified)` may contain unusable data. Invalid optional
 directories or inspection limits can leave individual fields unavailable.
 Unrecognised headers fall back to the usual file report. Automatic mode
 and drag-and-drop keep their existing behaviour.
+
+On Windows, `info --verify-signature` also checks the embedded Authenticode
+signature of each PE file. This opt-in check can read the entire file.
+Toss calls WinVerifyTrust without UI, restricts URL retrieval to the local
+cache and skips revocation checks. It does not launch the input. Use a local
+file for offline work. Opening a network path can itself require network access.
+
+- `verified` means the local Windows policy accepted the signature. It does
+  not guarantee that the program is safe or that the certificate is still valid
+  against current revocation data.
+- `failed` reports a specific failure such as a digest mismatch. `not verified`
+  can indicate a missing trust chain or an unrecognised signature. Nonzero
+  Windows verification results include the native status code.
+- `not found` means no embedded certificate table was found. Toss does not
+  search system catalogs. `not checked` includes unreadable tables and platforms
+  without Windows verification support.
+
+The exit status describes whether Toss produced the report. A failed signature
+check can appear in a successful report. Do not use exit code 0 as a trust check.
 
 Use `list` to inspect archive headers without creating files. Each archive
 heading is followed by tab-separated rows with a type (`file`, `dir`

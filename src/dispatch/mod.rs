@@ -188,18 +188,22 @@ fn route(
 
         // Only explicit inspection opts into extra reads. Automatic mode
         // keeps its original routing and metadata fallback.
-        Some(Verb::Info) => {
+        Some(Verb::Info { verify_signature }) => {
             let facts = info::gather(input.path());
             #[cfg(feature = "inspect")]
             if let Input::File(path) = input
-                && let Some(details) = crate::backend::pe::inspect(path)
+                && let Some(details) = crate::backend::pe::inspect(path, verify_signature)
             {
                 let mut report = facts.render("Windows PE");
                 details.append_to(&mut report);
                 log::out(&report);
                 return Ok(());
             }
-            log::out(&facts.render(classify().label()));
+            let mut report = facts.render(classify().label());
+            if verify_signature {
+                report.push_str("Embedded signature: not checked (no readable PE image)\n");
+            }
+            log::out(&report);
             Ok(())
         }
 
@@ -361,7 +365,9 @@ mod tests {
     #[test]
     fn the_info_verb_inspects_any_file_successfully() {
         let res = run(Command::Explicit {
-            verb: Verb::Info,
+            verb: Verb::Info {
+                verify_signature: false,
+            },
             args: vec![manifest("Cargo.toml")],
         });
         assert!(res.is_ok(), "toss info must succeed on any valid file");

@@ -62,6 +62,10 @@ fn field<'a>(report: &'a str, label: &str) -> &'a str {
 }
 
 fn report(name: &str, data: &[u8], verb: Option<&str>) -> String {
+    report_with_args(name, data, verb.as_slice())
+}
+
+fn report_with_args(name: &str, data: &[u8], args: &[&str]) -> String {
     let dir = std::env::temp_dir().join(format!("toss-pe-{}-{name}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let _cleanup = DropGuard::new(&dir, |path| {
@@ -71,7 +75,7 @@ fn report(name: &str, data: &[u8], verb: Option<&str>) -> String {
     fs::write(&path, data).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_toss"))
         .current_dir(&dir)
-        .args(verb)
+        .args(args)
         .arg(name)
         .output()
         .unwrap();
@@ -116,6 +120,32 @@ mod inspect {
 
     const X64: u16 = 0x8664;
     const ARM64: u16 = 0xaa64;
+    const VERIFY: &[&str] = &["info", "--verify-signature"];
+
+    #[test]
+    fn verification_distinguishes_missing_and_unreadable_tables() {
+        let mut data = image(X64, false, 3);
+        let text = report_with_args("no-table.exe", &data, VERIFY);
+        assert_eq!(
+            field(&text, "Embedded signature"),
+            "not found (no embedded certificate table)"
+        );
+        assert_eq!(field(&text, "Catalog signature"), "not checked");
+
+        directory(&mut data, 4, 0x400, 16);
+        let text = report_with_args("bad-table.exe", &data, VERIFY);
+        assert_eq!(field(&text, "Certificate table"), "invalid");
+        assert_eq!(
+            field(&text, "Embedded signature"),
+            "not checked (unreadable certificate table)"
+        );
+
+        let text = report_with_args("unrecognized.exe", b"MZ", VERIFY);
+        assert_eq!(
+            field(&text, "Embedded signature"),
+            "not checked (no readable PE image)"
+        );
+    }
 
     #[test]
     fn info_identifies_pe_by_content_and_keeps_the_actual_extension() {
@@ -314,6 +344,19 @@ mod inspect {
         );
         assert!(!text.contains('\x1b'), "{text:?}");
         assert_eq!(field(&text, "Certificate table"), "present (not verified)");
+        assert!(!text.contains("Embedded signature"));
+
+        let text = report_with_args("fake-cert.exe", &data, VERIFY);
+        assert_eq!(field(&text, "Certificate table"), "present");
+        let status = field(&text, "Embedded signature");
+        #[cfg(windows)]
+        assert!(
+            status.starts_with("not verified") || status.starts_with("failed"),
+            "{text}"
+        );
+        #[cfg(not(windows))]
+        assert_eq!(status, "not checked (requires Windows)");
+        assert_eq!(field(&text, "Catalog signature"), "not checked");
     }
 
     #[test]

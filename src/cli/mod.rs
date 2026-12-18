@@ -29,7 +29,7 @@ pub enum Verb {
     Pack,
     Play,
     View,
-    Info,
+    Info { verify_signature: bool },
     Hash,
 }
 
@@ -42,7 +42,9 @@ impl Verb {
         Verb::Pack,
         Verb::Play,
         Verb::View,
-        Verb::Info,
+        Verb::Info {
+            verify_signature: false,
+        },
         Verb::Hash,
     ];
 
@@ -59,7 +61,9 @@ impl Verb {
             "pack" => Some(Self::Pack),
             "play" => Some(Self::Play),
             "view" => Some(Self::View),
-            "info" => Some(Self::Info),
+            "info" => Some(Self::Info {
+                verify_signature: false,
+            }),
             "hash" => Some(Self::Hash),
             _ => None,
         }
@@ -74,7 +78,7 @@ impl Verb {
             Self::Pack => "pack",
             Self::Play => "play",
             Self::View => "view",
-            Self::Info => "info",
+            Self::Info { .. } => "info",
             Self::Hash => "hash",
         }
     }
@@ -87,7 +91,7 @@ impl Verb {
             Self::Pack => "compress a directory",
             Self::Play => "play a video or audio file",
             Self::View => "open an image, document, PDF or spreadsheet",
-            Self::Info => "inspect a file",
+            Self::Info { .. } => "inspect a file",
             Self::Hash => "print SHA-256 for each file",
         }
     }
@@ -145,6 +149,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
     }
 
     let allow_verb = args[0] != "--";
+    let mut verify_signature = false;
     let mut positionals: Vec<OsString> = Vec::new();
     let mut options_ended = false;
 
@@ -160,6 +165,18 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
         if is_option(&arg) {
             if arg == "--help" || arg == "-h" {
                 return Ok(Command::Help);
+            }
+            if arg == "--verify-signature" && positionals.first().is_some_and(|v| v == "info") {
+                if !cfg!(feature = "inspect") {
+                    return Err(TossError::invalid_arguments(
+                        "--verify-signature requires the inspect feature",
+                    ));
+                }
+                if verify_signature {
+                    return Err(TossError::invalid_arguments("duplicate --verify-signature"));
+                }
+                verify_signature = true;
+                continue;
             }
             return Err(TossError::invalid_arguments(format!(
                 "unknown option: {}",
@@ -209,12 +226,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
         });
     }
 
-    let Some(verb) = Verb::from_os_str(leading) else {
+    let Some(mut verb) = Verb::from_os_str(leading) else {
         return Ok(Command::Automatic {
             paths: to_paths(&positionals),
         });
     };
 
+    if verify_signature {
+        verb = Verb::Info { verify_signature };
+    }
     let inputs = to_paths(&positionals[1..]);
     if inputs.is_empty() {
         return Err(TossError::invalid_arguments(format!(
@@ -287,6 +307,9 @@ pub fn usage() -> String {
         for verb in Verb::ALL {
             writeln!(f, "  {:<8} {}", verb.as_str(), verb.description())?;
         }
+        if cfg!(feature = "inspect") {
+            writeln!(f, "\n  info --verify-signature <path> ...  check embedded PE signatures offline (Windows only)")?;
+        }
         f.write_str(USAGE_TAIL)
     })
     .to_string()
@@ -325,6 +348,39 @@ mod tests {
         for flag in ["-h", "--help"] {
             assert_eq!(parse_args(&[flag]).expect("help parses"), Command::Help);
         }
+    }
+
+    #[test]
+    fn signature_verification_is_explicit_and_scoped_to_info() {
+        let flag = "--verify-signature";
+        assert!(parse_args(&[flag, "a"]).is_err());
+        assert!(parse_args(&["hash", flag, "a"]).is_err());
+        assert!(parse_args(&["info", flag]).is_err());
+        assert!(parse_args(&["info", flag, flag, "a"]).is_err());
+        assert_eq!(
+            parse_args(&["info", "--", flag]).unwrap(),
+            Command::Explicit {
+                verb: Verb::Info {
+                    verify_signature: false
+                },
+                args: vec![PathBuf::from(flag)]
+            }
+        );
+        let parsed = parse_args(&["info", flag, "a", "--", "-b"]);
+        if cfg!(feature = "inspect") {
+            assert_eq!(
+                parsed.unwrap(),
+                Command::Explicit {
+                    verb: Verb::Info {
+                        verify_signature: true
+                    },
+                    args: vec!["a".into(), "-b".into()]
+                }
+            );
+        } else {
+            assert!(parsed.is_err());
+        }
+        assert_eq!(usage().contains(flag), cfg!(feature = "inspect"));
     }
 
     #[test]

@@ -26,3 +26,6 @@ pub mod windows;
 pub mod archive_fs;
 
 pub mod console;
+
+#[cfg(feature = "inspect")]
+pub(crate) mod signature;

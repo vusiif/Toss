@@ -72,11 +72,16 @@ impl Details {
             out,
             "Certificate table",
             match self.certificate {
+                Ok(true) if self.signature.is_some() => "present",
                 Ok(true) => "present (not verified)",
                 Ok(false) => "not found",
                 Err(issue) => issue.label(),
             },
         );
+        if let Some(status) = &self.signature {
+            field(out, "Embedded signature", status);
+            field(out, "Catalog signature", "not checked");
+        }
         for (label, imports) in [
             ("Imports", &self.imports),
             ("Delay imports", &self.delay_imports),

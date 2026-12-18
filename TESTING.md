@@ -1,5 +1,20 @@
 # Toss 验收记录
 
+## 2026-12-18 PE 内嵌签名离线检查
+
+基线为 `afbda828` 加本地验签改动。Windows 根包全功能 426 项通过、6 项忽略，最小构建 156 项通过、3 项忽略。下列定向测试在 Windows 通过 143 项，WSL 改用 `--no-default-features --features portable,inspect` 通过 141 项。Windows 多出的两项检查 WinTrust 调用参数和返回值映射。
+
+```powershell
+cargo test --locked --offline --features inspect --bin toss --test info --test pe_info
+.\target\debug\toss.exe info --verify-signature "$PSHOME\pwsh.exe" "$env:WINDIR\System32\version.dll"
+```
+
+- 合成夹具覆盖无证书表、越界证书表、结构完整但没有真实签名的证书记录，以及无法识别为 PE 的文件。即使证书表存在，也不能据此显示验签通过。普通 `info` 仍只报告表状态。
+- 本机 PowerShell 7 的 pwsh.exe、System.Management.Automation.dll 及 System32、SysWOW64 两套 version.dll 和 shell32.dll 均通过本机离线策略。另取 pwsh.exe 临时副本，使用含中文和空格的 .bin 路径，结果不变。仅将副本的 COFF 时间戳首字节（PE 签名起点加 8）异或 1，再检查时返回摘要不匹配 `0x80096010`，检查前后副本字节一致。全程未运行被检查文件。
+- 相同的 System32/version.dll 在 WSL 显示证书表存在、内嵌签名需要 Windows 验证。两端均标明未查系统目录签名。
+
+这些结果依赖本机信任库。离线约束由 WinTrust 的仅缓存检索参数和单元测试核对，未做网络抓包。未检查证书吊销、系统目录签名或每一份嵌套签名。签名验证失败时仍能正常生成报告，不能用命令退出码判断签名有效性。
+
 ## 2026-12-18 发布工具与便携媒体专项
 
 - Windows 离线运行 `pwsh -NoProfile -File scripts/Test-ReleasePackage.ps1 -Mode SelfTest`，31 项通过，无跳过。Quick 和 Full 均拒绝缺少 `toss-sheet/LICENSE-MIT` 的旧草稿，也能发现副本与源码哈希不符。
