@@ -534,6 +534,39 @@ mod toss_eval_tests {
         }
     }
     #[test]
+    fn failed_sheet_switch_shows_the_whole_reason_on_narrow_terminals() {
+        let mut app = app();
+        // A missing target named "cell" reproduces the 47-column cell-read error.
+        app.sheet_names[1] = "cell".into();
+        press(&mut app, KeyCode::Tab);
+        let expected = "Sheet switch failed: cannot read worksheet cell";
+        for width in [28, 48, 49, 100] {
+            let mut terminal =
+                Terminal::new(ratatui::backend::TestBackend::new(width, 24)).unwrap();
+            terminal.draw(|frame| app.render(frame)).unwrap();
+            let lines: Vec<String> = terminal
+                .backend()
+                .buffer()
+                .content
+                .chunks(width as usize)
+                .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+                .collect();
+            if width >= 49 {
+                assert!(lines.iter().any(|line| line.contains(expected)), "{width}");
+            } else {
+                let notice = lines
+                    .iter()
+                    .skip_while(|line| !line.contains("Notice"))
+                    .skip(1)
+                    .take_while(|line| !line.starts_with('└'))
+                    .map(|line| line.trim_matches('│').trim())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert_eq!(notice.trim(), expected, "{width}");
+            }
+        }
+    }
+    #[test]
     fn column_widths_match_terminal_cells_for_headers_and_values() {
         let mut app = app();
         app.sheet_data = SheetDataSource::Eager(SheetData {

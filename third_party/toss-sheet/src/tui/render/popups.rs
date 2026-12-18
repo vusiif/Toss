@@ -502,11 +502,14 @@ impl TuiState {
 
         // Create a small popup in the center
         let area = frame.area();
-        let popup_width = Span::raw(message)
-            .width()
+        let message_width = Span::raw(message).width();
+        let popup_width = message_width
             .saturating_add(6)
             .min(usize::from(area.width.min(60))) as u16;
-        let popup_height = area.height.min(3);
+        // Reserve both borders. Allow up to three text rows for a long reason,
+        // keeping short notices and terminals with only one text row unchanged.
+        let wrap = area.height > 3 && message_width > usize::from(popup_width.saturating_sub(2));
+        let popup_height = area.height.min(if wrap { 5 } else { 3 });
 
         let popup_area = Rect {
             x: area.x + (area.width - popup_width) / 2,
@@ -539,6 +542,11 @@ impl TuiState {
         )
         .alignment(Alignment::Left);
 
+        let feedback_paragraph = if wrap {
+            feedback_paragraph.wrap(Wrap { trim: true })
+        } else {
+            feedback_paragraph
+        };
         frame.render_widget(feedback_paragraph, popup_area);
     }
 }
