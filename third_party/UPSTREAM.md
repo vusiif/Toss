@@ -2,8 +2,8 @@
 
 Unmodified upstream releases, committed so that release builds never depend
 on whichever copy of a library happens to exist on the build machine
-(ARCHIVE_BACKEND.md §25). Nothing under this directory is ever edited: fixes
-belong in an adapter or upstream.
+(ARCHIVE_BACKEND.md §25). Native C source trees remain unmodified: fixes belong in an adapter or upstream.
+The specifically approved Rust adaptations below are explicit exceptions.
 
 ## What is here
 
@@ -13,6 +13,8 @@ belong in an adapter or upstream.
 | [zlib](https://zlib.net/) | **1.4** | zlib license (permissive) | Deflate, so ZIP entries can be read |
 | [xz / liblzma](https://tukaani.org/xz/) | **5.8.4** | **0BSD** for liblzma | LZMA / LZMA2, so 7z entries can be read and written |
 | [FFmpeg](https://ffmpeg.org/) | **9.1** | **LGPL-2.1-or-later** (GPL components *not* enabled, see below) | software HEVC decode + BGRA conversion behind the `media` feature |
+| [xml-rs](https://github.com/kornelski/xml-rs) | **0.8.29** | **MIT** | Existing Word XML reader; default-off namespace snapshot optimization (xml-rs/ORIGIN.md) |
+| [calamine](https://github.com/tafia/calamine) | **0.39.0** | **MIT** | XLSX reader with worksheet path fixes ([origin](calamine/ORIGIN.md)) |
 | [doxx](https://github.com/bgreenwell/doxx) | **0.1.4** | **MIT** | Terminal Word viewer adapted as internal crate (WORD_VIEWER.md §2) |
 
 The first three are permissive: static linking them into a single
@@ -74,9 +76,33 @@ HEVC path is switched off at configure time, GPL components stay off
 outright. Enabling a decoder because FFmpeg happens to ship it is what
 the feature-admission test exists to stop (Toss_AGENTS.md §49).
 
+## Approved Rust adaptations
+
+The maintainer has authorized the existing doxx internal adapter and, on
+2026-10-27, the narrow xml-rs optimization documented in `xml-rs/ORIGIN.md`.
+xml-rs comes from the verified 0.8.29 published crate (archive SHA256
+`e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7`).
+Its default behavior is unchanged; only the Word dependency activates omission
+of the unused event namespace snapshot. Preserve QName validation, provenance,
+original license, patch contract and tests for both feature states. This is
+not permission to patch other vendored components or enable new codecs.
+
+## Spreadsheet adaptations approved 2026-11-03
+
+The maintainer explicitly authorized formal inclusion of toss-sheet and the
+calamine 0.34.0 two-file patch. `toss-sheet/ORIGIN.md` records selective xleak
+0.2.6 reuse, cell color rendering support, original MIT notices and GPL-3.0-or-later
+Toss adaptations; it is an internal library maintained independently, not an
+upstream CLI binary. `calamine/ORIGIN.md` records the published Calamine 0.39.0 crate hash
+and the remaining worksheet relationship and path fixes. Style index capture
+and cache handling now use the upstream implementation. Preserve `calamine/toss.patch`,
+licenses, fixture provenance and regression contract; upgrades require re-review.
+This approval does not permit unrelated patches, macros, new codecs or Office
+layout/rendering claims. Only XLSX/XLSM/CSV/TSV are routed initially.
+
 ## Rules
 
-- Do not edit files under `third_party/`.
+- Do not edit files under `third_party/` except the specifically approved Rust adaptations above.
 - Do not enable a format or filter without passing the admission test
   (ARCHIVE_BACKEND.md §37).
 - Record the binary-size delta whenever the enabled set changes

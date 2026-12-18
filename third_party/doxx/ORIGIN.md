@@ -15,7 +15,75 @@
 
 `doxx` provides the terminal document viewer, document model, and Word XML parsing adaptation for `.docx` files when the optional `word` feature is enabled.
 
+## Direct maintenance (2026-10-27)
+
+- Media validation is independent of retention: product viewing keeps internal
+  document-relationship targets, and redirected text consumes media with the
+  same CRC/count/byte checks while retaining no payload. A validated member-name
+  index lets load_document_for_text preserve existing image markers without a
+  temporary image session. Default package APIs still retain all media.
+- The product extractor skips orphan files and unused dimension probes before
+  budgeted image decode. Compatibility extraction uses unique create_new paths,
+  preventing orphan-name collisions, and shares dimensions for aliased targets.
+  Legacy DOC handling is unchanged.
+
+- The Word dependency activates the audited default-off xml-rs 0.8.29 local
+  patch to omit unused StartElement namespace snapshots. QName resolution and
+  namespace validation remain upstream behavior. See ../xml-rs/ORIGIN.md;
+  re-audit this optimization whenever the reader dependency is upgraded.
+
+- Interactive viewer entry points use `App::new_lazy`: image decode occurs when
+  paging reaches an image, with an eight-protocol LRU and existing decoded-byte
+  limits. Eviction releases retained-byte accounting; current-frame protocols
+  are pinned. Transient capacity refusals retry on the next screen.
+- Shared header checks admit the native original-image list without decoding
+  every image upfront; selected originals still pass full decode validation.
+  Paging fallback uses image eligibility rather than current cache membership.
+  Existing eager `App::new` remains available for library compatibility and
+  explicit admission tests; it is not the interactive product path.
+
+- Equation extraction reuses the validated document XML and skips equation
+  scans when OMML is absent. Unknown OMML content advances by UTF-8 characters
+  to preserve valid string-slice boundaries.
+
+- Disable the `docx-rs` default image-writing feature. Toss only uses its XML
+  model/parser; document pictures still use the existing package extractor,
+  `image 0.25` preview decoder and native original-image viewer. This removes
+  the duplicate `image 0.24` dependency closure without removing viewing support.
+- Resolve relationship targets relative to their source part, allowing internal
+  parent segments without allowing escape from the package root. ZIP entry
+  validation remains separate and strict.
+- Generate image temporary names independently of untrusted relationship IDs.
+- Reuse the validated package rather than extracting the entire DOCX twice.
+- Preserve whole table-cell contents in redirected text instead of TUI wrapping.
+- Legacy `.doc` uses a separate Toss-side `rwml` adapter; no legacy binary parser
+  has been added to this vendored doxx library.
+- Document-image navigation and a platform-neutral original-image callback let
+  Toss reuse its native image window. The TUI retains reading state and owns the
+  image session across the callback; existing decode-budget rejections apply.
+- A budgeted legacy-DOC caller may store PNG/JPEG bytes in the same image session
+  through `store_embedded_image`. Identifiers and source names never determine
+  temporary paths; extensions are restricted, writes are create-new, and the
+  document owns cleanup. Legacy parsing remains outside this vendored library.
+
 ## Adaptations and Patches for Toss (Phase A)
+
+The 2026-10-30 terminal layout adaptation caches immutable table/heading/list
+layouts as well as paragraphs, borrows cached lines during paginated redraws,
+and keeps search highlights separate. LayoutCache has a 256-entry / estimated
+16 MiB FIFO bound; oversized entries render uncached. Width/color changes
+invalidate cached styles. Accounting includes owned text and vector capacities,
+not allocator overhead or process RSS. No conversion/PDF integration changed.
+Adjacent equal-style graphemes within a source run share a text span; source-run
+boundaries stay distinct. Completed lines move into the result instead of being
+deep-cloned. This reduces first-layout allocation and lets large table layouts
+fit the bounded cache without increasing its budget.
+
+The 2026-10-30 Toss adapter adds an optional full-document PDF host callback
+in `ui.rs`. F5 is active only in document view when the host supplies it;
+search typing and the existing `p` binding remain intact. The host owns
+conversion and native PDF windows; doxx retains the same reading state on return.
+No docxide-pdf source is vendored or patched here.
 
 1. **Search Input Key Handling**:
    - In upstream `0.1.4`, global keybindings (`n`, `p`, `q`, `o`, `s`, `h`, `c`) intercepted keystrokes while in search mode (e.g. typing `revenue` dropped `n` as next match or typing `q` exited the viewer).
@@ -45,3 +113,7 @@
 8. **Stable Image Association Across Scrolling**:
    - Fixed upstream bug where `protocol_idx` was reset to 0 for the visible elements loop in `DocumentWidget::render`, which caused images to swap and shift indices whenever the user scrolled down past earlier images.
    - Associated `image_protocols` strictly by immutable `element_index` (`HashMap<usize, StatefulProtocol>`), guaranteeing 1-to-1 stability after scrolling down and back up.
+
+## Reliability/search adaptation (2026-11-02)
+
+Literal Unicode simple-case-insensitive search now enumerates all non-overlapping hits using original UTF-8 byte offsets. Repeated hits share Arc<str>; retained search text/result/query limits are reported. Paragraph rendering uses byte ranges and distinguishes the selected occurrence, with wrapped-line navigation; list and table results carry segment identity and table navigation targets the row. Table-cell highlighting remains unsupported. Tests exercise run boundaries, Chinese/emoji/case-fold expansion prefixes, repeated matches, limits and actual TestBackend navigation. No upstream XML/parser limits were relaxed.
