@@ -77,14 +77,19 @@ impl Details {
                 Err(issue) => issue.label(),
             },
         );
-        match &self.imports {
-            Ok(names) if names.is_empty() => field(out, "Imports", "none"),
-            Ok(names) => field(
-                out,
-                "Imports",
-                names.iter().map(|s| text(s)).collect::<Vec<_>>().join(", "),
-            ),
-            Err(issue) => field(out, "Imports", issue.label()),
+        for (label, imports) in [
+            ("Imports", &self.imports),
+            ("Delay imports", &self.delay_imports),
+        ] {
+            match imports {
+                Ok(names) if names.is_empty() => field(out, label, "none"),
+                Ok(names) => field(
+                    out,
+                    label,
+                    names.iter().map(|s| text(s)).collect::<Vec<_>>().join(", "),
+                ),
+                Err(issue) => field(out, label, issue.label()),
+            }
         }
     }
 }

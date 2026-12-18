@@ -112,8 +112,10 @@ and writes one lowercase SHA-256 digest per line, in input order.
 With the `inspect` feature (included in `full`), `toss info` recognises Windows
 PE images by their headers on Windows and Linux. It reports PE32 or PE32+,
 EXE or DLL, machine type, subsystem, embedded file version, product and
-company when available, and ordinary imports (up to 128 libraries). It
-does not resolve dependencies or list delay-loaded imports.
+company when available. `Imports` and `Delay imports` list ordinary and
+delay-loaded libraries separately (up to 128 names per table). Toss reads
+the names from the file without loading libraries or resolving dependencies.
+Libraries loaded dynamically at runtime may be absent from both lists.
 
 The certificate table field describes the embedded directory only.
 `present (not verified)` does not establish who signed the file or whether

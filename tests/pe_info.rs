@@ -159,14 +159,90 @@ mod inspect {
             assert_eq!(field(&text, "Subsystem"), ui);
             assert_eq!(field(&text, "Certificate table"), "not found");
             assert_eq!(field(&text, "File version"), "not found");
+            assert_eq!(field(&text, "Delay imports"), "none");
         }
     }
 
-    // PE32+ directories follow the first 112 bytes of the optional header.
     fn directory(data: &mut [u8], index: usize, address: u32, size: u32) {
-        let offset = OPTIONAL + 112 + index * 8;
+        let prefix = match &data[OPTIONAL..OPTIONAL + 2] {
+            [0x0b, 1] => 96,
+            [0x0b, 2] => 112,
+            _ => panic!("unexpected PE magic"),
+        };
+        let offset = OPTIONAL + prefix + index * 8;
         put32(data, offset, address);
         put32(data, offset + 4, size);
+    }
+
+    #[test]
+    fn delay_imports_use_rvas_or_legacy_pe32_addresses_and_keep_table_order() {
+        for (machine, attributes, base) in [(X64, 1, 0), (X86, 1, 0), (X86, 0, 0x400000)] {
+            let mut data = image(machine, false, 3);
+            directory(&mut data, 13, 0x1000, 96);
+            for (offset, rva) in [(0x200, 0x1080), (0x220, 0x1090)] {
+                put32(&mut data, offset, attributes);
+                put32(&mut data, offset + 4, base + rva);
+            }
+            data[0x280..0x287].copy_from_slice(b"z\n.dll\0");
+            data[0x290..0x296].copy_from_slice(b"a.dll\0");
+            directory(&mut data, 1, 0x3000, 40);
+            let text = report("delay.exe", &data, Some("info"));
+            assert_eq!(field(&text, "Delay imports"), r"z\n.dll, a.dll");
+            assert_eq!(field(&text, "Imports"), "invalid");
+        }
+    }
+
+    #[test]
+    fn bad_delay_imports_leave_ordinary_imports_intact() {
+        for (machine, attributes, name, size) in [
+            (X64, 1, 0x1080, 63),           // truncated terminator
+            (X64, 1, 0x11ff, 64),           // unterminated name at section end
+            (X64, 1, 0x3000, 64),           // unmapped RVA
+            (X64, 0x8000_0000, 0x1080, 64), // reserved bit
+            (X64, 0, 0x401080, 64),         // legacy VA on PE32+
+            (X86, 0, 0x1080, 64),           // VA below image base
+        ] {
+            let mut data = image(machine, false, 3);
+            directory(&mut data, 13, 0x1000, size);
+            put32(&mut data, 0x200, attributes);
+            put32(&mut data, 0x204, name);
+            directory(&mut data, 1, 0x1040, 40);
+            put32(&mut data, 0x24c, 0x1080);
+            put32(&mut data, 0x250, 0x1090);
+            data[0x280..0x286].copy_from_slice(b"a.dll\0");
+            let text = report("bad-delay.exe", &data, Some("info"));
+            assert_eq!(field(&text, "Imports"), "a.dll");
+            assert_eq!(field(&text, "Delay imports"), "invalid");
+        }
+    }
+
+    #[test]
+    fn both_import_tables_fit_at_the_limit_and_reject_an_extra_descriptor() {
+        let mut data = image(X64, false, 3);
+        data.resize(0x2200, 0);
+        put32(&mut data, OPTIONAL + 56, 0x3000);
+        let section = OPTIONAL + 240;
+        put32(&mut data, section + 8, 0x2000);
+        put32(&mut data, section + 16, 0x2000);
+        directory(&mut data, 1, 0x1000, 130 * 20);
+        directory(&mut data, 13, 0x1c00, 130 * 32);
+        data[0x200..].fill(0);
+        data[0xd00..0xd06].copy_from_slice(b"a.dll\0");
+        for i in 0..129 {
+            put32(&mut data, 0x200 + i * 20 + 12, 0x1b00);
+            put32(&mut data, 0xe00 + i * 32, 1);
+            put32(&mut data, 0xe00 + i * 32 + 4, 0x1b00);
+            if i >= 127 {
+                let text = report("many.exe", &data, Some("info"));
+                for label in ["Imports", "Delay imports"] {
+                    if i == 127 {
+                        assert_eq!(field(&text, label), ["a.dll"; 128].join(", "));
+                    } else {
+                        assert_eq!(field(&text, label), "inspection limit reached");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -32,6 +32,7 @@ pub(crate) struct Details {
     machine: u16,
     subsystem: u16,
     imports: Result<Vec<String>>,
+    delay_imports: Result<Vec<String>>,
     certificate: Result<bool>,
     version: Result<Option<Version>>,
 }
@@ -115,7 +116,10 @@ fn headers<Pe: ImageNtHeaders>(data: &Reader, mut offset: u64) -> Option<Details
         subsystem: nt.optional_header().subsystem(),
         certificate: image.certificate(image_end, length),
         version: image.version(),
-        imports: image.imports(),
+        imports: image.import_names(IMAGE_DIRECTORY_ENTRY_IMPORT, |d: &ImageImportDescriptor| {
+            Ok((!d.is_null()).then(|| d.name.get(LE)))
+        }),
+        delay_imports: image.delay_imports(nt.is_type_64(), nt.optional_header().image_base()),
     })
 }
 
@@ -151,32 +155,56 @@ impl Image<'_> {
         Ok(u64::from(start))
     }
 
-    fn imports(&self) -> Result<Vec<String>> {
-        const MAX_LIBRARIES: u64 = 128;
-        const STRIDE: u64 = size_of::<ImageImportDescriptor>() as u64;
-        let Some((rva, size)) = self.directory(IMAGE_DIRECTORY_ENTRY_IMPORT)? else {
+    fn delay_imports(&self, is_64: bool, image_base: u64) -> Result<Vec<String>> {
+        // MSVC delayimp.h defines dlattrRva as bit 0. object 0.39.1's
+        // IMAGE_DELAYLOAD_RVA_BASED instead names the high bit.
+        const DLATTR_RVA: u32 = 1;
+        self.import_names(
+            IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT,
+            |d: &ImageDelayloadDescriptor| {
+                if d.is_null() {
+                    return Ok(None);
+                }
+                let name = d.dll_name_rva.get(LE);
+                let rva = match d.attributes.get(LE) {
+                    DLATTR_RVA => name,
+                    // Legacy PE32 descriptors store a VA instead of an RVA.
+                    0 if !is_64 => name.checked_sub(image_base as u32).ok_or(Issue::Invalid)?,
+                    _ => return Err(Issue::Invalid),
+                };
+                Ok(Some(rva))
+            },
+        )
+    }
+
+    fn import_names<D: object::pod::Pod>(
+        &self,
+        directory: usize,
+        name_rva: impl Fn(&D) -> Result<Option<u32>>,
+    ) -> Result<Vec<String>> {
+        const MAX_LIBRARIES: usize = 128;
+        let Some((rva, size)) = self.directory(directory)? else {
             return Ok(Vec::new());
         };
         let start = self.range(rva, size)?;
+        // Read at most one extra descriptor for the required null terminator.
+        let count = (size as usize / size_of::<D>()).min(MAX_LIBRARIES + 1);
+        let descriptors = self
+            .data
+            .read_slice_at::<D>(start, count)
+            .map_err(|_| self.error())?;
         let mut names = Vec::new();
-        for i in 0..=MAX_LIBRARIES {
-            if (i + 1) * STRIDE > u64::from(size) {
-                return Err(Issue::Invalid);
-            }
-            let desc = self
-                .data
-                .read_at::<ImageImportDescriptor>(start + i * STRIDE)
-                .map_err(|_| self.error())?;
-            if desc.is_null() {
+        for desc in descriptors {
+            let Some(rva) = name_rva(desc)? else {
                 return Ok(names);
-            }
-            if i == MAX_LIBRARIES {
+            };
+            if names.len() == MAX_LIBRARIES {
                 return Err(Issue::Limit);
             }
-            let (pos, available) = self
-                .sections
-                .pe_file_range_at(desc.name.get(LE))
-                .ok_or(Issue::Invalid)?;
+            if rva == 0 {
+                return Err(Issue::Invalid);
+            }
+            let (pos, available) = self.sections.pe_file_range_at(rva).ok_or(Issue::Invalid)?;
             let offset = u64::from(pos);
             let name = self
                 .data
