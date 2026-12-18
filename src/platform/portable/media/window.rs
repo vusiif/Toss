@@ -277,21 +277,36 @@ fn pixel(bgra: [u8; 4]) -> u32 {
 
 /// Draw `frame` letterboxed on black into a `size` window buffer.
 fn paint(buffer: &mut [u32], size: (u32, u32), picture: (u32, u32), frame: Option<&Frame>) {
-    buffer.fill(0);
     let Some(frame) = frame else {
+        buffer.fill(0);
         return;
     };
     let (window_w, window_h) = (size.0 as usize, size.1 as usize);
     let (frame_w, frame_h) = (frame.width as usize, frame.height as usize);
-    if buffer.len() != window_w * window_h
+    let frame_bytes = frame_w
+        .checked_mul(frame_h)
+        .and_then(|count| count.checked_mul(4));
+    if window_w == 0
+        || window_h == 0
+        || window_w.checked_mul(window_h) != Some(buffer.len())
         || frame_w == 0
         || frame_h == 0
-        || frame.pixels.len() != frame_w * frame_h * 4
+        || frame_bytes != Some(frame.pixels.len())
     {
+        buffer.fill(0);
         return;
     }
     let (x, y, width, height) = letterbox(picture, size);
     let (x, y, width, height) = (x as usize, y as usize, width as usize, height as usize);
+
+    // Full-width pictures only leave contiguous margins above and below.
+    // For side bars a bulk clear is faster than separate fills on every row.
+    if width == window_w {
+        buffer[..y * window_w].fill(0);
+        buffer[(y + height) * window_w..].fill(0);
+    } else {
+        buffer.fill(0);
+    }
 
     if (width, height) == (frame_w, frame_h) {
         // The normal case: the decoder already produced this exact size.
@@ -394,6 +409,23 @@ mod tests {
     }
 
     #[test]
+    fn redrawing_clears_uneven_margins_left_by_the_previous_picture() {
+        let mut buffer = vec![0xDEAD_BEEF; 25];
+        let blue = frame(2, 1, [7, 0, 0, 255]);
+        paint(&mut buffer, (5, 5), (2, 1), Some(&blue));
+        for (row, pixels) in buffer.as_chunks::<5>().0.iter().enumerate() {
+            let expected = if (1..3).contains(&row) { 7 } else { 0 };
+            assert_eq!(pixels, &[expected; 5]);
+        }
+
+        let green = frame(2, 5, [0, 7, 0, 255]);
+        paint(&mut buffer, (5, 5), (1, 2), Some(&green));
+        for pixels in buffer.as_chunks::<5>().0 {
+            assert_eq!(pixels, &[0, 0x700, 0x700, 0, 0]);
+        }
+    }
+
+    #[test]
     fn painting_without_a_picture_or_with_a_malformed_one_is_black() {
         let mut buffer = vec![7; 4];
         paint(&mut buffer, (2, 2), (2, 2), None);
@@ -404,5 +436,22 @@ mod tests {
         let mut buffer = vec![7; 4];
         paint(&mut buffer, (2, 2), (2, 2), Some(&broken));
         assert_eq!(buffer, [0; 4]);
+    }
+
+    #[test]
+    fn dimensions_that_do_not_describe_the_buffers_draw_black() {
+        let picture = frame(1, 1, [1, 2, 3, 255]);
+        let mut buffer = [7];
+        paint(&mut buffer, (0, 5), (1, 1), Some(&picture));
+        assert_eq!(buffer, [0]);
+
+        let oversized = Frame {
+            width: u32::MAX,
+            height: u32::MAX,
+            ..picture
+        };
+        buffer.fill(7);
+        paint(&mut buffer, (1, 1), (1, 1), Some(&oversized));
+        assert_eq!(buffer, [0]);
     }
 }
