@@ -118,10 +118,12 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
   from <https://github.com/vusiif/KindProbe>.
 - WorDF 1.1.0 (GPL-3.0-or-later) provides DOC and DOCX preview when
   `word-pdf` is enabled on Windows or Linux. The library and its patched
-  docxide-pdf renderer (Apache-2.0) are pinned to commit
+  docxide-pdf 0.19.0 renderer (Apache-2.0) are pinned to commit
   `550fb3b929e7efcaf415027e7996597a6795df4e` from
   <https://github.com/vusiif/WorDF>. Toss uses the system fonts and leaves
-  WorDF's optional bundled CJK font disabled.
+  WorDF's optional bundled CJK font disabled. The preview worker runs as
+  a child of the Toss executable. Package checks use the direct `zip` 8.6.0
+  dependency. Refresh the dependency inventory and notices for each release.
 
 | Crate | License | Role | GPL-3.0-or-later compatible |
 |---|---|---|---|
@@ -133,7 +135,7 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 The default Cargo feature set is empty. The full release build enables all
 features explicitly.
 
-### Vendored Rust components (`third_party/doxx`, behind `word` feature)
+### Word and document components
 
 When the optional `word` feature is enabled (`--features word` or `--features full`), Toss links an adapted copy of `doxx` 0.1.4 and its pure-Rust document rendering dependencies (provenance: `third_party/UPSTREAM.md` and `third_party/doxx/ORIGIN.md`). All components are under permissive licenses compatible with GPL-3.0-or-later:
 
@@ -141,6 +143,8 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 |---|---|---|---|---|
 | `doxx` | 0.1.4 (adapted) | MIT | Terminal document viewer & document model (`third_party/doxx`) | YES |
 | `docx-rs` | 0.4.18 | MIT | Word OpenXML parser | YES |
+| `rwml` | 0.1.4 | MIT | Legacy Word reader with default features disabled | YES |
+| `cfb` | 0.10.0 | MIT | Compound file access for legacy Word documents | YES |
 | `ratatui` | 0.30.2 | MIT | Terminal UI framework for document viewer | YES |
 | `crossterm` | 0.29.0 | MIT | Terminal manipulation and event handling | YES |
 | `quick-xml` | 0.42.0 | MIT | XML parser for OOXML relationships and equations | YES |
@@ -151,6 +155,14 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 | `tempfile` | 3 | MIT OR Apache-2.0 | RAII per-session temporary directory for image extraction | YES |
 | `regex`, `serde`, `serde_json`, `thiserror`, `anyhow`, `unicode-width`, `unicode-segmentation` | diverse | MIT OR Apache-2.0 | Support libraries for parsing, layout and error reporting | YES |
 
+Keep the [legacy DOC fixture license](tests/fixtures/word-legacy/LICENSE-rwml)
+and [origin record](tests/fixtures/word-legacy/ORIGIN.md) with the samples.
+The adapted `xml-rs` retains its [MIT license](third_party/xml-rs/LICENSE).
+The `doxx` dependency enables a patch that skips unused per-element
+namespace snapshots while retaining qualified name resolution and validation.
+Review the [patch contract](third_party/xml-rs/ORIGIN.md) before changing
+consumers or upgrading the parser.
+
 Toss also uses parts of the terminal and document stack through its EPUB,
 spreadsheet, and portable image features.
 
@@ -158,14 +170,20 @@ spreadsheet, and portable image features.
 
 - The `spreadsheet` feature links the internal GPL-3.0-or-later
   `toss-sheet` library and the vendored MIT-licensed Calamine 0.39.0.
-  Preserve the inherited MIT notices in
+  Toss maintains selected code from [xleak 0.2.6](third_party/toss-sheet/ORIGIN.md)
+  in `toss-sheet`. Preserve its [GPL license](third_party/toss-sheet/LICENSE)
+  and the inherited MIT notices in
   [toss-sheet/LICENSE-MIT](third_party/toss-sheet/LICENSE-MIT) and
   [calamine/LICENSE-MIT.md](third_party/calamine/LICENSE-MIT.md).
   The local Calamine changes are recorded in
   [calamine/toss.patch](third_party/calamine/toss.patch).
+  See [Calamine provenance](third_party/calamine/ORIGIN.md) for upgrade checks.
 - The `pdf` feature links Hayro 0.9.0. Cargo records Hayro and its component
-  crates as Apache-2.0 OR MIT. The supplemental PDF data notices are in
-  [pdf-assets/LICENSE.txt](third_party/pdf-assets/LICENSE.txt).
+  crates as Apache-2.0 OR MIT. Toss uses the MIT option. Include
+  [pdf-assets/LICENSE.txt](third_party/pdf-assets/LICENSE.txt) with binary
+  distributions for the PDFium fonts and Adobe CMaps (BSD-3-Clause) and the
+  CGATS colour profile (CC0-1.0). The [asset origins](third_party/pdf-assets/ORIGIN.md)
+  identify the pinned packages containing those notices.
 
 ### Vendored native libraries (`third_party/`, unmodified)
 

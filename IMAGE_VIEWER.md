@@ -1,5 +1,28 @@
 # Toss Image Viewer — Architecture and Decisions (Phase 6)
 
+## Current interaction in graphical windows
+
+The Windows and portable viewers open images and PDF pages in automatic fit
+mode. They fit the content to the window on each resize, center it along
+each axis where it fits, and leave small images at their original size.
+Switching images or turning a page keeps the window size and restores fit.
+
+Wheel zoom uses the cursor as its anchor within the pan limits. One wheel
+step (120 units) multiplies the scale by 1.12 when zooming in or divides
+it by 1.12 when zooming out. Partial steps use the same exponential curve.
+Changing the zoom with the wheel or pressing `1` (100%) leaves fit mode.
+Resizing then preserves the scale and keeps panning within bounds. Press
+`F` to restore automatic fit.
+
+Both viewers interpolate when scaling and preserve source pixels at 100%.
+Windows uses GDI and clears only the uncovered borders. The portable viewer
+fills the framebuffer with the background color before drawing the image.
+
+## Phase 6 historical record
+
+The milestone notes below describe earlier behavior, including the fixed
+zoom ladder that preceded continuous zoom.
+
 > This file records decisions that have to stay true for as long as the image
 > viewer exists: the Windows baseline, the capability choice, the platform
 > boundary, the dependency decision and its measured cost, and what is

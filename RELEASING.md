@@ -1,12 +1,14 @@
 # RELEASING — local-draft packaging tooling (v0.1 release-engineering slice)
 
-Status: **developer tooling for LOCAL DRAFT packages only.** Nothing produced
-by these scripts has been published, uploaded or conveyed. Publishing is a
-separate, owner-decided step. Older artifacts under `docs/release-candidate/`
-and `docs/logs/build_candidate.py` are reference material only; they are not
-authority for this tool and their legal wording is not imported here.
+These scripts create and verify **local draft packages only**. Publishing
+requires a separate decision by the owner. Older artifacts under
+`docs/release-candidate/` and `docs/logs/build_candidate.py` are historical
+references. See [Tools](#tools) for today's packaging workflow.
 
-## Tools
+## Historical baseline decisions
+
+Each entry describes its own milestone. See the [README](README.md) for
+current capabilities and [TESTING.md](TESTING.md) for verification scope.
 
 ### v0.1.0 baseline decision (2026-10-15)
 
@@ -62,6 +64,21 @@ the host with explicit maintainer authorization; this was not isolated testing.
 GUI/VM interaction acceptance remains deferred. Manual window resizing needs
 `F` to fit again. Release notes retain these limitations and the existing
 archive/media caveats; unperformed tests are never recorded as passed.
+
+### v0.1.2 Word baseline decision (2026-10-27)
+
+The maintainer selected v0.1.2 for the local Word baseline. The full Windows
+build added read-only DOCX and Word 97–2003 DOC viewing, screen paging,
+search, nested table text, and bounded PNG/JPEG previews with access to
+original images. The baseline excluded exact paper layout, full floating
+object compatibility, charts and legacy WMF/EMF/GIF rendering. The local
+static-CRT executable belonged in `dist/v0.1.2/toss.exe`, separate from v0.1.1.
+
+PDF rendering was experimental at that point. Current builds with `word-pdf`
+support F5 preview of DOC and DOCX on Windows and Linux. See
+[WORD_VIEWER.md](WORD_VIEWER.md) for the scopes of reading and preview.
+
+## Tools
 
 ```text
 scripts/New-ReleasePackage.ps1    create a local-draft package
