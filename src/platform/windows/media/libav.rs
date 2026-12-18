@@ -376,16 +376,39 @@ mod tests {
     /// ffprobe before this constant existed.
     const FIXTURE_FRAMES: u64 = 10;
 
-    /// A scratch file under the system temp directory, keyed by process id
-    /// so one run's parallel tests never collide on a name.
-    fn scratch(name: &str) -> PathBuf {
-        let dir = scratch_dir();
-        fs::create_dir_all(&dir).expect("temp dir for hevc tests");
-        dir.join(name)
+    /// Each test owns only its file. Parallel tests must never remove a
+    /// shared directory while another decoder is opening its input.
+    struct ScratchFile(PathBuf);
+
+    impl ScratchFile {
+        fn new(name: &str, bytes: &[u8]) -> Self {
+            use std::io::Write;
+
+            let dir = std::env::temp_dir();
+            let pid = std::process::id();
+            for index in 0..100 {
+                let path = dir.join(format!("toss-hevc-{pid}-{index}-{name}"));
+                let mut file = match fs::File::create_new(&path) {
+                    Ok(file) => file,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("create {}: {e}", path.display()),
+                };
+                let scratch = Self(path);
+                file.write_all(bytes).expect("write the HEVC test input");
+                return scratch;
+            }
+            panic!("could not reserve a scratch file for {name}");
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
     }
 
-    fn scratch_dir() -> PathBuf {
-        std::env::temp_dir().join(format!("toss-hevc-{}", std::process::id()))
+    impl Drop for ScratchFile {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
     }
 
     /// Decode every frame of `path`, checking the per-frame invariants the
@@ -446,22 +469,15 @@ mod tests {
 
     #[test]
     fn excessive_mp4_dimensions_are_refused_before_stream_discovery() {
-        use std::io::Write;
-
         // The VisualSampleEntry dimensions begin 28 bytes after its fourcc.
         // Leave the actual HEVC bitstream small and valid.
         let mut bytes = fs::read(MAIN10_MP4).unwrap();
         let offset = bytes.windows(4).position(|tag| tag == b"hev1").unwrap() + 28;
         assert_eq!(&bytes[offset..offset + 4], &[0, 160, 0, 120]);
         bytes[offset..offset + 2].copy_from_slice(&16385_u16.to_be_bytes());
-        let path = scratch_dir().with_extension("oversize.mp4");
-        fs::File::create_new(&path)
-            .unwrap()
-            .write_all(&bytes)
-            .unwrap();
-        let error = HevcReader::open(&path).err();
-        fs::remove_file(&path).unwrap();
-        let err = error.expect("stream probing must not override an oversized header");
+        let input = ScratchFile::new("oversize.mp4", &bytes);
+        let err = HevcReader::open(input.path())
+            .expect_err("stream probing must not override an oversized header");
         assert!(err.to_string().contains("144 MiB BGRA"), "{err}");
     }
 
@@ -505,16 +521,13 @@ mod tests {
         // UnsupportedFormat (exit 3 at the boundary) — the same verdict
         // image/truncated.png's lesson gave the M7 image path.
         let whole = fs::read(MAIN10_MP4).expect("fixture is readable");
-        let cut = scratch("truncated-head.mp4");
-        fs::write(&cut, &whole[..whole.len() / 3]).expect("write the cut");
+        let cut = ScratchFile::new("truncated-head.mp4", &whole[..whole.len() / 3]);
 
-        let err = HevcReader::open(&cut).expect_err("a headerless mp4 must not open");
+        let err = HevcReader::open(cut.path()).expect_err("a headerless mp4 must not open");
         assert!(
             matches!(err, TossError::UnsupportedFormat(_)),
             "expected UnsupportedFormat, got {err:?}"
         );
-
-        let _ = fs::remove_dir_all(scratch_dir());
     }
 
     #[test]
@@ -532,13 +545,10 @@ mod tests {
         // surfaces *both* as an end of stream for this corpus, so the shim
         // never fabricates a corruption verdict it cannot justify.
         let whole = fs::read(MAIN10_MKV).expect("fixture is readable");
-        let cut = scratch("truncated-tail.mkv");
-        fs::write(&cut, &whole[..whole.len() / 2]).expect("write the cut");
+        let cut = ScratchFile::new("truncated-tail.mkv", &whole[..whole.len() / 2]);
 
-        let (frames, _, _, _) = drain(&cut);
+        let (frames, _, _, _) = drain(cut.path());
         assert!(frames > 0, "the surviving clusters must still decode");
-
-        let _ = fs::remove_dir_all(scratch_dir());
     }
 
     #[test]
@@ -557,17 +567,14 @@ mod tests {
         for byte in &mut bytes[83..512] {
             *byte = 0xAB;
         }
-        let damaged = scratch("corrupt-header.mkv");
-        fs::write(&damaged, bytes).expect("write the damage");
+        let damaged = ScratchFile::new("corrupt-header.mkv", &bytes);
 
-        let err =
-            HevcReader::open(&damaged).expect_err("a file with destroyed tracks must not open");
+        let err = HevcReader::open(damaged.path())
+            .expect_err("a file with destroyed tracks must not open");
         assert!(
             matches!(err, TossError::CorruptInput { .. }),
             "expected CorruptInput, got {err:?}"
         );
-
-        let _ = fs::remove_dir_all(scratch_dir());
     }
 
     #[test]
