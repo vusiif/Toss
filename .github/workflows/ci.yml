@@ -46,7 +46,7 @@ jobs:
       # share one build. rust-cache handles Rust dependencies; this handles
       # only what rust-cache deliberately does not: build-script output.
       - name: Cache native libraries
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .native-cache
           key: ${{ runner.os }}-toss-native-${{ hashFiles('third_party/libarchive/**', 'third_party/zlib/**', 'third_party/xz/**', 'third_party/ffmpeg/**', 'src/platform/windows/media/hevc_shim.c', 'src/platform/portable/media/media_shim.c', '.cargo/config.toml', 'build.rs', 'build_support/**') }}
@@ -202,7 +202,7 @@ jobs:
       # Same key as the stable jobs: the native libraries do not care which
       # Rust toolchain asked for them, so one cache serves all three jobs.
       - name: Cache native libraries
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .native-cache
           key: ${{ runner.os }}-toss-native-${{ hashFiles('third_party/libarchive/**', 'third_party/zlib/**', 'third_party/xz/**', 'third_party/ffmpeg/**', 'src/platform/windows/media/hevc_shim.c', 'src/platform/portable/media/media_shim.c', '.cargo/config.toml', 'build.rs', 'build_support/**') }}
