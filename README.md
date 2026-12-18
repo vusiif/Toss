@@ -3,8 +3,9 @@
 **Drop a file on it. Read, view, play or unpack it with one executable.**
 
 Toss is an offline emergency file utility. On Windows, drag a file or directory
-onto `toss.exe`, or pass its path on the command line. There is no home screen,
-installer, adjacent DLL directory or required Office installation.
+onto `toss.exe`. On Windows and Linux, you can also pass its path on the command
+line. There is no home screen, installer, adjacent DLL directory or required
+Office installation.
 
 It aims to handle common tasks with minimal setup, while keeping the original
 input unchanged. It complements specialised applications rather than replacing
@@ -19,29 +20,62 @@ may support fewer features.
 |---|---|
 | ZIP, 7z, RAR, TAR, TAR.GZ, TGZ, TAR.XZ, TXZ | Extract beside the archive into a new directory |
 | Directory | Create a 7z archive |
-| JPEG, PNG, BMP, GIF | Open the native Windows image viewer |
-| MP4, MKV, WebM, AVI, MOV, MP3, FLAC, WAV | Attempt playback through Windows Media Foundation |
+| JPEG, PNG, BMP, GIF | Open the image viewer |
+| MP4, MKV, WebM, AVI, MOV, MP3, FLAC, WAV | Attempt playback on the platform's media backend |
 | DOCX | Read text, paragraphs and tables in the terminal, with supported picture previews |
 | Word 97–2003 DOC | Read supported text, tables and pictures in the terminal |
 | EPUB 2 and 3 | Read chapters, search text and view supported embedded images |
-| PDF | View rasterized pages in the native Windows window |
-| XLSX, XLSM, CSV, TSV | Read tables in the terminal; redirect output to first-sheet CSV |
+| PDF | View rasterized pages in the PDF viewer |
+| XLSX, XLSM, CSV, TSV | Read tables in the terminal or export CSV and JSON |
 | Unrecognised input | Show basic file information |
 
-A media extension identifies a container, not a guarantee that its codecs are
-available. A bundled HEVC software fallback handles supported MP4/MKV video when
-the system decoder is unavailable; **that fallback is video-only, without audio**.
+| Platform | Images and PDFs | Media | Word F5 preview |
+|---|---|---|---|
+| Windows x64 | Native viewer window | Media Foundation, with video-only HEVC software fallback for supported MP4/MKV files | DOC and DOCX to PDF |
+| Linux x86-64, glibc 2.28 or newer | X11 or Wayland window, or a terminal fallback when input and output are terminals | Bundled FFmpeg and ALSA output | DOC and DOCX to PDF |
 
-Windows x64 is the executable target. A single Linux x86-64 `toss` (glibc 2.28
-or newer: RHEL 8, Debian 10, Ubuntu 20.04 and later) views images and PDFs in a
-window (X11 or Wayland) and plays media with its bundled FFmpeg, sound through
-ALSA; without a display or sound device it says so and does what it still can.
-Word-to-PDF viewing is Windows-only.
+Playback depends on the streams and codecs in the file and on the available
+display and sound device. On Linux, a video with audio can fall back to audio
+playback when no display is available.
 
 ## Get started
 
-Download `toss.exe` from [GitHub Releases](https://github.com/vusiif/Toss/releases).
-Keep the executable wherever convenient. No installation is required.
+Get the full-featured executable for your platform from
+[GitHub Releases](https://github.com/vusiif/Toss/releases/latest). Use the accompanying
+`SHA256SUMS.txt` to verify your download.
+
+### Windows x64
+
+Download `toss.exe` and drag a file onto it in Explorer. To use the command line,
+open PowerShell in the directory containing `toss.exe`.
+
+```powershell
+.\toss.exe --help
+.\toss.exe info .\photo.png
+.\toss.exe .\archive.zip
+.\toss.exe .\report.docx
+```
+
+### Linux x86-64
+
+Download `toss-linux-x86_64` and run the following from the download directory.
+
+```sh
+chmod +x toss-linux-x86_64
+./toss-linux-x86_64 --help
+./toss-linux-x86_64 info ./photo.png
+./toss-linux-x86_64 ./archive.zip
+./toss-linux-x86_64 ./report.docx
+```
+
+Replace the example filenames with paths to your own files. Run the DOCX
+command in a terminal to read the document interactively. Press `q` to quit.
+
+### Open or process a file
+
+Pass a file path to choose the action automatically. Extraction creates a new
+directory beside the archive, and passing a directory creates a 7z beside it.
+Use `info` to inspect the path without opening it or creating output files.
 
 ```powershell
 .\toss.exe photo.png
@@ -167,9 +201,13 @@ document's content, rather than reproducing Word's paper layout.
 | `q` | Quit |
 | F5 | On Windows and Linux builds with `word-pdf`, preview the entire DOC or DOCX as PDF |
 
-Close a picture or PDF window to return to terminal reading. F5 conversion is
-on demand, runs locally in a subprocess of the same executable, and requires
-no Office installation. It does not save a PDF beside your document.
+On Linux, F5 opens a PDF window when an X11 or Wayland display is reachable.
+In WSL, that window can appear on the Windows desktop. Focus the preview window
+and press Esc or close it to return to the document. When the PDF is drawn in
+the terminal, press `q` or Esc to return.
+
+F5 conversion is on demand, runs locally in a subprocess of the same executable,
+and requires no Office installation. It does not save a PDF beside your document.
 
 WorDF converts both legacy DOC and DOCX. Legacy DOC preview may simplify
 the original layout.
@@ -301,8 +339,8 @@ Extraction limits can be adjusted explicitly (sizes are decimal bytes):
 `--accept-space-risk` bypasses only the space-risk prompt, never the hard output
 limits. The first command shows trial defaults; the reserve example is a user
 choice, not a recommended universal value. No fixed compression-ratio multiplier
-is used. Native transactional extraction is implemented for Windows/Linux/macOS;
-this change has been exercised on Windows only so far.
+is used. Transactional extraction is implemented for Windows, Linux and macOS.
+The Windows and Linux releases have completed archive regression tests.
 
 On WSL, a Windows drive mounted under `/mnt/c` may reject the atomic
 no-replace rename needed to publish an archive or extracted directory.
@@ -340,21 +378,20 @@ under `dist/`; those binaries, private documents, downloaded corpora and
 `.sandbox-test/` results are not source inputs or repository deliverables.
 A source update does not itself publish a new release.
 
-Current local checks include Windows headless unit/integration tests and DOC
-CLI regression. Those results do not certify every GUI interaction, document
-layout, codec, clean-machine setup or platform. Bugs found in everyday use are
-valuable; report the Toss version, command, observed behaviour and a shareable
-minimal sample. Avoid posting private documents.
+See [TESTING.md](TESTING.md) for the release test results and remaining device,
+format and first-use checks. When reporting a bug, include the Toss version,
+operating system, command or action, observed behaviour and a shareable minimal
+sample. Avoid posting private documents.
 
 ## Dependencies and provenance
 
 Toss uses libarchive/zlib/liblzma for archives, Windows imaging and Media
 Foundation APIs, and a narrowly configured FFmpeg HEVC fallback. Word terminal
 reading adapts **doxx 0.1.4** (MIT, Brandon Greenwell), using docx-rs, and uses
-**rwml 0.1.4** for binary DOC. PDF rendering uses **Hayro 0.8.0**; DOCX PDF
-preview uses **docxide-pdf 0.19.0**. The internal **toss-sheet** viewer selectively
-adapts xleak 0.2.6, using the recorded Calamine 0.34.0 adaptation. Exact transitive
-versions are in Cargo.lock.
+**rwml 0.1.4** for binary DOC. PDF rendering uses **Hayro 0.9.0**. Word-to-PDF
+preview uses WorDF and its **docxide-pdf 0.19.0** backend. The internal
+**toss-sheet** viewer selectively adapts xleak 0.2.6 and uses the vendored
+Calamine 0.39.0. Exact dependency versions are in `Cargo.lock`.
 
 The local **xml-rs 0.8.29** adaptation adds a default-off
 `toss-omit-namespace-maps` feature, enabled only for the audited Word reader.
@@ -393,7 +430,8 @@ See [LICENSE](LICENSE). SPDX: `GPL-3.0-or-later`.
 Full builds open `.xlsx`, `.xlsm`, `.csv` and `.tsv` directly, including via
 `toss view data.xlsx`. In a terminal, arrow keys navigate, Tab switches sheets,
 `/` then Enter searches, Esc cancels a search, `?` shows help and `q` quits.
-The first occupied row is used as the header. No configuration file is required.
+The interactive viewer uses column-letter labels by default. Use `--header`
+to promote the first occupied row to a fixed header.
 
 ```powershell
 .\toss.exe data.xlsx
@@ -401,8 +439,9 @@ The first occupied row is used as the header. No configuration file is required.
 .\toss.exe data.xlsx > first-sheet.csv
 ```
 
-Redirected stdout exports only the first sheet as UTF-8 CSV, without opening the
-interactive viewer. Numeric-looking CSV fields remain strings. Formulas use
+Redirected stdout exports UTF-8 CSV from the first worksheet by default. With
+`toss view`, use `--sheet` to select another worksheet or `--format json` for JSON.
+Numeric-looking CSV fields remain strings. Formulas use
 existing cached values and can show expressions; Toss does not recalculate them.
 A missing cache displays as empty. XLSM macros are not executed. Charts and Office
 page layout are not reproduced. CSV/TSV supports UTF-8 (with optional BOM),
