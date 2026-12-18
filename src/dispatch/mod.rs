@@ -186,10 +186,20 @@ fn route(
             _ => Err(TossError::UnsupportedFormat(input.path().to_path_buf())),
         },
 
-        // `toss info file.ext` — inspect a file using metadata facts without
-        // launching GUI or extracting, fulfilling `--help`'s promise.
+        // Only explicit inspection opts into extra reads. Automatic mode
+        // keeps its original routing and metadata fallback.
         Some(Verb::Info) => {
-            log::out(&info::gather(input.path()).render(classify().label()));
+            let facts = info::gather(input.path());
+            #[cfg(feature = "inspect")]
+            if let Input::File(path) = input
+                && let Some(details) = crate::backend::pe::inspect(path)
+            {
+                let mut report = facts.render("Windows PE");
+                details.append_to(&mut report);
+                log::out(&report);
+                return Ok(());
+            }
+            log::out(&facts.render(classify().label()));
             Ok(())
         }
 

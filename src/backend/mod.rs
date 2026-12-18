@@ -34,6 +34,9 @@ pub mod epub;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 
+#[cfg(feature = "inspect")]
+pub mod pe;
+
 #[cfg(feature = "word")]
 pub mod word_cfb;
 

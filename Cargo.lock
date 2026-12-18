@@ -3762,6 +3762,7 @@ dependencies = [
  "image",
  "kindprobe",
  "libc",
+ "object",
  "percent-encoding",
  "quick-xml 0.42.0",
  "ratatui",

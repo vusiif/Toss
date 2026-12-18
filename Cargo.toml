@@ -55,7 +55,7 @@ media = [
     "dep:ratatui",
     "dep:libc",
 ]
-inspect = []
+inspect = ["dep:object"]
 hash = ["dep:sha2"]
 file-parts = ["hash", "dep:libc", "dep:rustix", "dep:serde", "dep:serde_json", "dep:tempfile"]
 content-detection = ["dep:kindprobe"]
@@ -87,6 +87,7 @@ full = [
 ]
 
 [dependencies]
+object = { version = "=0.39.1", optional = true, default-features = false, features = ["read_core", "pe"] }
 flate2 = { version = "1.1.10", optional = true }
 sha2 = { version = "0.11", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }

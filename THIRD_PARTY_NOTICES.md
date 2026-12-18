@@ -129,6 +129,8 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 |---|---|---|---|
 | `sevenz-rust2` | Apache-2.0 | Seekable 7z creation on 64-bit targets behind the `archive` feature | YES |
 | `lzma-rust2` | Apache-2.0 | LZMA encoder used by `sevenz-rust2` | YES |
+| `object` | Apache-2.0 OR MIT | Read-only PE headers and data structures behind the `inspect` feature | YES |
+| `memchr` | Unlicense OR MIT | Byte searching used by `object` and other crates | YES |
 | `windows` (+ its `windows-*` transitive crates) | MIT OR Apache-2.0 | Win32 bindings, behind the `image`/`media` features | YES |
 | `proc-macro2`, `quote`, `syn`, `unicode-ident` | MIT OR Apache-2.0 (`unicode-ident` **also** carries the Unicode License v3 for its derived identifier data) | build-time only (`windows` crate codegen) | YES |
 

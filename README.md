@@ -75,7 +75,7 @@ command in a terminal to read the document interactively. Press `q` to quit.
 
 Pass a file path to choose the action automatically. Extraction creates a new
 directory beside the archive, and passing a directory creates a 7z beside it.
-Use `info` to inspect the path without opening it or creating output files.
+Use `info` to inspect the path without launching it or creating output files.
 
 ```powershell
 .\toss.exe photo.png
@@ -100,6 +100,7 @@ unknown verbs as paths and may automatically extract the following archive.
 .\toss.exe view report.docx
 .\toss.exe play music.flac
 .\toss.exe info unknown.bin
+.\toss.exe info .\program.exe .\library.dll
 .\toss.exe hash file.iso
 .\toss.exe --help
 ```
@@ -107,6 +108,20 @@ unknown verbs as paths and may automatically extract the following archive.
 Quote paths containing spaces. Use a path such as `.\-report.docx` for a filename
 beginning with a hyphen. In full builds, `hash` reads each regular file in chunks
 and writes one lowercase SHA-256 digest per line, in input order.
+
+With the `inspect` feature (included in `full`), `toss info` recognises Windows
+PE images by their headers on Windows and Linux. It reports PE32 or PE32+,
+EXE or DLL, machine type, subsystem, embedded file version, product and
+company when available, and ordinary imports (up to 128 libraries). It
+does not resolve dependencies or list delay-loaded imports.
+
+The certificate table field describes the embedded directory only.
+`present (not verified)` does not establish who signed the file or whether
+it is trustworthy. Toss neither verifies signatures nor checks system catalogs.
+It reads metadata on demand with a 2 MiB data cache limit. Invalid optional
+directories or inspection limits can leave individual fields unavailable.
+Unrecognised headers fall back to the usual file report. Automatic mode
+and drag-and-drop keep their existing behaviour.
 
 Use `list` to inspect archive headers without creating files. Each archive
 heading is followed by tab-separated rows with a type (`file`, `dir`
