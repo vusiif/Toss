@@ -255,7 +255,7 @@ impl TuiState {
         let cell_addr = self.current_cell_address();
         let header = self
             .sheet_data
-            .headers()
+            .headers
             .get(self.cursor_col)
             .map(|s| s.as_str())
             .unwrap_or("");
@@ -284,7 +284,7 @@ impl TuiState {
         ];
 
         // Show formula first if it exists (more important than type)
-        if let Some(ref formula) = cell_formula {
+        if let Some(formula) = cell_formula {
             detail_lines.push(Line::from(vec![
                 Span::styled(
                     "Formula: ",
@@ -293,7 +293,7 @@ impl TuiState {
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    formula.clone(),
+                    formula,
                     Style::default()
                         .fg(Color::Magenta)
                         .add_modifier(Modifier::BOLD),
@@ -331,7 +331,7 @@ impl TuiState {
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
         );
-        if let Some(note) = formula_cache_note(cell_value.as_ref(), cell_formula.as_deref()) {
+        if let Some(note) = formula_cache_note(cell_value.as_ref(), cell_formula) {
             detail_lines.push(Line::from(vec![
                 value_label,
                 Span::styled(note, Style::default().fg(Color::Cyan)),

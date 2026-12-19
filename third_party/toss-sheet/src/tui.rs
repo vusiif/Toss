@@ -1,9 +1,11 @@
 use crate::workbook::{CellValue, LazySheetData, SheetData, Workbook};
 use anyhow::Result;
+use calamine::Data;
 use crossterm::event;
 #[cfg(test)]
 use crossterm::event::{Event, KeyCode, KeyEvent};
 use ratatui::{Terminal, backend::CrosstermBackend};
+use std::borrow::Cow;
 use std::{io, time::Instant};
 
 mod clipboard;
@@ -11,133 +13,6 @@ mod input;
 mod navigation;
 mod render;
 mod search;
-
-/// Cached row data for lazy loading
-struct RowCache {
-    start_row: usize,
-    rows: Vec<Vec<CellValue>>,
-    formulas: Vec<Vec<Option<String>>>,
-}
-
-/// Sheet data source (either eager or lazy)
-enum SheetDataSource {
-    Eager(SheetData),
-    Lazy {
-        data: LazySheetData,
-        cache: Option<RowCache>,
-        cache_size: usize, // Number of rows to cache at once
-    },
-}
-
-impl SheetDataSource {
-    fn data_start(&self) -> (usize, usize) {
-        let start = match self {
-            Self::Eager(data) => data.data_start,
-            Self::Lazy { data, .. } => data.data_start,
-        };
-        (start.0 as usize, start.1 as usize)
-    }
-
-    fn headers(&self) -> &[String] {
-        match self {
-            SheetDataSource::Eager(data) => &data.headers,
-            SheetDataSource::Lazy { data, .. } => &data.headers,
-        }
-    }
-
-    fn width(&self) -> usize {
-        match self {
-            SheetDataSource::Eager(data) => data.width,
-            SheetDataSource::Lazy { data, .. } => data.width,
-        }
-    }
-
-    fn height(&self) -> usize {
-        match self {
-            SheetDataSource::Eager(data) => data.height,
-            SheetDataSource::Lazy { data, .. } => data.height,
-        }
-    }
-
-    /// Fetches rows with automatic cache management
-    fn get_rows(
-        &mut self,
-        start: usize,
-        count: usize,
-    ) -> (&[Vec<CellValue>], &[Vec<Option<String>>]) {
-        match self {
-            SheetDataSource::Eager(data) => {
-                let start = start.min(data.rows.len());
-                let end = start.saturating_add(count).min(data.rows.len());
-                (&data.rows[start..end], &data.formulas[start..end])
-            }
-            SheetDataSource::Lazy {
-                data,
-                cache,
-                cache_size,
-            } => {
-                // Check if we need to reload the cache
-                let needs_reload = match cache {
-                    None => true,
-                    Some(c) => {
-                        start < c.start_row
-                            || start.saturating_add(count).min(data.height)
-                                > c.start_row.saturating_add(c.rows.len())
-                    }
-                };
-
-                if needs_reload {
-                    // Load new chunk centered around the requested start
-                    let cache_start = start.saturating_sub(*cache_size / 4); // Start a bit before
-                    let (rows, formulas) = data.get_rows(
-                        cache_start,
-                        (*cache_size).max(start.saturating_sub(cache_start).saturating_add(count)),
-                    );
-                    *cache = Some(RowCache {
-                        start_row: cache_start,
-                        rows,
-                        formulas,
-                    });
-                }
-
-                // Return from cache
-                if let Some(c) = cache {
-                    let offset = start.saturating_sub(c.start_row);
-                    let offset = offset.min(c.rows.len());
-                    let end = offset.saturating_add(count).min(c.rows.len());
-                    (&c.rows[offset..end], &c.formulas[offset..end])
-                } else {
-                    // Shouldn't happen, but return empty slices
-                    (&[], &[])
-                }
-            }
-        }
-    }
-
-    fn get_cell(&mut self, row: usize, col: usize) -> (Option<CellValue>, Option<String>) {
-        match self {
-            SheetDataSource::Eager(data) => {
-                let cell = data.rows.get(row).and_then(|r| r.get(col)).cloned();
-                let formula = data
-                    .formulas
-                    .get(row)
-                    .and_then(|r| r.get(col))
-                    .and_then(|f| f.clone());
-                (cell, formula)
-            }
-            SheetDataSource::Lazy { .. } => {
-                // For lazy loading, get just the one row we need
-                let (rows, formulas) = self.get_rows(row, 1);
-                let cell = rows.first().and_then(|r| r.get(col)).cloned();
-                let formula = formulas
-                    .first()
-                    .and_then(|r| r.get(col))
-                    .and_then(|f| f.clone());
-                (cell, formula)
-            }
-        }
-    }
-}
 
 /// Progress information for long-running operations
 #[derive(Debug, Clone)]
@@ -178,7 +53,7 @@ pub(crate) struct TuiState {
     workbook: Workbook,
     sheet_names: Vec<String>,
     current_sheet_index: usize,
-    sheet_data: SheetDataSource,
+    sheet_data: LazySheetData,
     should_quit: bool,
     cursor_row: usize,               // Current row (0-indexed in data)
     cursor_col: usize,               // Current column (0-indexed)
@@ -211,8 +86,23 @@ pub(crate) struct TuiState {
 }
 
 impl TuiState {
-    const LAZY_LOADING_THRESHOLD: usize = 1000; // Use lazy loading for sheets with >1000 rows
-    const ROW_CACHE_SIZE: usize = 200; // Cache 200 rows at a time for lazy loading
+    // Text is already in its final form for both display and clipboard output.
+    fn cell_text(value: Option<&Data>, format: impl FnOnce(&CellValue) -> String) -> Cow<'_, str> {
+        match value {
+            None | Some(Data::Empty) => Cow::Borrowed(""),
+            Some(Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text)) => {
+                Cow::Borrowed(text)
+            }
+            Some(value) => Cow::Owned(format(&SheetData::datatype_to_cellvalue(value))),
+        }
+    }
+
+    fn display_cell(&self, row: usize, col: usize) -> Cow<'_, str> {
+        Self::cell_text(self.sheet_data.raw_cell(row, col), |value| {
+            let (r, c) = self.sheet_data.data_start();
+            self.workbook.display_value(r + row, c + col, value)
+        })
+    }
 
     pub fn new(
         mut workbook: Workbook,
@@ -227,7 +117,7 @@ impl TuiState {
             .position(|name| name == initial_sheet_name)
             .ok_or_else(|| anyhow::anyhow!("Sheet not found: {initial_sheet_name}"))?;
 
-        let sheet_data = Self::load_sheet(&mut workbook, initial_sheet_name)?;
+        let sheet_data = workbook.load_sheet_lazy(initial_sheet_name)?;
 
         let mut state = Self {
             workbook,
@@ -294,24 +184,11 @@ impl TuiState {
         })
     }
 
-    fn load_sheet(workbook: &mut Workbook, name: &str) -> Result<SheetDataSource> {
-        let data = workbook.load_sheet_lazy(name)?;
-        Ok(if data.height > Self::LAZY_LOADING_THRESHOLD {
-            SheetDataSource::Lazy {
-                data,
-                cache: None,
-                cache_size: Self::ROW_CACHE_SIZE,
-            }
-        } else {
-            SheetDataSource::Eager(data.to_sheet_data())
-        })
-    }
-
     fn switch_sheet(&mut self, index: usize) -> Result<()> {
         if index == self.current_sheet_index {
             return Ok(());
         }
-        self.sheet_data = Self::load_sheet(&mut self.workbook, &self.sheet_names[index])?;
+        self.sheet_data = self.workbook.load_sheet_lazy(&self.sheet_names[index])?;
         self.current_sheet_index = index;
         if self.horizontal_scroll_enabled {
             self.column_widths = self.calculate_column_widths();
@@ -460,32 +337,23 @@ mod toss_eval_tests {
             true,
         )
         .unwrap();
-        for lazy in [false, true] {
-            if lazy {
-                cached.sheet_data = SheetDataSource::Lazy {
-                    data: cached.workbook.load_sheet_lazy("Cached").unwrap(),
-                    cache: None,
-                    cache_size: 1,
-                };
-            }
-            cached.cursor_col = 1;
-            cached.cursor_row = 0;
-            for (note, formula) in [
-                ("No cached result", "A2*2"),
-                ("Cached empty string", r#"IF(1,"","")"#),
-            ] {
-                let status = screen(&mut cached);
-                assert!(status.contains(&format!("Formula · {note}")), "{status}");
-                press(&mut cached, KeyCode::Enter);
-                let detail = screen(&mut cached);
-                assert!(detail.contains(&format!("Value: {note}")), "{detail}");
-                assert!(detail.contains(formula), "{detail}");
-                press(&mut cached, KeyCode::Esc);
-                press(&mut cached, KeyCode::Down);
-            }
-            press(&mut cached, KeyCode::Left);
-            assert!(!screen(&mut cached).contains("Formula ·"));
+        cached.cursor_col = 1;
+        cached.cursor_row = 0;
+        for (note, formula) in [
+            ("No cached result", "A2*2"),
+            ("Cached empty string", r#"IF(1,"","")"#),
+        ] {
+            let status = screen(&mut cached);
+            assert!(status.contains(&format!("Formula · {note}")), "{status}");
+            press(&mut cached, KeyCode::Enter);
+            let detail = screen(&mut cached);
+            assert!(detail.contains(&format!("Value: {note}")), "{detail}");
+            assert!(detail.contains(formula), "{detail}");
+            press(&mut cached, KeyCode::Esc);
+            press(&mut cached, KeyCode::Down);
         }
+        press(&mut cached, KeyCode::Left);
+        assert!(!screen(&mut cached).contains("Formula ·"));
 
         let mut normal = app();
         normal.cursor_col = 3;
@@ -548,16 +416,13 @@ mod toss_eval_tests {
     fn end_shows_the_complete_last_cell_in_one_frame() {
         let mut app = app();
         let width = 1024;
-        let mut row = vec![CellValue::String("abc".into()); width];
-        row[width - 1] = CellValue::String("last".into());
-        app.sheet_data = SheetDataSource::Eager(SheetData {
-            headers: vec!["Col".into(); width],
-            rows: vec![row],
-            formulas: vec![vec![None; width]],
-            width,
-            height: 1,
-            data_start: (1, 0),
-        });
+        let mut range = calamine::Range::new((0, 0), (1, width as u32 - 1));
+        for col in 0..width as u32 {
+            range.set_value((0, col), Data::String("Col".into()));
+            range.set_value((1, col), Data::String("abc".into()));
+        }
+        range.set_value((1, width as u32 - 1), Data::String("last".into()));
+        app.sheet_data = LazySheetData::from_range_with_formulas(range, None);
         app.column_widths = app.calculate_column_widths();
         press(&mut app, KeyCode::End);
         // Eight cells fit "abc", one separator and "last" exactly.
@@ -637,19 +502,22 @@ mod toss_eval_tests {
     #[test]
     fn column_widths_match_terminal_cells_for_headers_and_values() {
         let mut app = app();
-        app.sheet_data = SheetDataSource::Eager(SheetData {
-            headers: ["姓名", "ID", "C", "D"].map(String::from).to_vec(),
-            rows: vec![vec![
-                CellValue::String("A".into()),
-                CellValue::String("张三1".into()),
-                CellValue::String("e\u{301}ab".into()),
-                CellValue::String("字".repeat(16)),
-            ]],
-            formulas: vec![vec![None; 4]],
-            width: 4,
-            height: 1,
-            data_start: (1, 0),
-        });
+        let mut range = calamine::Range::new((0, 0), (1, 3));
+        for (col, header) in ["姓名", "ID", "C", "D"].iter().enumerate() {
+            range.set_value((0, col as u32), Data::String((*header).into()));
+        }
+        for (col, text) in [
+            "A".into(),
+            "张三1".into(),
+            "e\u{301}ab".into(),
+            "字".repeat(16),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            range.set_value((1, col as u32), Data::String(text));
+        }
+        app.sheet_data = LazySheetData::from_range_with_formulas(range, None);
         app.column_widths = app.calculate_column_widths();
         assert_eq!(app.column_widths, [4, 5, 3, 30]);
 
@@ -734,8 +602,37 @@ mod toss_repair_ui_tests {
         assert!(text.contains("00123"));
     }
     #[test]
-    fn lazy_cache_returns_complete_multi_chunk_requests() {
+    fn row_copy_escapes_raw_values_and_keeps_formula_only_columns() {
         let mut app = TuiState::new(
+            Workbook::open(fixture("basic.xlsx")).unwrap(),
+            "Data",
+            &crate::config::Config::default(),
+            true,
+        )
+        .unwrap();
+        let mut range = calamine::Range::new((2, 2), (2, 5));
+        range.set_value((2, 2), Data::String("a\tb\n\"c\"".into()));
+        range.set_value((2, 4), Data::Float(0.25));
+        range.set_value((2, 5), Data::String("00123".into()));
+        let mut formulas = calamine::Range::new((2, 6), (2, 6));
+        formulas.set_value((2, 6), "1+2".to_owned());
+        app.sheet_data = LazySheetData::with_options(range, Some(formulas), true);
+        assert_eq!(
+            app.current_row_text(),
+            "\"a\tb\n\"\"c\"\"\"\t\t0.25\t00123\t"
+        );
+        let (value, formula) = app.sheet_data.get_cell(0, 4);
+        assert!(matches!(value, Some(CellValue::Empty)));
+        assert_eq!(formula, Some("1+2"));
+        assert!(app.sheet_data.get_cell(0, 5).0.is_none());
+        assert!(app.sheet_data.raw_cell(usize::MAX, 0).is_none());
+        app.cursor_row = 1;
+        assert!(app.current_row_text().is_empty());
+    }
+
+    #[test]
+    fn distant_rows_borrow_text_from_the_parsed_sheet() {
+        let app = TuiState::new(
             Workbook::open(fixture("rows-10000.xlsx")).unwrap(),
             "Rows",
             &crate::config::Config::default(),
@@ -743,6 +640,9 @@ mod toss_repair_ui_tests {
         )
         .unwrap();
         for (start, count) in [(0, 3), (150, 500), (9800, 500)] {
+            let text = app.display_cell(start, 0);
+            assert!(matches!(text, Cow::Borrowed(_)));
+            assert_eq!(text, format!("row-{start:06}"));
             let (rows, _) = app.sheet_data.get_rows(start, count);
             assert_eq!(rows.len(), count.min(10000 - start));
             assert_eq!(rows[0][0].to_raw_string(), format!("row-{start:06}"));
@@ -778,6 +678,35 @@ mod toss_search_tests {
             assert!(ticks < 10000);
         }
     }
+    #[test]
+    fn search_finds_a_distant_cell_and_renders_its_original_coordinates() {
+        let mut app = app();
+        let mut range = calamine::Range::new((4, 3), (205, 515));
+        range.set_value((104, 515), Data::String("sample".into()));
+        range.set_value((105, 515), Data::String("beyond sample".into()));
+        range.set_value((205, 515), Data::String("needle".into()));
+        app.sheet_data = LazySheetData::from_range_with_formulas(range, None);
+        app.column_widths = app.calculate_column_widths();
+        assert_eq!(app.column_widths[512], 6);
+        app.search_query = "needle".into();
+        app.perform_search();
+        finish(&mut app);
+        assert_eq!(app.search_matches, [(200, 512)]);
+        assert_eq!((app.cursor_row, app.cursor_col), (200, 512));
+        assert_eq!(app.current_cell_address(), "SV206");
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(48, 16)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("needle"));
+        assert!(app.horizontal_scroll_offset > 0 && app.scroll_offset > 0);
+    }
+
     #[test]
     fn typing_does_not_scan_and_running_search_can_be_cancelled() {
         let mut app = app();

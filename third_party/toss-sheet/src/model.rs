@@ -3,7 +3,7 @@ use super::{CellValue, SheetData};
 use calamine::{Data, Range};
 use std::sync::Arc;
 
-/// Parsed ranges are retained; only display cells are materialized on demand.
+/// Parsed ranges are retained and can be read one cell at a time.
 /// This is not a streaming XLSX parser or a bound on calamine's allocations.
 pub struct LazySheetData {
     range: Arc<Range<Data>>,
@@ -95,19 +95,8 @@ impl LazySheetData {
             let mut cells = Vec::with_capacity(self.width);
             let mut expressions = Vec::with_capacity(self.width);
             for pos in self.row_positions(row) {
-                cells.push(
-                    self.range
-                        .get_value(pos)
-                        .map(SheetData::datatype_to_cellvalue)
-                        .unwrap_or(CellValue::Empty),
-                );
-                expressions.push(
-                    self.formulas
-                        .as_ref()
-                        .and_then(|f| f.get_value(pos))
-                        .filter(|s| !s.is_empty())
-                        .cloned(),
-                );
+                cells.push(self.value_at(pos));
+                expressions.push(self.formula_at(pos).map(str::to_owned));
             }
             values.push(cells);
             formulas.push(expressions);
@@ -126,9 +115,49 @@ impl LazySheetData {
         }
     }
 
+    pub(crate) fn data_start(&self) -> (usize, usize) {
+        (self.data_start.0 as usize, self.data_start.1 as usize)
+    }
+
+    fn position(&self, row: usize, col: usize) -> (u32, u32) {
+        (
+            self.origin.0 + (row + self.header_rows) as u32,
+            self.origin.1 + col as u32,
+        )
+    }
+
     fn row_positions(&self, row: usize) -> impl ExactSizeIterator<Item = (u32, u32)> + Clone {
-        let absolute_row = self.origin.0 + (row + self.header_rows) as u32;
-        (0..self.width).map(move |col| (absolute_row, self.origin.1 + col as u32))
+        (0..self.width).map(move |col| self.position(row, col))
+    }
+
+    fn value_at(&self, pos: (u32, u32)) -> CellValue {
+        self.range
+            .get_value(pos)
+            .map(SheetData::datatype_to_cellvalue)
+            .unwrap_or(CellValue::Empty)
+    }
+
+    fn formula_at(&self, pos: (u32, u32)) -> Option<&str> {
+        self.formulas
+            .as_ref()?
+            .get_value(pos)
+            .filter(|s| !s.is_empty())
+            .map(String::as_str)
+    }
+
+    pub(crate) fn raw_cell(&self, row: usize, col: usize) -> Option<&Data> {
+        if row >= self.height || col >= self.width {
+            return None;
+        }
+        self.range.get_value(self.position(row, col))
+    }
+
+    pub(crate) fn get_cell(&self, row: usize, col: usize) -> (Option<CellValue>, Option<&str>) {
+        if row >= self.height || col >= self.width {
+            return (None, None);
+        }
+        let pos = self.position(row, col);
+        (Some(self.value_at(pos)), self.formula_at(pos))
     }
 
     // Formula-only cells can extend the sheet beyond the cached value range.

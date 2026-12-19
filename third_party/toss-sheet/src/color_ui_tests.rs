@@ -218,7 +218,7 @@ fn real_number_formats_render_search_and_switch_without_changing_raw_values() {
     assert_eq!(app.workbook.display_value(1, 1, &cell), "0.25");
     app.switch_to_next_sheet().unwrap();
     assert_eq!(
-        app.sheet_data.headers(),
+        app.sheet_data.headers.as_slice(),
         &["25%".to_owned(), "001234".to_owned()]
     );
     let mut workbook = Workbook::open(fixture("number-formats.xlsx")).unwrap();
@@ -233,9 +233,9 @@ fn real_number_formats_render_search_and_switch_without_changing_raw_values() {
 fn first_row_is_navigable_searchable_and_styled_in_data_mode() {
     let mut app = app("Colors", true);
     assert_eq!(app.current_cell_address(), "A1");
-    assert_eq!(app.sheet_data.height(), 6);
+    assert_eq!(app.sheet_data.height, 6);
     assert_eq!(
-        app.sheet_data.headers(),
+        app.sheet_data.headers.as_slice(),
         &["A".to_owned(), "B".to_owned(), "C".to_owned()]
     );
     assert_eq!(

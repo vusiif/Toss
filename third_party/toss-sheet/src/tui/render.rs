@@ -1,4 +1,4 @@
-use super::{CellValue, SheetDataSource, TuiState};
+use super::{CellValue, TuiState};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -90,21 +90,14 @@ impl TuiState {
 
         let origin = self.sheet_data.data_start();
 
-        // Get visible rows from data source (handles lazy loading if needed)
-        let (visible_rows, _visible_formulas) =
-            self.sheet_data.get_rows(visible_start, table_height);
-
-        let data_rows: Vec<Row> = visible_rows
-            .iter()
-            .enumerate()
-            .map(|(visible_idx, row)| {
-                let row_idx = visible_start + visible_idx; // Absolute row index
-                let cells: Vec<Cell> = row
-                    .iter()
-                    .enumerate()
-                    .skip(visible_col_start)
-                    .take(visible_col_end - visible_col_start)
-                    .map(|(col_idx, cell)| {
+        let end = visible_start
+            .saturating_add(table_height)
+            .min(self.sheet_data.height);
+        let data_rows: Vec<Row> = (visible_start..end)
+            .map(|row_idx| {
+                let cells: Vec<Cell> = columns
+                    .clone()
+                    .map(|col_idx| {
                         let mut style = cell_base;
                         let source = self
                             .excel_colors
@@ -145,20 +138,14 @@ impl TuiState {
                         else if is_search_match {
                             style = style.bg(Color::LightYellow).fg(Color::Black);
                         }
-                        Cell::from(self.workbook.display_value(
-                            origin.0 + row_idx,
-                            origin.1 + col_idx,
-                            cell,
-                        ))
-                        .style(style)
+                        Cell::from(self.display_cell(row_idx, col_idx)).style(style)
                     })
                     .collect();
                 Row::new(cells).height(1).bottom_margin(1)
             })
             .collect();
 
-        // Borrow headers after the mutable row cache access has ended.
-        let headers = self.sheet_data.headers();
+        let headers = &self.sheet_data.headers;
         let header_cells = headers
             .iter()
             .enumerate()
@@ -196,7 +183,7 @@ impl TuiState {
                 .collect()
         } else {
             // Use percentage-based widths (current behavior)
-            let sheet_width = self.sheet_data.width();
+            let sheet_width = self.sheet_data.width;
             headers
                 .iter()
                 .map(|_| Constraint::Percentage((100 / sheet_width.max(1)) as u16))
@@ -359,7 +346,7 @@ impl TuiState {
         let visible_col_end = columns.end;
         // Status bar with current cell info
         let (cell, formula) = self.sheet_data.get_cell(self.cursor_row, self.cursor_col);
-        let title = if let Some(note) = formula_cache_note(cell.as_ref(), formula.as_deref()) {
+        let title = if let Some(note) = formula_cache_note(cell.as_ref(), formula) {
             Span::styled(
                 format!(" Formula · {note} "),
                 Style::default().fg(Color::Cyan),
@@ -378,7 +365,7 @@ impl TuiState {
             Span::raw(format!(" {value} "))
         };
 
-        let headers = self.sheet_data.headers();
+        let headers = &self.sheet_data.headers;
         // Format sheet dimensions with scroll indicator
         let sheet_dims = if self.horizontal_scroll_enabled && self.horizontal_scroll_offset > 0 {
             let first_col = headers
@@ -391,16 +378,12 @@ impl TuiState {
                 .unwrap_or("?");
             format!(
                 "{} rows × {} columns (showing {}-{})",
-                self.sheet_data.height(),
-                self.sheet_data.width(),
-                first_col,
-                last_col
+                self.sheet_data.height, self.sheet_data.width, first_col, last_col
             )
         } else {
             format!(
                 "{} rows × {} columns",
-                self.sheet_data.height(),
-                self.sheet_data.width()
+                self.sheet_data.height, self.sheet_data.width
             )
         };
 
@@ -443,10 +426,11 @@ impl TuiState {
         } else if self.search_complete && self.search_matches.is_empty() {
             format!(" No matches for {} | Esc:clear q:quit ", self.search_query)
         } else {
-            // Show loading mode indicator for large files
-            let mode_indicator = match &self.sheet_data {
-                SheetDataSource::Lazy { .. } => " [Lazy] ",
-                SheetDataSource::Eager(_) => "",
+            // Preserve the existing status line for large sheets.
+            let mode_indicator = if self.sheet_data.height > 1000 {
+                " [Lazy] "
+            } else {
+                ""
             };
 
             let next_sheet = if self.sheet_names.len() > 1 {

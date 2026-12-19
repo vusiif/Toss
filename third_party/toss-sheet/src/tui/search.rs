@@ -1,5 +1,4 @@
 use super::{ProgressInfo, TuiState};
-use crate::workbook::CellValue;
 use std::time::{Duration, Instant};
 
 impl TuiState {
@@ -19,7 +18,7 @@ impl TuiState {
                 self.search_task = Some(job);
                 self.progress = Some(ProgressInfo::new(
                     "Searching (Esc cancel)",
-                    self.sheet_data.height(),
+                    self.sheet_data.height,
                 ));
             }
             Err(error) => {
@@ -33,27 +32,15 @@ impl TuiState {
         };
         let begin = Instant::now();
         let mut cells = 0usize;
-        let width = self.sheet_data.width();
-        let height = self.sheet_data.height();
-        let origin = self.sheet_data.data_start();
+        let width = self.sheet_data.width;
+        let height = self.sheet_data.height;
         while width > 0
             && job.row < height
             && cells < crate::search::CELLS_PER_TICK
             && begin.elapsed() < Duration::from_millis(8)
         {
-            let (rows, _) = self.sheet_data.get_rows(job.row, 1);
-            if let Some(value) = rows.first().and_then(|r| r.get(job.col)) {
-                let text = match value {
-                    CellValue::String(s) => std::borrow::Cow::Borrowed(s.as_str()),
-                    v => std::borrow::Cow::Owned(self.workbook.display_value(
-                        origin.0 + job.row,
-                        origin.1 + job.col,
-                        v,
-                    )),
-                };
-                if job.matches(&text) {
-                    self.search_matches.push((job.row, job.col));
-                }
+            if job.matches(&self.display_cell(job.row, job.col)) {
+                self.search_matches.push((job.row, job.col));
             }
             job.advance(width);
             cells += 1;

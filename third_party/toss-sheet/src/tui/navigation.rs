@@ -35,7 +35,7 @@ impl TuiState {
         let relative =
             position.and_then(|(c, r)| r.checked_sub(origin_row).zip(c.checked_sub(origin_col)));
         if let Some((row, col)) =
-            relative.filter(|(r, c)| *r < self.sheet_data.height() && *c < self.sheet_data.width())
+            relative.filter(|(r, c)| *r < self.sheet_data.height && *c < self.sheet_data.width)
         {
             self.cursor_row = row;
             self.cursor_col = col;
@@ -85,27 +85,23 @@ impl TuiState {
     }
 
     /// Calculate column widths based on content
-    pub(super) fn calculate_column_widths(&mut self) -> Vec<usize> {
-        let num_cols = self.sheet_data.width();
+    pub(super) fn calculate_column_widths(&self) -> Vec<usize> {
+        let num_cols = self.sheet_data.width;
         let mut widths = vec![0; num_cols];
 
         // Use the renderer's terminal cell widths for both headers and values.
-        let headers = self.sheet_data.headers();
+        let headers = &self.sheet_data.headers;
         for (i, header) in headers.iter().enumerate() {
             widths[i] = Span::raw(header.as_str()).width();
         }
 
         // Sample first 100 rows (or fewer if sheet is smaller)
-        let sample_size = 100.min(self.sheet_data.height());
-        let origin = self.sheet_data.data_start();
-        let (sample_rows, _) = self.sheet_data.get_rows(0, sample_size);
-
-        for (row_index, row) in sample_rows.iter().enumerate() {
-            for (col_idx, cell) in row.iter().enumerate() {
-                let value =
-                    self.workbook
-                        .display_value(origin.0 + row_index, origin.1 + col_idx, cell);
-                widths[col_idx] = widths[col_idx].max(Span::raw(value).width());
+        let sample_size = 100.min(self.sheet_data.height);
+        for row in 0..sample_size {
+            for (col, width) in widths.iter_mut().enumerate() {
+                if *width < 30 {
+                    *width = (*width).max(Span::raw(self.display_cell(row, col)).width());
+                }
             }
         }
 
@@ -139,7 +135,7 @@ impl TuiState {
 
     pub(super) fn visible_columns(&self, viewport_width: usize) -> std::ops::Range<usize> {
         if !self.horizontal_scroll_enabled {
-            return 0..self.sheet_data.width();
+            return 0..self.sheet_data.width;
         }
         let start = self.horizontal_scroll_offset;
         let mut end = start;
@@ -167,7 +163,7 @@ impl TuiState {
     }
 
     pub(super) fn move_down(&mut self) {
-        if self.cursor_row < self.sheet_data.height().saturating_sub(1) {
+        if self.cursor_row < self.sheet_data.height.saturating_sub(1) {
             self.cursor_row += 1;
             // Auto-scroll down will be handled in render based on viewport height
         }
@@ -184,7 +180,7 @@ impl TuiState {
     }
 
     pub(super) fn move_right(&mut self) {
-        if self.cursor_col < self.sheet_data.width().saturating_sub(1) {
+        if self.cursor_col < self.sheet_data.width.saturating_sub(1) {
             self.cursor_col += 1;
             // Auto-scroll right will be handled in render based on viewport width
         }
@@ -198,7 +194,7 @@ impl TuiState {
     }
 
     pub(super) fn move_to_end_of_row(&mut self) {
-        self.cursor_col = self.sheet_data.width().saturating_sub(1);
+        self.cursor_col = self.sheet_data.width.saturating_sub(1);
         // Horizontal scroll will be updated in render to show the last column
     }
 
@@ -208,7 +204,7 @@ impl TuiState {
 
     pub(super) fn page_down(&mut self, page_size: usize) {
         self.cursor_row =
-            (self.cursor_row + page_size).min(self.sheet_data.height().saturating_sub(1));
+            (self.cursor_row + page_size).min(self.sheet_data.height.saturating_sub(1));
     }
 
     pub(super) fn move_to_top(&mut self) {
@@ -216,7 +212,7 @@ impl TuiState {
     }
 
     pub(super) fn move_to_bottom(&mut self) {
-        self.cursor_row = self.sheet_data.height().saturating_sub(1);
+        self.cursor_row = self.sheet_data.height.saturating_sub(1);
     }
 
     pub(super) fn col_to_letter(col: usize) -> String {
