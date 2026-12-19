@@ -64,13 +64,14 @@ impl Run {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Rows<T> {
     runs: Vec<Run>,
     chunks: Vec<Vec<T>>,
 }
 
 impl<T> Rows<T> {
-    fn get(&self, (row, col): Position) -> Option<&T> {
+    pub(super) fn get(&self, (row, col): Position) -> Option<&T> {
         let col = u16::try_from(col).ok()?;
         // Runs are disjoint in row-major order, even when a row has gaps.
         let i = self
@@ -105,7 +106,7 @@ impl<T> Builder<T> {
         }
     }
 
-    // Span::add and the stream cell budget bound the column and offset.
+    // Coordinate checks and the stream cell budget bound the column and offset.
     pub(super) fn push(&mut self, (row, col): Position, value: T) {
         let col = col as u16;
         if self.len.is_multiple_of(CHUNK) {

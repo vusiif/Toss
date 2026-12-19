@@ -76,6 +76,38 @@ fn failed_tab_and_backtab_keep_the_active_sheet_and_display_styles() {
     assert!(app.search_query.is_empty());
 }
 #[test]
+fn monochrome_switch_defers_new_colors_and_keeps_cached_colors_on_failure() {
+    let mut app = app("Colors", false);
+    app.toggle_colors().unwrap();
+    assert!(app.original_colors_loaded);
+    let previous = app.workbook.color_at(1, 1).unwrap();
+    app.switch_to_next_sheet().unwrap();
+    assert!(!app.original_colors_loaded);
+    let default = app.workbook.color_at(0, 0).unwrap();
+    assert_ne!(default, previous);
+    assert_eq!(app.workbook.color_at(1, 1), Some(default));
+
+    app.toggle_colors().unwrap();
+    let current = app.workbook.color_at(1, 1).unwrap();
+    assert_ne!(current, default);
+    assert_ne!(current, previous);
+    app.toggle_colors().unwrap();
+    app.sheet_names[2] = "Missing".into();
+    assert!(app.switch_to_next_sheet().is_err());
+    assert!(app.restore_error.is_none());
+    assert!(app.original_colors_loaded);
+    assert!(!app.excel_colors);
+    assert_eq!(app.workbook.color_at(1, 1), Some(current));
+    app.toggle_colors().unwrap();
+    expect(
+        &render(&mut app),
+        "RGB_MARK",
+        Color::Rgb(255, 255, 255),
+        Color::Rgb(128, 0, 128),
+    );
+}
+
+#[test]
 fn starts_monochrome_and_key_toggle_restores_exact_excel_colors() {
     let mut app = TuiState::new(
         Workbook::open(fixture("colors.xlsx")).unwrap(),
@@ -213,6 +245,13 @@ fn real_number_formats_render_search_and_switch_without_changing_raw_values() {
     assert_eq!(cell.to_raw_string(), "0.25");
     assert!(app.workbook.load_sheet_lazy("Missing").is_err());
     assert_eq!(app.workbook.display_value(1, 1, &cell), "25%");
+    let next = std::mem::replace(&mut app.sheet_names[1], "Missing".into());
+    assert!(app.switch_to_next_sheet().is_err());
+    assert!(app.restore_error.is_none());
+    assert_eq!(app.workbook.display_value(1, 1, &cell), "25%");
+    assert_eq!(app.search_matches, vec![(2, 1)]);
+    find(&render(&mut app), "¥1,200.00");
+    app.sheet_names[1] = next;
     app.switch_to_next_sheet().unwrap();
     let cell = app.sheet_data.get_cell(0, 1).0.unwrap();
     assert_eq!(app.workbook.display_value(1, 1, &cell), "0.25");

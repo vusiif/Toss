@@ -15,7 +15,7 @@ pub struct Workbook {
     no_header: bool,
     catalog: Option<crate::colors::Catalog>,
     // Store shared style indices, not a copy of four borders for every cell.
-    cell_colors: std::collections::HashMap<(u32, u32), usize>,
+    cell_colors: crate::xlsx_stream::ColorIndex,
     number_catalog: Option<crate::number_format::Catalog>,
     number_styles: crate::number_format::StyleIndices,
 }
@@ -144,12 +144,9 @@ impl Workbook {
         Ok(())
     }
     pub fn color_at(&self, row: usize, col: usize) -> Option<crate::colors::CellColors> {
-        self.catalog.as_ref().map(|c| {
-            self.cell_colors
-                .get(&(row as u32, col as u32))
-                .copied()
-                .map_or_else(|| c.get(0), |index| c.get(index))
-        })
+        self.catalog
+            .as_ref()
+            .map(|c| c.get(self.cell_colors.get((row as u32, col as u32))))
     }
     pub fn sheet_names(&self) -> Vec<String> {
         self.sheets
@@ -161,21 +158,41 @@ impl Workbook {
         Ok(self.load_sheet_lazy(name)?.to_sheet_data())
     }
     pub fn load_sheet_lazy(&mut self, name: &str) -> Result<LazySheetData> {
-        // A failed switch must leave the active sheet's display styles intact.
+        self.load_sheet_for_view(name, true)
+    }
+
+    /// The TUI can reconstruct the active XLSX sheet from the immutable
+    /// snapshot if the target fails. Other readers keep the previous view.
+    pub(crate) fn release_xlsx_view(&mut self, active: &mut LazySheetData) -> bool {
+        if !matches!(self.sheets, Some(Sheets::Xlsx(_))) {
+            return false;
+        }
+        *active = LazySheetData::with_options(Range::empty(), None, self.no_header);
+        self.cell_colors = Default::default();
+        self.number_styles = Default::default();
+        true
+    }
+
+    pub(crate) fn load_sheet_for_view(
+        &mut self,
+        name: &str,
+        with_colors: bool,
+    ) -> Result<LazySheetData> {
+        // Publish new display styles only after validation succeeds.
         let mut cell_colors = Default::default();
         let mut number_styles = Default::default();
         let mut data = match &mut self.sheets {
             Some(Sheets::Xlsx(book)) => {
-                let sheet = crate::xlsx_stream::load_formatted(
+                let (sheet, colors) = crate::xlsx_stream::load_formatted(
                     book,
                     name,
-                    self.catalog.as_ref(),
-                    &mut cell_colors,
+                    self.catalog.as_ref().filter(|_| with_colors),
                     self.number_catalog
                         .as_ref()
                         .map(|c| (c, &mut number_styles)),
                 )?;
                 crate::admission::check_dense_ranges(sheet.bounds(), None)?;
+                cell_colors = colors;
                 LazySheetData::from_xlsx(sheet, self.no_header)
             }
             Some(other) => {

@@ -554,9 +554,14 @@ CSV/JSON retain raw typed values.
 
 Interactive tables start with white text on a black background. Press `T` to toggle
 original Excel colors (including default black text on white), or back to black/white.
-Colors and borders are prepared on the first switch to original-color mode, keeping
-the default information view lighter. Large styled workbooks may briefly pause on
-that first switch; subsequent toggles reuse the prepared styles.
+The first toggle on a large styled sheet may pause briefly while Toss reads colors
+and borders. Further toggles on that sheet reuse the cached styles. Switching sheets
+in black/white mode defers this work until you press `T` on the new sheet.
+In original-color mode, Toss reads styles along with the new sheet's values.
+
+To limit peak memory, the viewer releases the current XLSX sheet before loading
+the next one. If loading fails, Toss restores the previous sheet from the workbook
+snapshot in memory. Restoring a large sheet can take as long as opening it.
 Viewer borders and titles stay on a dark background in both modes. Gray row/column
 grid lines are reading guides. Explicit XLSX cell borders use the stored edge positions
 and colors only in original-color mode. Black/white mode ignores source borders

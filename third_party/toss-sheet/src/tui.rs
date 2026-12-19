@@ -56,6 +56,7 @@ pub(crate) struct TuiState {
     current_sheet_index: usize,
     sheet_data: LazySheetData,
     should_quit: bool,
+    restore_error: Option<anyhow::Error>,
     cursor_row: usize,               // Current row (0-indexed in data)
     cursor_col: usize,               // Current column (0-indexed)
     scroll_offset: usize,            // Vertical scroll offset
@@ -129,6 +130,7 @@ impl TuiState {
             current_sheet_index,
             sheet_data,
             should_quit: false,
+            restore_error: None,
             cursor_row: 0,
             cursor_col: 0,
             scroll_offset: 0,
@@ -192,7 +194,33 @@ impl TuiState {
         if index == self.current_sheet_index {
             return Ok(());
         }
-        self.sheet_data = self.workbook.load_sheet_lazy(&self.sheet_names[index])?;
+        // Avoid holding two complete sheets during a successful switch.
+        // Keep cursor, search and layout unchanged until the target is ready.
+        let released = self.workbook.release_xlsx_view(&mut self.sheet_data);
+        self.sheet_data = match self
+            .workbook
+            .load_sheet_for_view(&self.sheet_names[index], self.excel_colors)
+        {
+            Ok(data) => data,
+            Err(error) => {
+                if released {
+                    let previous = &self.sheet_names[self.current_sheet_index];
+                    match self
+                        .workbook
+                        .load_sheet_for_view(previous, self.original_colors_loaded)
+                    {
+                        Ok(data) => self.sheet_data = data,
+                        Err(restore) => {
+                            self.restore_error = Some(restore.context(format!(
+                                "sheet switch failed ({error:#}) and could not restore {previous}"
+                            )));
+                        }
+                    }
+                }
+                return Err(error);
+            }
+        };
+        self.original_colors_loaded = self.excel_colors;
         self.current_sheet_index = index;
         if self.horizontal_scroll_enabled {
             self.column_widths = self.calculate_column_widths();
@@ -236,6 +264,9 @@ fn run_event_loop(
             app.handle_event(event);
         }
 
+        if let Some(error) = app.restore_error.take() {
+            return Err(error);
+        }
         if app.should_quit {
             break;
         }

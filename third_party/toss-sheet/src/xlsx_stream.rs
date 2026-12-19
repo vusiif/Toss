@@ -16,26 +16,51 @@ const MAX_TEXT: usize = 1024 * 1024;
 const SHORT_TEXT_CACHE: usize = 4096;
 const LONG_TEXT_BYTES: usize = 64;
 
+#[derive(Default)]
+pub(crate) struct ColorIndex(rows::Rows<u32>);
+
+impl ColorIndex {
+    pub(crate) fn get(&self, pos: (u32, u32)) -> usize {
+        self.0.get(pos).copied().unwrap_or(0) as usize
+    }
+}
+
+fn record_color(
+    styles: &mut Builder<u32>,
+    catalog: &crate::colors::Catalog,
+    pos: (u32, u32),
+    index: usize,
+) {
+    // Styled blanks have no value span. Validate them separately so they
+    // neither enlarge the sheet nor wrap into a visible column.
+    if valid_position(pos) && catalog.get(index) != catalog.get(0) {
+        // The 2 MiB style part cannot contain u32::MAX entries. Preserve
+        // the catalog's unknown-style fallback for oversized XML IDs.
+        styles.push(pos, u32::try_from(index).unwrap_or(u32::MAX));
+    }
+}
+
+fn valid_position(pos: (u32, u32)) -> bool {
+    pos.0 < 1_048_576 && pos.1 < 16_384
+}
+
 /// Prepare display styles on demand without building a second data range.
-pub fn collect_styles<R: Read + Seek>(
+pub(crate) fn collect_styles<R: Read + Seek>(
     book: &mut Xlsx<R>,
     name: &str,
     catalog: &crate::colors::Catalog,
-) -> Result<std::collections::HashMap<(u32, u32), usize>> {
-    let mut styles = std::collections::HashMap::new();
+) -> Result<ColorIndex> {
+    let mut styles = Builder::new();
     let mut reader = book.worksheet_cells_reader(name)?;
-    let default = catalog.get(0);
     let mut count = 0;
     while let Some((cell, index)) = reader.next_cell_with_style_id()? {
         count += 1;
         if count > MAX_CELLS || text_len(cell.get_value()) > MAX_TEXT {
             bail!("worksheet style pass exceeds cell budget");
         }
-        if catalog.get(index) != default {
-            styles.insert(cell.get_position(), index);
-        }
+        record_color(&mut styles, catalog, cell.get_position(), index);
     }
-    Ok(styles)
+    Ok(ColorIndex(styles.finish()))
 }
 #[derive(Default)]
 struct Span {
@@ -44,7 +69,7 @@ struct Span {
 }
 impl Span {
     fn add(&mut self, pos: (u32, u32)) -> Result<()> {
-        if pos.0 >= 1_048_576 || pos.1 >= 16_384 {
+        if !valid_position(pos) {
             bail!("invalid Excel cell coordinate");
         }
         let low = self
@@ -75,9 +100,9 @@ pub(crate) fn load_formatted<R: Read + Seek>(
     book: &mut Xlsx<R>,
     name: &str,
     catalog: Option<&crate::colors::Catalog>,
-    colors: &mut std::collections::HashMap<(u32, u32), usize>,
     mut numeric: Option<NumberStyles<'_>>,
-) -> Result<XlsxSheet> {
+) -> Result<(XlsxSheet, ColorIndex)> {
+    let mut colors = Builder::new();
     let mut span = Span::default();
     let mut values = Builder::new();
     {
@@ -98,10 +123,7 @@ pub(crate) fn load_formatted<R: Read + Seek>(
                 bail!("worksheet cell count budget exceeded");
             }
             if let Some(catalog) = catalog {
-                let c = catalog.get(style_index);
-                if c != catalog.get(0) {
-                    colors.insert(cell.get_position(), style_index);
-                }
+                record_color(&mut colors, catalog, cell.get_position(), style_index);
             }
             let value = cell.get_value();
             if let Some((formats, indices)) = numeric.as_mut()
@@ -169,11 +191,14 @@ pub(crate) fn load_formatted<R: Read + Seek>(
             formulas.push(pos, Box::<str>::from(value.as_str()));
         }
     }
-    Ok(XlsxSheet {
-        bounds: span.start.map(|low| (low, span.end)),
-        values,
-        formulas: formulas.finish(),
-    })
+    Ok((
+        XlsxSheet {
+            bounds: span.start.map(|low| (low, span.end)),
+            values,
+            formulas: formulas.finish(),
+        },
+        ColorIndex(colors.finish()),
+    ))
 }
 
 #[cfg(test)]
@@ -215,7 +240,7 @@ mod tests {
             zip.write_all(xml.as_bytes()).unwrap();
         }
         let mut book = Xlsx::new(zip.finish().unwrap()).unwrap();
-        let sheet = load_formatted(&mut book, "Data", None, &mut HashMap::new(), None).unwrap();
+        let (sheet, _) = load_formatted(&mut book, "Data", None, None).unwrap();
         drop(book);
         assert_eq!(sheet.bounds(), Some(((4, 3), (399, 4095))));
         let left = sheet.value((4, 3)).unwrap();
@@ -224,6 +249,31 @@ mod tests {
         assert!(sheet.value((4, 4)).is_none());
         assert!(sheet.value((399, 4095)).is_none());
         assert_eq!(sheet.formula((399, 4095)), Some("1+2"));
+    }
+
+    #[test]
+    fn color_index_handles_gaps_revisited_cells_and_out_of_range_blanks() {
+        let catalog =
+            crate::colors::Catalog::load(include_bytes!("../tests/fixtures/colors.xlsx")).unwrap();
+        let mut styles = Builder::new();
+        for (pos, index) in [
+            ((1_048_575, 16_383), 6),
+            ((1, 1), 6),
+            ((1, 3), 1),
+            ((1, 3), 6),
+            ((1, 65_538), 6),
+            ((u32::MAX, 2), 6),
+            ((1, 4), 0),
+        ] {
+            record_color(&mut styles, &catalog, pos, index);
+        }
+        let colors = ColorIndex(styles.finish());
+        assert_eq!(colors.get((1_048_575, 16_383)), 6);
+        assert_eq!(colors.get((1, 1)), 6);
+        assert_eq!(colors.get((1, 2)), 0);
+        assert_eq!(colors.get((1, 3)), 6);
+        assert_eq!(colors.get((1, 4)), 0);
+        assert_eq!(colors.get((u32::MAX, 2)), 0);
     }
 
     #[test]
