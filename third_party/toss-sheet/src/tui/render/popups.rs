@@ -1,4 +1,4 @@
-use super::TuiState;
+use super::{TuiState, formula_cache_note};
 use ratatui::{
     Frame,
     layout::{Alignment, Rect},
@@ -302,7 +302,7 @@ impl TuiState {
             detail_lines.push(Line::from(""));
         }
 
-        if let Some(cell) = cell_value {
+        if let Some(cell) = &cell_value {
             // Cell type
             let cell_type = match cell {
                 crate::workbook::CellValue::Empty => "Empty",
@@ -323,42 +323,27 @@ impl TuiState {
                 ),
                 Span::styled(cell_type, Style::default().fg(Color::Green)),
             ]));
+        }
 
-            // Raw value (unformatted)
+        let value_label = Span::styled(
+            "Value: ",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        );
+        if let Some(note) = formula_cache_note(cell_value.as_ref(), cell_formula.as_deref()) {
+            detail_lines.push(Line::from(vec![
+                value_label,
+                Span::styled(note, Style::default().fg(Color::Cyan)),
+            ]));
+        } else if let Some(cell) = cell_value {
             let raw_value = cell.to_raw_string();
-
-            // If cell is empty but has a formula, add explanation
-            if raw_value.is_empty() && cell_formula.is_some() {
-                detail_lines.push(Line::from(vec![
-                    Span::styled(
-                        "Value: ",
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        "(empty - formula not evaluated)",
-                        Style::default()
-                            .fg(Color::DarkGray)
-                            .add_modifier(Modifier::ITALIC),
-                    ),
-                ]));
+            let value_display = if raw_value.is_empty() {
+                "(empty)".to_string()
             } else {
-                let value_display = if raw_value.is_empty() {
-                    "(empty)".to_string()
-                } else {
-                    raw_value.clone()
-                };
-                detail_lines.push(Line::from(vec![
-                    Span::styled(
-                        "Value: ",
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::raw(value_display),
-                ]));
-            }
+                raw_value.clone()
+            };
+            detail_lines.push(Line::from(vec![value_label, Span::raw(value_display)]));
 
             // Formatted display value
             let origin = self.sheet_data.data_start();
@@ -393,30 +378,12 @@ impl TuiState {
                 detail_lines.push(Line::from(Span::raw(line.to_string())));
             }
         } else {
-            // No cell value - might be a formula cell or truly empty
-            if cell_formula.is_some() {
-                detail_lines.push(Line::from(vec![
-                    Span::styled(
-                        "Value: ",
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        "(formula not evaluated by Excel reader)",
-                        Style::default()
-                            .fg(Color::DarkGray)
-                            .add_modifier(Modifier::ITALIC),
-                    ),
-                ]));
-            } else {
-                detail_lines.push(Line::from(Span::styled(
-                    "No cell data",
-                    Style::default()
-                        .fg(Color::DarkGray)
-                        .add_modifier(Modifier::ITALIC),
-                )));
-            }
+            detail_lines.push(Line::from(Span::styled(
+                "No cell data",
+                Style::default()
+                    .fg(Color::DarkGray)
+                    .add_modifier(Modifier::ITALIC),
+            )));
         }
 
         detail_lines.push(Line::from(""));

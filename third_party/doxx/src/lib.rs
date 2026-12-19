@@ -52,5 +52,5 @@ pub use image_extractor::ImageExtractor;
 pub use ratatui;
 pub use tempfile;
 pub use terminal_image::{TerminalImageRenderer, TerminalImageSupport};
-pub use ui::{App, AppOptions, TerminalGuard, ViewMode, print_document_plain, run_toss_viewer};
+pub use ui::{print_document_plain, run_toss_viewer, App, AppOptions, TerminalGuard, ViewMode};
 pub use zip;

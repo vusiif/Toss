@@ -1,13 +1,24 @@
-use super::{SheetDataSource, TuiState};
+use super::{CellValue, SheetDataSource, TuiState};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
+    text::Span,
     widgets::{Block, Borders, Cell, Padding, Paragraph, Row, Table},
 };
 use std::time::Duration;
 
 mod popups;
+
+// Both cases look blank in the grid, but only one has a stored result.
+fn formula_cache_note(cell: Option<&CellValue>, formula: Option<&str>) -> Option<&'static str> {
+    formula?;
+    match cell {
+        None | Some(CellValue::Empty) => Some("No cached result"),
+        Some(CellValue::String(value)) if value.is_empty() => Some("Cached empty string"),
+        _ => None,
+    }
+}
 
 impl TuiState {
     pub(super) fn render(&mut self, frame: &mut Frame) {
@@ -347,17 +358,25 @@ impl TuiState {
         let visible_col_start = columns.start;
         let visible_col_end = columns.end;
         // Status bar with current cell info
-        let (cell, _) = self.sheet_data.get_cell(self.cursor_row, self.cursor_col);
-        let origin = self.sheet_data.data_start();
-        let current_cell_value = cell
-            .map(|v| {
-                self.workbook.display_value(
-                    origin.0 + self.cursor_row,
-                    origin.1 + self.cursor_col,
-                    &v,
-                )
-            })
-            .unwrap_or_default();
+        let (cell, formula) = self.sheet_data.get_cell(self.cursor_row, self.cursor_col);
+        let title = if let Some(note) = formula_cache_note(cell.as_ref(), formula.as_deref()) {
+            Span::styled(
+                format!(" Formula · {note} "),
+                Style::default().fg(Color::Cyan),
+            )
+        } else {
+            let origin = self.sheet_data.data_start();
+            let value = cell
+                .map(|v| {
+                    self.workbook.display_value(
+                        origin.0 + self.cursor_row,
+                        origin.1 + self.cursor_col,
+                        &v,
+                    )
+                })
+                .unwrap_or_default();
+            Span::raw(format!(" {value} "))
+        };
 
         let headers = self.sheet_data.headers();
         // Format sheet dimensions with scroll indicator
@@ -453,7 +472,7 @@ impl TuiState {
             Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::White))
-                .title(format!(" {} ", current_cell_value)),
+                .title(title),
         );
 
         frame.render_widget(status, area);

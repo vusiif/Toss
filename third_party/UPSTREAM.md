@@ -14,7 +14,7 @@ The specifically approved Rust adaptations below are explicit exceptions.
 | [xz / liblzma](https://tukaani.org/xz/) | **5.8.4** | **0BSD** for liblzma | LZMA / LZMA2, so 7z entries can be read and written |
 | [FFmpeg](https://ffmpeg.org/) | **9.1** | **LGPL-2.1-or-later** (GPL components *not* enabled, see below) | software HEVC decode + BGRA conversion behind the `media` feature |
 | [xml-rs](https://github.com/kornelski/xml-rs) | **0.8.29** | **MIT** | Existing Word XML reader; default-off namespace snapshot optimization (xml-rs/ORIGIN.md) |
-| [calamine](https://github.com/tafia/calamine) | **0.39.0** | **MIT** | XLSX reader with worksheet path fixes ([origin](calamine/ORIGIN.md)) |
+| [calamine](https://github.com/tafia/calamine) | **0.39.0** | **MIT** | XLSX reader with worksheet path and cell line break fixes ([origin](calamine/ORIGIN.md)) |
 | [doxx](https://github.com/bgreenwell/doxx) | **0.1.4** | **MIT** | Terminal Word viewer adapted as internal crate (WORD_VIEWER.md §2) |
 
 The first three are permissive: static linking them into a single
@@ -94,7 +94,7 @@ calamine 0.34.0 two-file patch. `toss-sheet/ORIGIN.md` records selective xleak
 0.2.6 reuse, cell color rendering support, original MIT notices and GPL-3.0-or-later
 Toss adaptations; it is an internal library maintained independently, not an
 upstream CLI binary. `calamine/ORIGIN.md` records the published Calamine 0.39.0 crate hash
-and the remaining worksheet relationship and path fixes. Style index capture
+and the worksheet path and cell line break fixes. Style index capture
 and cache handling now use the upstream implementation. Preserve `calamine/toss.patch`,
 licenses, fixture provenance and regression contract; upgrades require re-review.
 This approval does not permit unrelated patches, macros, new codecs or Office

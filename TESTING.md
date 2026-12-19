@@ -1,5 +1,29 @@
 # Toss 验收记录
 
+## 2026-12-19 Excel 公式结果提示
+
+在 [表格终端测试](third_party/toss-sheet/src/tui.rs)中用 Ratatui TestBackend 渲染 80×24 画面。对 [缓存样本](third_party/toss-sheet/tests/fixtures/explicit-empty-formula-cache.xlsx) 分别使用整表加载和按行缓存。选中 B2 时状态栏和 Enter 详情应显示 `No cached result`，下移至 B3 时显示 `Cached empty string`，两个详情均保留公式。另用 basic.xlsx 验证 D2 仍显示结果 84，D3 普通空白格没有公式提示。
+
+```powershell
+cargo test --locked --offline --manifest-path third_party/toss-sheet/Cargo.toml --target-dir target --lib formula_cache_notes
+cargo test --locked --offline --features spreadsheet --test spreadsheet empty_and_missing_formula_caches
+```
+
+Windows 下对照原发布版和本次调试版，缓存样本的 JSON 和 CSV 分别逐字节一致。B2 和 B3 在 JSON 中仍为 `null` 和 `""`，在 CSV 中均为空字段。提示仅说明读取到的缓存状态，无法判断 Excel 上次何时计算公式。
+
+## 2026-12-19 XLSX 文本换行
+
+在 `1dd672c7` 加本地排版改动的基础上复现。公开样本 `encoded_entities.xlsx` 的 A2 指向共享字符串 `<t>&#xA;</t>`。Calamine 0.39.0 将字符引用解码为换行，随后在没有 `xml:space="preserve"` 时裁掉首尾回车和换行。修复后仅裁剪首尾空格和制表符，显式保留空白的处理不变。
+
+```powershell
+cargo test --locked --offline --features spreadsheet --test spreadsheet
+cargo test --locked --offline --manifest-path third_party/toss-sheet/Cargo.toml --target-dir target --lib
+```
+
+- [CLI 测试](tests/spreadsheet.rs)读取 [Toss 合成样本](third_party/toss-sheet/tests/fixtures/text-line-breaks.xlsx)。A 列为共享字符串，B 列为相同内容的内联字符串。对照 JSON 值和 CSV 字节，覆盖数字字符引用、字面换行、首尾换行、独立富文本片段、默认裁剪、显式保留空白、空字符串和 Excel 转义。
+- Windows 全特性和 WSL 的 `portable,spreadsheet` 各通过 13 项表格 CLI 测试，两端各通过 97 项表格库测试。Windows 另通过根包全特性全目标严格 Clippy 和全仓格式检查。已用校验过 SHA256 的 Calamine 0.39.0 发布包验证 [补丁](third_party/calamine/toss.patch)正反向应用后的文件均逐字节匹配。
+- 15 份公开 Excel 样本的 28 份 JSON 与早期参考输出一致。与修复前的发布版比较，仅上述 A2 从空字符串变为一个换行，CSV 导出后重新解析也保留换行。37 份公开 CSV 的 JSON 输出均与旧版一致，包括原来宽松接受的 7 份和上游参考存在差异的 1 份。
+
 ## 2026-12-19 doxx 图片预算测试
 
 [同一份测试](third_party/doxx/tests/regression_image_budget.rs)由 doxx 独立编译时位于 Rust 2021 测试 crate 根部，由 [Toss Word](tests/word.rs) 引入时属于 Rust 2024 子模块。过去只有后者能编译。修复保留前景色和背景色的判断、原有亮度阈值及超大 PNG 的 IHDR 校验值，不改阅读器、依赖或 edition。

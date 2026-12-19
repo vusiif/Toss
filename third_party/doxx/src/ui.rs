@@ -4,11 +4,10 @@ use crossterm::{
         self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, MouseEventKind,
     },
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
     tty::IsTty,
 };
 use ratatui::{
-    Frame, Terminal,
     backend::{Backend, CrosstermBackend},
     layout::{Constraint, Direction, Layout, Margin, Rect},
     style::{Color, Modifier, Style},
@@ -16,6 +15,7 @@ use ratatui::{
         Block, Borders, Clear, List, ListItem, ListState, Paragraph, Scrollbar,
         ScrollbarOrientation, ScrollbarState, Wrap,
     },
+    Frame, Terminal,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, IsTerminal};
@@ -1334,7 +1334,12 @@ fn render_search(f: &mut Frame, area: Rect, app: &App) {
 fn render_help(f: &mut Frame, area: Rect, app: &App) {
     let keymap = &app.keymap;
     let mut lines: Vec<String> = vec![
-        if app.epub { "EPUB - Help" } else { "doxx - Help" }.to_string(),
+        if app.epub {
+            "EPUB - Help"
+        } else {
+            "doxx - Help"
+        }
+        .to_string(),
         "".to_string(),
         "Navigation:".to_string(),
     ];

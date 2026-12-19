@@ -438,6 +438,74 @@ mod toss_eval_tests {
         )));
     }
     #[test]
+    fn formula_cache_notes_distinguish_missing_and_empty_results() {
+        fn screen(app: &mut TuiState) -> String {
+            let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|frame| app.render(frame)).unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect()
+        }
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/explicit-empty-formula-cache.xlsx");
+        let mut cached = TuiState::new(
+            Workbook::open(path).unwrap(),
+            "Cached",
+            &crate::config::Config::default(),
+            true,
+        )
+        .unwrap();
+        for lazy in [false, true] {
+            if lazy {
+                cached.sheet_data = SheetDataSource::Lazy {
+                    data: cached.workbook.load_sheet_lazy("Cached").unwrap(),
+                    cache: None,
+                    cache_size: 1,
+                };
+            }
+            cached.cursor_col = 1;
+            cached.cursor_row = 0;
+            for (note, formula) in [
+                ("No cached result", "A2*2"),
+                ("Cached empty string", r#"IF(1,"","")"#),
+            ] {
+                let status = screen(&mut cached);
+                assert!(status.contains(&format!("Formula · {note}")), "{status}");
+                press(&mut cached, KeyCode::Enter);
+                let detail = screen(&mut cached);
+                assert!(detail.contains(&format!("Value: {note}")), "{detail}");
+                assert!(detail.contains(formula), "{detail}");
+                press(&mut cached, KeyCode::Esc);
+                press(&mut cached, KeyCode::Down);
+            }
+            press(&mut cached, KeyCode::Left);
+            assert!(!screen(&mut cached).contains("Formula ·"));
+        }
+
+        let mut normal = app();
+        normal.cursor_col = 3;
+        let status = screen(&mut normal);
+        assert!(status.contains("84") && !status.contains("Formula ·"));
+        press(&mut normal, KeyCode::Enter);
+        let detail = screen(&mut normal);
+        assert!(
+            detail.contains("B2*2") && detail.contains("Value: 84"),
+            "{detail}"
+        );
+        // D3 has no formula and no value.
+        press(&mut normal, KeyCode::Esc);
+        press(&mut normal, KeyCode::Down);
+        assert_eq!(normal.current_cell_address(), "D3");
+        assert!(!screen(&mut normal).contains("Formula ·"));
+        press(&mut normal, KeyCode::Enter);
+        assert!(screen(&mut normal).contains("Value: (empty)"));
+    }
+    #[test]
     fn actual_renderer_navigation_sheet_search_and_quit() {
         let mut app = app();
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();

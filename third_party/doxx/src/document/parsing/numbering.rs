@@ -3,9 +3,9 @@
 //! This module handles stateful numbering tracking for both list items
 //! and heading auto-numbering, including hierarchical number generation.
 
-use std::sync::LazyLock;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 /// Parse a Word numFmt string into a `NumberingFormat` variant.
 pub(crate) fn parse_numbering_format(fmt_str: &str) -> NumberingFormat {

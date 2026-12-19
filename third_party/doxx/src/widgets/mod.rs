@@ -4,7 +4,7 @@ use ratatui::text::Line;
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
-pub use document::{DocumentWidget, render_element_to_text};
+pub use document::{render_element_to_text, DocumentWidget};
 
 /// Bounded FIFO cache for immutable text layout. The byte estimate includes
 /// retained Vec capacities and span text, not allocator overhead or process RSS.

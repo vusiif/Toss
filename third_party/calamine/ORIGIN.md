@@ -9,6 +9,12 @@ User approved formal inclusion on 2026-11-03. In 0.39.0, `toss.patch` adapts
 package-root escapes, and report missing worksheet package parts. Cell style
 index capture and empty-cache handling use the upstream implementation.
 
+The patch also keeps decoded CR and LF characters at the edges of shared
+and inline strings, including individual rich text runs. Without
+`xml:space="preserve"`, the reader still trims spaces and tabs. On upgrades,
+run the spreadsheet CLI regression with the Toss-generated fixture
+`../toss-sheet/tests/fixtures/text-line-breaks.xlsx` and check both JSON and CSV.
+
 No wholesale dependency fork updates. Review these changes on upgrades and rerun
 Toss sheet unit/CLI tests plus public Excel/CSV golds. Initial public Excel evidence:
 .sandbox-test/xleak-20261102/excel-public/REPORT.md (local, not a shipped prerequisite).

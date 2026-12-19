@@ -102,6 +102,52 @@ fn json_export_preserves_quoted_sheet_and_multiline_text() {
 }
 #[cfg(feature = "spreadsheet")]
 #[test]
+fn xlsx_line_breaks_survive_shared_and_inline_string_export() {
+    // Columns A and B contain the same text as shared and inline strings.
+    let name = "text-line-breaks.xlsx";
+    let value = json_view(name, &["--no-header"]);
+    let expected = [
+        "\n",          // &#xA;
+        "\nline\r\n",  // decimal character references
+        "\n",          // literal line feed
+        "first\nlast", // line break in its own rich text run
+        "padded",      // default space and tab trimming
+        " \t\n ",      // xml:space="preserve"
+        "",
+        "\r\n", // Excel _x000D_ followed by &#xA;
+    ];
+    let rows = value["data"].as_array().unwrap();
+    assert_eq!(rows.len(), expected.len());
+    for (row, text) in rows.iter().zip(expected) {
+        assert_eq!(row, &serde_json::json!([text, text]));
+    }
+
+    let out = run(&[
+        "view".as_ref(),
+        fixture(name).as_os_str(),
+        "--format".as_ref(),
+        "csv".as_ref(),
+        "--no-header".as_ref(),
+    ]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        concat!(
+            "A,B\n",
+            "\"\n\",\"\n\"\n",
+            "\"\nline\r\n\",\"\nline\r\n\"\n",
+            "\"\n\",\"\n\"\n",
+            "\"first\nlast\",\"first\nlast\"\n",
+            "padded,padded\n",
+            "\" \t\n \",\" \t\n \"\n",
+            ",\n",
+            "\"\r\n\",\"\r\n\"\n",
+        )
+        .as_bytes()
+    );
+}
+#[cfg(feature = "spreadsheet")]
+#[test]
 fn no_header_and_delimiter_preserve_first_row_and_numeric_text() {
     let value = json_view("semicolon.csv", &["--no-header", "--delimiter", ";"]);
     assert_eq!(value["headers"], serde_json::json!(["A", "B"]));

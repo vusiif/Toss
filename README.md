@@ -522,9 +522,12 @@ to promote the first occupied row to a fixed header.
 
 Redirected stdout exports UTF-8 CSV from the first worksheet by default. With
 `toss view`, use `--sheet` to select another worksheet or `--format json` for JSON.
-Numeric-looking CSV fields remain strings. Formulas use
-existing cached values and can show expressions; Toss does not recalculate them.
-A missing cache displays as empty. XLSM macros are not executed. Charts and Office
+Numeric-looking CSV fields remain strings. Toss displays cached formula results
+without recalculating them. If a formula cell looks blank, select it to see
+`No cached result` or `Cached empty string` in the status bar. Press Enter
+to inspect the formula and its result. The grid and CSV export leave both
+cases blank. JSON distinguishes them as `null` and `""`, respectively.
+XLSM macros are not executed. Charts and Office
 page layout are not reproduced. CSV/TSV supports UTF-8 (with optional BOM),
 BOM-marked UTF-16 LE/BE, and strict GB18030 fallback when unmarked UTF-8 is invalid.
 The fallback emits an inference notice; it is not reliable encoding detection.

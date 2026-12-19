@@ -1,0 +1,3 @@
+# Toss also compiles these tests as modules of its Rust 2024 Word suite.
+style_edition = "2024"
+newline_style = "Unix"

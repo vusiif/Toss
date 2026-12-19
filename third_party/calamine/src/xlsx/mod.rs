@@ -2833,17 +2833,16 @@ fn resolve_sheet_target(xl_path: &str, target: &str) -> Result<String, XlsxError
         return Err(invalid());
     }
     // Preserve calamine's existing acceptance of xl/-prefixed package paths.
-    let mut parts: Vec<&str> = if target.starts_with('/')
-        || (!xl_path.is_empty() && target.starts_with(xl_path))
-    {
-        Vec::new()
-    } else {
-        xl_path
-            .trim_end_matches('/')
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect()
-    };
+    let mut parts: Vec<&str> =
+        if target.starts_with('/') || (!xl_path.is_empty() && target.starts_with(xl_path)) {
+            Vec::new()
+        } else {
+            xl_path
+                .trim_end_matches('/')
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .collect()
+        };
     for part in target.split('/') {
         match part {
             "" | "." => (),
@@ -3284,9 +3283,9 @@ where
                 let value = if preserve_space {
                     unescape_xml(&value).into_owned()
                 } else {
-                    // Trim ASCII whitespace (space/tab/CR/LF). Unicode spaces
-                    // such as U+00A0 (NBSP) are preserved.
-                    unescape_xml(value.trim_matches([' ', '\t', '\r', '\n'])).into_owned()
+                    // Toss: a line break can be the entire cell or rich text run.
+                    // Keep it even when the XML writer omitted xml:space.
+                    unescape_xml(value.trim_matches([' ', '\t'])).into_owned()
                 };
                 if let Some(s) = &mut rich_buffer {
                     s.push_str(&value);
