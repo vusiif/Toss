@@ -1,7 +1,6 @@
 //! Toss-owned serializers: escaping and write errors are handled by libraries.
-use crate::workbook::{CellValue, LazySheetData, SheetData};
+use crate::workbook::{CellValue, LazySheetData, RawCell, SheetData};
 use anyhow::Result;
-use calamine::Data;
 use serde::{Serialize, Serializer};
 use std::borrow::Cow;
 use std::io::Write;
@@ -19,15 +18,15 @@ impl Serialize for Cell<'_> {
         }
     }
 }
-struct ParsedCell<'a>(Option<&'a Data>);
+struct ParsedCell<'a>(Option<RawCell<'a>>);
 impl Serialize for ParsedCell<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self.0 {
-            None | Some(Data::Empty) => s.serialize_none(),
-            Some(Data::String(value) | Data::DateTimeIso(value) | Data::DurationIso(value)) => {
-                s.serialize_str(value)
+            None => s.serialize_none(),
+            Some(RawCell::Text(value)) => s.serialize_str(value),
+            Some(RawCell::Typed(value)) => {
+                Cell(&SheetData::datatype_to_cellvalue(value)).serialize(s)
             }
-            Some(value) => Cell(&SheetData::datatype_to_cellvalue(value)).serialize(s),
         }
     }
 }
@@ -96,13 +95,11 @@ pub fn csv_parsed(writer: impl Write, data: &LazySheetData) -> Result<()> {
     write_csv(writer, &data.headers, rows)
 }
 
-fn csv_field(value: Option<&Data>) -> Cow<'_, [u8]> {
+fn csv_field(value: Option<RawCell<'_>>) -> Cow<'_, [u8]> {
     match value {
-        None | Some(Data::Empty) => Cow::Borrowed(b""),
-        Some(Data::String(value) | Data::DateTimeIso(value) | Data::DurationIso(value)) => {
-            Cow::Borrowed(value.as_bytes())
-        }
-        Some(value) => Cow::Owned(
+        None => Cow::Borrowed(b""),
+        Some(RawCell::Text(value)) => Cow::Borrowed(value.as_bytes()),
+        Some(RawCell::Typed(value)) => Cow::Owned(
             SheetData::datatype_to_cellvalue(value)
                 .to_raw_string()
                 .into_bytes(),

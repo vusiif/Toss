@@ -523,9 +523,11 @@ to promote the first occupied row to a fixed header.
 Redirected stdout exports UTF-8 CSV from the first worksheet by default. With
 `toss view`, use `--sheet` to select another worksheet or `--format json` for JSON.
 Both formats write rows directly from the parsed worksheet. The interactive
-viewer also reads cells from the parsed ranges. It samples up to 100 data rows
-for column widths and draws the visible cells without caching full rows.
-The parsed ranges still occupy memory, including blank cells inside each range.
+viewer samples up to 100 data rows for column widths and draws the visible
+cells. Toss keeps parsed data in memory. Excel worksheets use rectangular
+ranges. CSV and TSV store each record's text with an index of its fields.
+Short records use no storage for missing fields, but the cell limit still
+counts every row at the width of the widest record.
 
 Numeric-looking CSV fields remain strings. Toss displays cached formula results
 without recalculating them. If a formula cell looks blank, select it to see
@@ -602,8 +604,8 @@ NUL text is rejected. Both raw input and decoded UTF-8 are limited to 64 MiB.
 
 JSON contains `sheet`, `rows`, `columns`, `headers` and a two-dimensional `data`
 array. Numeric cells and booleans keep their JSON types; CSV text stays text,
-including leading zeros. Dates are strings, absent values/caches are `null`, and
-explicit empty-string caches remain `""`. Duplicate header names do not overwrite
-data cells. This export contains cached values, not formula recalculation or a
-complete Excel formatting/chart model. Multiple-file JSON concatenation is not
-supported; process one file per command.
+including leading zeros. An empty CSV field is `""`, while a column missing
+from a short record is `null`. Dates are strings, absent Excel values and caches
+are `null`, and explicit empty-string caches remain `""`. Duplicate header names
+do not overwrite data cells. The export uses cached values and omits formula
+recalculation, charts and Excel layout. For JSON, process one file per command.

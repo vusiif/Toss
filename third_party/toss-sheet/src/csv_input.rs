@@ -1,6 +1,5 @@
 //! Bounded, strictly decoded CSV/TSV input; no type inference.
 use anyhow::{Context, Result, bail};
-use calamine::{Cell, Data, Range};
 use encoding_rs::{Encoding, GB18030, UTF_8, UTF_16BE, UTF_16LE};
 use std::{
     fs::File,
@@ -11,12 +10,91 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CELLS: usize = 2_000_000;
 const MAX_ROWS: usize = 250_000;
 const MAX_FIELD: usize = 1024 * 1024;
+const _: () = assert!(MAX_BYTES + 1 < u32::MAX as u64);
 
-pub fn read_with_encoding(
-    path: &Path,
-    delimiter: u8,
-    requested: Option<&str>,
-) -> Result<Range<Data>> {
+/// Keep the unescaped text once per record. A single growing string for the
+/// whole file would temporarily duplicate large payloads during reallocation.
+#[derive(Debug)]
+struct CsvRow {
+    text: Box<str>,
+    fields: std::ops::Range<usize>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct CsvData {
+    rows: Vec<CsvRow>,
+    // Exclusive UTF-8 byte offsets relative to each row. The decoded file
+    // limit is smaller than u32::MAX, including the overflow probe byte.
+    field_ends: Vec<u32>,
+    width: usize,
+}
+
+impl CsvData {
+    pub(crate) fn bounds(&self) -> Option<((u32, u32), (u32, u32))> {
+        Some((
+            (0, 0),
+            (
+                self.rows.len().checked_sub(1)? as u32,
+                self.width.checked_sub(1)? as u32,
+            ),
+        ))
+    }
+
+    pub(crate) fn get(&self, row: usize, col: usize) -> Option<&str> {
+        let row = self.rows.get(row)?;
+        let ends = &self.field_ends[row.fields.clone()];
+        // Equal offsets are an explicit empty field. Missing columns have
+        // no entry and must remain null when exported to JSON.
+        let end = *ends.get(col)? as usize;
+        let start = if col == 0 { 0 } else { ends[col - 1] as usize };
+        Some(&row.text[start..end])
+    }
+
+    fn push_blanks(&mut self, count: usize) -> Result<()> {
+        let rows = self
+            .rows
+            .len()
+            .checked_add(count)
+            .context("CSV row count overflow")?;
+        self.width = self.width.max(1);
+        check_shape(rows, self.width)?;
+        for _ in 0..count {
+            let start = self.field_ends.len();
+            self.field_ends.push(0);
+            self.rows.push(CsvRow {
+                text: Box::default(),
+                fields: start..start + 1,
+            });
+        }
+        Ok(())
+    }
+
+    fn push_record(&mut self, record: &csv::StringRecord) -> Result<()> {
+        self.width = self.width.max(record.len());
+        check_shape(self.rows.len() + 1, self.width)?;
+        let start = self.field_ends.len();
+        let mut end = 0;
+        for field in record {
+            if field.contains('\0') {
+                bail!(
+                    "CSV contains NUL text; a UTF-16 file without BOM needs explicit --encoding utf-16le or utf-16be"
+                );
+            }
+            if field.len() > MAX_FIELD {
+                bail!("CSV field exceeds 1 MiB");
+            }
+            end += field.len();
+            self.field_ends.push(end as u32);
+        }
+        self.rows.push(CsvRow {
+            text: record.as_slice().into(),
+            fields: start..self.field_ends.len(),
+        });
+        Ok(())
+    }
+}
+
+pub fn read_with_encoding(path: &Path, delimiter: u8, requested: Option<&str>) -> Result<CsvData> {
     if matches!(delimiter, 0 | b'\n' | b'\r' | b'"') {
         bail!("invalid CSV delimiter");
     }
@@ -76,7 +154,7 @@ fn parse_file(
     delimiter: u8,
     encoding: &'static Encoding,
     bom_len: usize,
-) -> Result<Range<Data>> {
+) -> Result<CsvData> {
     file.rewind()?;
     let mut raw = Read::by_ref(file).take(MAX_BYTES + 1);
     let result = if encoding == UTF_8 {
@@ -97,7 +175,7 @@ fn parse_file(
     result
 }
 
-fn parse(mut source: impl Read, delimiter: u8) -> Result<Range<Data>> {
+fn parse(mut source: impl Read, delimiter: u8) -> Result<CsvData> {
     // csv-core recognizes the initial BOM only when its three bytes arrive
     // together with a following byte (a BOM-only chunk looks like EOF).
     // Coalesce just this prefix, even for short/chunked readers.
@@ -110,9 +188,7 @@ fn parse(mut source: impl Read, delimiter: u8) -> Result<Range<Data>> {
         .delimiter(delimiter)
         .buffer_capacity(8192)
         .from_reader(RecordPrefixes::new(source));
-    let mut cells = Vec::new();
-    let mut rows = 0usize;
-    let mut width = 0usize;
+    let mut data = CsvData::default();
     let mut record = csv::StringRecord::new();
     loop {
         let start = reader.position().byte();
@@ -122,36 +198,14 @@ fn parse(mut source: impl Read, delimiter: u8) -> Result<Range<Data>> {
             .context("invalid UTF-8 or CSV record")?;
         let blanks = reader.get_ref().prefix.blanks;
         if blanks > 0 {
-            let end = rows.checked_add(blanks).context("CSV row count overflow")?;
-            width = width.max(1);
-            check_shape(end, width)?;
-            for row in rows..end {
-                cells.push(Cell::new((row as u32, 0), Data::String(String::new())));
-            }
-            rows = end;
+            data.push_blanks(blanks)?;
         }
         if !present {
             break;
         }
-        rows += 1;
-        width = width.max(record.len());
-        check_shape(rows, width)?;
-        for (col, field) in record.iter().enumerate() {
-            if field.contains('\0') {
-                bail!(
-                    "CSV contains NUL text; a UTF-16 file without BOM needs explicit --encoding utf-16le or utf-16be"
-                );
-            }
-            if field.len() > MAX_FIELD {
-                bail!("CSV field exceeds 1 MiB");
-            }
-            cells.push(Cell::new(
-                ((rows - 1) as u32, col as u32),
-                Data::String(field.to_owned()),
-            ));
-        }
+        data.push_record(&record)?;
     }
-    Range::from_sparse(cells).context("CSV occupied rectangle exceeds cell budget")
+    Ok(data)
 }
 fn check_shape(rows: usize, width: usize) -> Result<()> {
     if rows > MAX_ROWS || rows.checked_mul(width).is_none_or(|n| n > MAX_CELLS) {
@@ -277,20 +331,56 @@ mod blank_tests {
                 Ok(n)
             }
         }
-        parse(Chunks { data: input, chunk }, b',')
-            .unwrap()
-            .rows()
-            .map(|r| {
-                r.iter()
-                    .map(|c| match c {
-                        Data::String(s) => s.clone(),
-                        Data::Empty => "<pad>".into(),
-                        _ => panic!("unexpected type"),
-                    })
+        let data = parse(Chunks { data: input, chunk }, b',').unwrap();
+        (0..data.rows.len())
+            .map(|row| {
+                (0..data.width)
+                    .map(|col| data.get(row, col).unwrap_or("<pad>").to_owned())
                     .collect()
             })
             .collect()
     }
+
+    #[test]
+    fn late_width_growth_does_not_allocate_padding_or_merge_empty_fields() {
+        let data = parse(Cursor::new("中\n\n,😀,,\nlast\n"), b',').unwrap();
+        assert_eq!(data.bounds(), Some(((0, 0), (3, 3))));
+        assert_eq!(data.field_ends, [3, 0, 0, 4, 4, 4, 4]);
+        assert_eq!(&*data.rows[2].text, "😀");
+        assert_eq!(data.get(0, 0), Some("中"));
+        assert_eq!(data.get(1, 0), Some(""));
+        assert_eq!(data.get(1, 1), None);
+        assert_eq!(data.get(2, 1), Some("😀"));
+        assert_eq!(data.get(2, 3), Some(""));
+        assert_eq!(data.get(3, 0), Some("last"));
+        assert_eq!(data.get(3, usize::MAX), None);
+        assert_eq!(data.get(usize::MAX, 0), None);
+    }
+
+    #[test]
+    fn missing_fields_still_count_towards_the_rectangular_budget() {
+        let mut data = CsvData::default();
+        data.push_blanks(199_999).unwrap();
+        data.push_record(&csv::StringRecord::from(vec![""; 10]))
+            .unwrap();
+        assert_eq!(data.bounds(), Some(((0, 0), (199_999, 9))));
+        assert_eq!(data.field_ends.len(), 200_009);
+        assert!(
+            data.push_blanks(1)
+                .unwrap_err()
+                .to_string()
+                .contains("row/cell budget")
+        );
+        let mut data = CsvData::default();
+        data.push_blanks(200_000).unwrap();
+        assert!(
+            data.push_record(&csv::StringRecord::from(vec![""; 10]))
+                .unwrap_err()
+                .to_string()
+                .contains("row/cell budget")
+        );
+    }
+
     #[test]
     fn empty_records_crlf_quotes_bom_and_chunk_boundaries() {
         let cases: &[(&[u8], &[&str])] = &[

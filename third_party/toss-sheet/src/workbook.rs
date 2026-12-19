@@ -5,10 +5,11 @@ use std::{io::Cursor, path::Path, sync::Arc};
 #[path = "model.rs"]
 mod model;
 pub use model::LazySheetData;
+pub(crate) use model::RawCell;
 
 pub struct Workbook {
     sheets: Option<Sheets<Cursor<Arc<[u8]>>>>,
-    csv: Option<Arc<Range<Data>>>,
+    csv: Option<Arc<crate::csv_input::CsvData>>,
     source_bytes: Option<Arc<[u8]>>,
     csv_name: String,
     no_header: bool,
@@ -187,10 +188,9 @@ impl Workbook {
             if name != self.csv_name {
                 anyhow::bail!("Sheet not found");
             }
-            (
-                self.csv.as_ref().expect("CSV backend invariant").clone(),
-                None,
-            )
+            let data = self.csv.as_ref().expect("CSV backend invariant");
+            crate::admission::check_dense_ranges(data.bounds(), None)?;
+            return Ok(LazySheetData::from_csv(data.clone(), self.no_header));
         };
         crate::admission::check_dense_ranges(
             range.start().zip(range.end()),

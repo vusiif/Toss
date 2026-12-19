@@ -161,6 +161,20 @@ fn no_header_and_delimiter_preserve_first_row_and_numeric_text() {
 }
 #[cfg(feature = "spreadsheet")]
 #[test]
+fn csv_keeps_present_empty_fields_distinct_from_missing_columns() {
+    let value = json_view("edge.csv", &["--no-header"]);
+    assert_eq!(
+        value["data"],
+        serde_json::json!([
+            ["00123", "comma,quote\"\nnext", ""],
+            ["second", "", "tail"],
+            ["ragged", null, null]
+        ])
+    );
+}
+
+#[cfg(feature = "spreadsheet")]
+#[test]
 fn empty_and_missing_formula_caches_keep_json_null_distinct_from_empty_string() {
     let value = json_view("explicit-empty-formula-cache.xlsx", &[]);
     assert!(value["data"][0][1].is_null());

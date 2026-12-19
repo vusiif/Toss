@@ -1,5 +1,6 @@
-use crate::workbook::{CellValue, LazySheetData, SheetData, Workbook};
+use crate::workbook::{CellValue, LazySheetData, RawCell, SheetData, Workbook};
 use anyhow::Result;
+#[cfg(test)]
 use calamine::Data;
 use crossterm::event;
 #[cfg(test)]
@@ -87,13 +88,16 @@ pub(crate) struct TuiState {
 
 impl TuiState {
     // Text is already in its final form for both display and clipboard output.
-    fn cell_text(value: Option<&Data>, format: impl FnOnce(&CellValue) -> String) -> Cow<'_, str> {
+    fn cell_text(
+        value: Option<RawCell<'_>>,
+        format: impl FnOnce(&CellValue) -> String,
+    ) -> Cow<'_, str> {
         match value {
-            None | Some(Data::Empty) => Cow::Borrowed(""),
-            Some(Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text)) => {
-                Cow::Borrowed(text)
+            None => Cow::Borrowed(""),
+            Some(RawCell::Text(text)) => Cow::Borrowed(text),
+            Some(RawCell::Typed(value)) => {
+                Cow::Owned(format(&SheetData::datatype_to_cellvalue(value)))
             }
-            Some(value) => Cow::Owned(format(&SheetData::datatype_to_cellvalue(value))),
         }
     }
 

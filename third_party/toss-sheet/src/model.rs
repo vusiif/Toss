@@ -1,12 +1,46 @@
 //! Toss-owned range mapping. Upstream calamine remains the format parser.
 use super::{CellValue, SheetData};
+use crate::csv_input::CsvData;
 use calamine::{Data, Range};
 use std::sync::Arc;
 
-/// Parsed ranges are retained and can be read one cell at a time.
+enum Values {
+    Excel(Arc<Range<Data>>),
+    Csv(Arc<CsvData>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum RawCell<'a> {
+    Text(&'a str),
+    Typed(&'a Data),
+}
+
+impl Values {
+    fn bounds(&self) -> Option<((u32, u32), (u32, u32))> {
+        match self {
+            Self::Excel(range) => range.start().zip(range.end()),
+            Self::Csv(data) => data.bounds(),
+        }
+    }
+
+    fn get(&self, pos: (u32, u32)) -> Option<RawCell<'_>> {
+        match self {
+            Self::Csv(data) => data.get(pos.0 as usize, pos.1 as usize).map(RawCell::Text),
+            Self::Excel(range) => match range.get_value(pos)? {
+                Data::Empty => None,
+                Data::String(s) | Data::DateTimeIso(s) | Data::DurationIso(s) => {
+                    Some(RawCell::Text(s))
+                }
+                other => Some(RawCell::Typed(other)),
+            },
+        }
+    }
+}
+
+/// Parsed values are retained and can be read one cell at a time.
 /// This is not a streaming XLSX parser or a bound on calamine's allocations.
 pub struct LazySheetData {
-    range: Arc<Range<Data>>,
+    values: Values,
     formulas: Option<Range<String>>,
     origin: (u32, u32),
     header_rows: usize,
@@ -33,10 +67,18 @@ impl LazySheetData {
         formulas: Option<Range<String>>,
         no_header: bool,
     ) -> Self {
+        Self::from_values(Values::Excel(range), formulas, no_header)
+    }
+
+    pub(super) fn from_csv(data: Arc<CsvData>, no_header: bool) -> Self {
+        Self::from_values(Values::Csv(data), None, no_header)
+    }
+
+    fn from_values(values: Values, formulas: Option<Range<String>>, no_header: bool) -> Self {
         // Include formula-only cells with missing cached values without expanding
         // or cloning the data range just to align its coordinate system.
         let bounds = [
-            range.start().zip(range.end()),
+            values.bounds(),
             formulas.as_ref().and_then(|f| f.start().zip(f.end())),
         ];
         let bounds: Vec<_> = bounds.into_iter().flatten().collect();
@@ -64,15 +106,16 @@ impl LazySheetData {
                 if header_rows == 0 {
                     column_name(origin.1 as usize + c)
                 } else {
-                    range
-                        .get_value((origin.0, origin.1 + c as u32))
-                        .map(SheetData::cell_to_string)
-                        .unwrap_or_default()
+                    match values.get((origin.0, origin.1 + c as u32)) {
+                        Some(RawCell::Text(text)) => text.to_owned(),
+                        Some(RawCell::Typed(value)) => SheetData::cell_to_string(value),
+                        None => String::new(),
+                    }
                 }
             })
             .collect();
         Self {
-            range,
+            values,
             formulas,
             origin,
             header_rows,
@@ -131,10 +174,11 @@ impl LazySheetData {
     }
 
     fn value_at(&self, pos: (u32, u32)) -> CellValue {
-        self.range
-            .get_value(pos)
-            .map(SheetData::datatype_to_cellvalue)
-            .unwrap_or(CellValue::Empty)
+        match self.values.get(pos) {
+            Some(RawCell::Text(text)) => CellValue::String(text.to_owned()),
+            Some(RawCell::Typed(value)) => SheetData::datatype_to_cellvalue(value),
+            None => CellValue::Empty,
+        }
     }
 
     fn formula_at(&self, pos: (u32, u32)) -> Option<&str> {
@@ -145,11 +189,11 @@ impl LazySheetData {
             .map(String::as_str)
     }
 
-    pub(crate) fn raw_cell(&self, row: usize, col: usize) -> Option<&Data> {
+    pub(crate) fn raw_cell(&self, row: usize, col: usize) -> Option<RawCell<'_>> {
         if row >= self.height || col >= self.width {
             return None;
         }
-        self.range.get_value(self.position(row, col))
+        self.values.get(self.position(row, col))
     }
 
     pub(crate) fn get_cell(&self, row: usize, col: usize) -> (Option<CellValue>, Option<&str>) {
@@ -164,8 +208,8 @@ impl LazySheetData {
     pub(crate) fn raw_row(
         &self,
         row: usize,
-    ) -> impl ExactSizeIterator<Item = Option<&Data>> + Clone {
-        self.row_positions(row).map(|pos| self.range.get_value(pos))
+    ) -> impl ExactSizeIterator<Item = Option<RawCell<'_>>> + Clone {
+        self.row_positions(row).map(|pos| self.values.get(pos))
     }
 }
 
@@ -185,14 +229,32 @@ pub fn column_name(mut index: usize) -> String {
 mod sharing_tests {
     use super::*;
     #[test]
-    fn csv_ranges_share_backing_storage_instead_of_cloning_cells() {
+    fn csv_views_borrow_the_same_decoded_text() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/edge.csv");
+        let data = Arc::new(crate::csv_input::read_with_encoding(&path, b',', None).unwrap());
+        let first = LazySheetData::from_csv(data.clone(), false);
+        let second = LazySheetData::from_csv(data.clone(), true);
+        assert_eq!(Arc::strong_count(&data), 3);
+        let Some(RawCell::Text(value)) = first.raw_cell(0, 0) else {
+            panic!("missing field");
+        };
+        assert!(!value.is_empty());
+        assert!(std::ptr::eq(value, data.get(1, 0).unwrap()));
+        assert_eq!(second.height, first.height + 1);
+    }
+
+    #[test]
+    fn excel_ranges_share_backing_storage_instead_of_cloning_cells() {
         let mut range = Range::new((0, 0), (1, 0));
         range.set_value((0, 0), Data::String("Header".into()));
         range.set_value((1, 0), Data::String("001".into()));
         let shared = Arc::new(range);
         let first = LazySheetData::with_shared(shared.clone(), None, false);
         let second = LazySheetData::with_shared(shared.clone(), None, true);
-        assert!(Arc::ptr_eq(&first.range, &second.range));
+        let (Values::Excel(a), Values::Excel(b)) = (&first.values, &second.values) else {
+            panic!("expected shared Excel ranges");
+        };
+        assert!(Arc::ptr_eq(a, b));
         assert_eq!(Arc::strong_count(&shared), 3);
         assert_eq!(first.get_rows(0, 1).0[0][0].to_raw_string(), "001");
         assert_eq!(second.height, 2);
