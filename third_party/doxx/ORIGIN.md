@@ -15,6 +15,13 @@
 
 `doxx` provides the terminal document viewer, document model, and Word XML parsing adaptation for `.docx` files when the optional `word` feature is enabled.
 
+## Image budget test portability (2026-12-19)
+
+The image budget regression suite runs both as an independent Rust 2021
+integration test and as a module of Toss's Rust 2024 Word tests. It checks
+both half-block colours and carries the CRC of its fixed PNG header locally
+so it needs no helpers from the parent test crate.
+
 ## Direct maintenance (2026-10-27)
 
 - Media validation is independent of retention: product viewing keeps internal

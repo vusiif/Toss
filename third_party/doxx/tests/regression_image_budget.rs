@@ -295,54 +295,18 @@ fn test_screen_paging_images_and_shifted_angle_keys() {
     assert_eq!(app.scroll_offset, 0);
 }
 
+fn buffer_has_halfblock(buf: &Buffer, matches_color: impl Fn(Color) -> bool) -> bool {
+    buf.content
+        .iter()
+        .any(|cell| cell.symbol() == "▀" && (matches_color(cell.fg) || matches_color(cell.bg)))
+}
+
 fn buffer_has_red_halfblock(buf: &Buffer) -> bool {
-    for y in 0..buf.area.height {
-        for x in 0..buf.area.width {
-            let cell = &buf[(x, y)];
-            if cell.symbol() == "▀" {
-                if let Color::Rgb(r, g, b) = cell.fg
-                    && r > 100
-                    && g == 0
-                    && b == 0
-                {
-                    return true;
-                }
-                if let Color::Rgb(r, g, b) = cell.bg
-                    && r > 100
-                    && g == 0
-                    && b == 0
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    buffer_has_halfblock(buf, |c| matches!(c, Color::Rgb(101.., 0, 0)))
 }
 
 fn buffer_has_blue_halfblock(buf: &Buffer) -> bool {
-    for y in 0..buf.area.height {
-        for x in 0..buf.area.width {
-            let cell = &buf[(x, y)];
-            if cell.symbol() == "▀" {
-                if let Color::Rgb(r, g, b) = cell.fg
-                    && b > 100
-                    && r == 0
-                    && g == 0
-                {
-                    return true;
-                }
-                if let Color::Rgb(r, g, b) = cell.bg
-                    && b > 100
-                    && r == 0
-                    && g == 0
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    buffer_has_halfblock(buf, |c| matches!(c, Color::Rgb(0, 0, 101..)))
 }
 
 fn render_doc_frame(terminal: &mut Terminal<TestBackend>, app: &mut App) {
@@ -437,8 +401,8 @@ fn test_image_budget_oversized_and_overflow_headers_rejected() {
     extreme_png.extend_from_slice(&0xFFFF_FFFFu32.to_be_bytes()); // Width
     extreme_png.extend_from_slice(&0xFFFF_FFFFu32.to_be_bytes()); // Height
     extreme_png.extend_from_slice(&[8, 6, 0, 0, 0]); // Bit depth 8, RGBA
-    let crc = super::crc32(&extreme_png[12..29]);
-    extreme_png.extend_from_slice(&crc.to_be_bytes());
+    // CRC32 of the fixed IHDR type and 13 data bytes above (excluding length).
+    extreme_png.extend_from_slice(&0xd2f6_2e3eu32.to_be_bytes());
 
     let extreme_file = create_temp_image_file(&extreme_png, ".png");
 

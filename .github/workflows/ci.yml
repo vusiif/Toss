@@ -93,6 +93,13 @@ jobs:
           cargo test --locked --all-features
           cargo test --locked --no-default-features
 
+      # Toss also includes this file as a Rust 2024 submodule. Compile it as
+      # a Rust 2021 test crate to catch dependencies on the parent harness.
+      - name: Standalone doxx image budget tests
+        if: runner.os == 'Linux'
+        shell: bash
+        run: cargo test --manifest-path third_party/doxx/Cargo.toml --locked --target-dir target --test regression_image_budget
+
       - name: Spreadsheet library checks
         shell: bash
         run: |

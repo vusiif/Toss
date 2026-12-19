@@ -1,5 +1,16 @@
 # Toss 验收记录
 
+## 2026-12-19 doxx 图片预算测试
+
+[同一份测试](third_party/doxx/tests/regression_image_budget.rs)由 doxx 独立编译时位于 Rust 2021 测试 crate 根部，由 [Toss Word](tests/word.rs) 引入时属于 Rust 2024 子模块。过去只有后者能编译。修复保留前景色和背景色的判断、原有亮度阈值及超大 PNG 的 IHDR 校验值，不改阅读器、依赖或 edition。
+
+```powershell
+cargo test --manifest-path third_party/doxx/Cargo.toml --locked --offline --target-dir target --test regression_image_budget
+cargo test --locked --offline --all-features --test word regression_image_budget::
+```
+
+Windows 用上述两个入口，WSL Linux 将第二条的 `--all-features` 换成 `--features portable,word`。Rust 1.100.1 下四次均通过相同的 20 项测试。Windows 另跑 doxx 独立全套 66 项和 Toss Word 全套 70 项，全部通过。根包严格 Clippy、根包和 toss-sheet 格式检查通过。`cargo fmt --all -- --check` 仍报告 calamine 和 doxx 的排版差异。Linux CI 新增独立入口，根包全功能测试继续覆盖子模块入口。
+
 ## 2026-12-19 MSI 缓存兼容与代码页回归
 
 基线为 `f09d18a7` 加本地兼容修复，Rust 1.100.1。Windows 全功能 442 项通过、6 项忽略，最小构建 157 项通过、3 项忽略。沿用下方 MSI 元数据定向命令，Windows 159 项和 WSL Linux 152 项通过。根包格式、Windows 全功能全目标和两端定向严格 Clippy 通过。
