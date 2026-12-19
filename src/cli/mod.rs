@@ -308,7 +308,7 @@ pub fn usage() -> String {
             writeln!(f, "  {:<8} {}", verb.as_str(), verb.description())?;
         }
         if cfg!(feature = "inspect") {
-            writeln!(f, "\n  info --verify-signature <path> ...  check embedded and catalog PE signatures offline (Windows only)")?;
+            writeln!(f, "\n  info --verify-signature <path> ...  check PE and MSI signatures offline (Windows only)")?;
         }
         f.write_str(USAGE_TAIL)
     })

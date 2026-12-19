@@ -31,12 +31,9 @@ pub(crate) fn report(path: &Path, facts: &Facts<'_>, verify_signature: bool) -> 
         details.append_to(&mut out);
         out
     } else if magic == *b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" {
-        let details = msi::inspect(file, initial.len())?;
+        let details = msi::inspect(path, file, initial.len(), verify_signature)?;
         let mut out = facts.render("Windows Installer (MSI)");
         out.push_str(&details);
-        if verify_signature {
-            out.push_str("Signature    : not checked (verification supports PE images only)\n");
-        }
         out
     } else {
         return None;

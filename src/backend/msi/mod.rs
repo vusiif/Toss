@@ -7,6 +7,7 @@ use msi_cfb::CompoundFile;
 use std::fmt::Write;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
 
 const MIB: usize = 1024 * 1024;
 const MAX_FILE: u64 = 512 * MIB as u64;
@@ -60,7 +61,12 @@ impl Seek for Source {
     }
 }
 
-pub(super) fn inspect(mut file: File, length: u64) -> Option<String> {
+pub(super) fn inspect(
+    path: &Path,
+    mut file: File,
+    length: u64,
+    verify_signature: bool,
+) -> Option<String> {
     // Preflight the root entry before building a FAT for unrelated OLE files.
     // Strict mode checks the MiniFAT chain against the header before allocating it.
     if length > MAX_FILE {
@@ -109,7 +115,29 @@ pub(super) fn inspect(mut file: File, length: u64) -> Option<String> {
     if let Some(bytes) = stream(&mut db, "\u{5}SummaryInformation", 64 * 1024) {
         summary::append(&bytes, &mut report);
     }
+    if verify_signature {
+        let status = package_signature(path, db);
+        writeln!(report, "{:<13}: {status}", "MSI signature").ok()?;
+    }
     Some(report)
+}
+
+fn package_signature(path: &Path, db: CompoundFile<Source>) -> String {
+    // Only the root DigitalSignature stream carries the package signature.
+    // The extended metadata stream alone cannot authenticate the package.
+    match db.entry("\u{5}DigitalSignature") {
+        Ok(entry) if entry.is_stream() && !entry.is_empty() => {
+            // Return the original read handle to WinTrust without reopening the path.
+            crate::platform::signature::verify_msi(path, &db.into_inner().file)
+        }
+        Err(err)
+            if err.kind() == io::ErrorKind::NotFound
+                && !db.exists("\u{5}MsiDigitalSignatureEx") =>
+        {
+            "not found (no embedded MSI signature stream)".into()
+        }
+        _ => "not checked (invalid MSI signature stream)".into(),
+    }
 }
 
 fn stream(db: &mut CompoundFile<Source>, name: &str, limit: usize) -> Option<Vec<u8>> {
@@ -181,16 +209,21 @@ impl<'a> Strings<'a> {
         if !tables.len().is_multiple_of(self.width) || !rows.len().is_multiple_of(2 * self.width) {
             return None;
         }
-        // Merge modules and patch creation databases share the package CLSID.
-        let mut found = false;
+        // Merging a module into a package retains ModuleSignature. A standalone
+        // merge module has no Feature table (MSI Merge Module Database).
+        let mut has_properties = false;
+        let mut has_module = false;
+        let mut has_features = false;
         for id in tables.chunks_exact(self.width) {
             match self.get(id)? {
-                b"Property" => found = true,
-                b"ModuleSignature" | b"TargetImages" => return None,
+                b"Property" => has_properties = true,
+                b"ModuleSignature" => has_module = true,
+                b"Feature" => has_features = true,
+                b"TargetImages" => return None,
                 _ => (),
             }
         }
-        if !found {
+        if !has_properties || (has_module && !has_features) {
             return None;
         }
         // MSI tables are column-major. The Property table has two string columns.

@@ -1,5 +1,18 @@
 # Toss 验收记录
 
+## 2026-12-19 MSI 包内嵌签名与合并模块识别
+
+基线为 `293f9a19` 加本地改动，Rust 1.100.1。Windows 全功能 439 项通过、6 项忽略，最小构建 157 项通过、3 项忽略。沿用下节的定向命令，Windows 156 项、WSL Linux 149 项通过。根包格式检查、Windows 全功能全目标和两端定向严格 Clippy 通过。
+
+```powershell
+.\target\release\toss.exe info --verify-signature .\package.msi "$env:WINDIR\System32\cmd.exe"
+```
+
+- 对已识别的 MSI，只在显式验签时检查根存储的签名流。通过 [WINTRUST_FILE_INFO](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/ns-wintrust-wintrust_file_info) 传入原只读句柄，并用 `pgKnownSubject` 指定 Windows Installer 签名提供程序。WinVerifyTrust 设置为无界面、仅使用缓存、不查吊销，仅返回 0 时认可包签名。未检查[外置 CAB](https://learn.microsoft.com/en-us/windows/win32/msi/digital-signatures-and-external-cabinet-files)、变换文件、安装后的内容或 MSI 系统目录签名。系统验签不受元数据读取预算约束，未做网络抓包。
+- 上轮 60 个安装包加 1 个含合并模块的 253,034,496 字节安装包，61 份均在本机离线策略下通过。普通 info 不展示验签字段。两种模式的 488 个元数据值均与 Windows Installer 只读查询一致。WSL 对合并模块样本和 .NET Host 样本均显示需要 Windows 验签。
+- 在 3 份签名包临时副本上使用含中文和空格的 .bin 路径，改名后仍通过。各自改动 ProductName 的一个字节，确认元数据反映改动且验签均返回摘要不匹配 `0x80096010`。验签未修改副本。正常 MSI、仅目录签名的 PE、改动 MSI、正常 MSI 混合批量输出保持输入顺序，失败不影响后续报告。
+- [合成夹具](tests/msi_info.rs)覆盖无签名流、空流、仅扩展流、伪造内容和独立合并模块。原先一律排除有 ModuleSignature 表的文件会漏掉合并过模块的 MSI。按 [Microsoft 合并模块数据库说明](https://learn.microsoft.com/en-us/windows/win32/msi/merge-module-database) 区分是否同时具备 Feature 表，仍要求产品属性和产品代码。
+
 ## 2026-12-19 MSI 元数据检查
 
 基线为 `2e5f4d45` 加本地 MSI 改动，Rust 1.100.1。Windows 全功能 437 项通过、6 项忽略，最小构建 157 项通过、3 项忽略。Windows 定向 154 项、WSL Ubuntu 26.04 定向 147 项通过。根包格式、Windows 全功能全目标和 WSL 定向严格 Clippy 通过。

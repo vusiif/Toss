@@ -92,6 +92,7 @@ mod inspect {
             name,
             b"not-for-display",
             extra.as_bytes(),
+            b"Feature",
         ] {
             pool.extend((value.len() as u16).to_le_bytes());
             pool.extend(1u16.to_le_bytes());
@@ -139,7 +140,7 @@ mod inspect {
         assert!(text.contains("Café\\n\\u{1b}[31m"), "{text}");
         assert!(text.contains(ID) && text.contains("x64;1033"));
         assert!(!text.contains("not-for-display") && !text.contains('\x1b'));
-        assert!(!text.contains("Signature"));
+        assert!(!text.contains("signature"));
         let auto = report("automatic.msi", &data, &[]);
         assert!(!auto.contains(ID) && !auto.contains("Café"));
     }
@@ -152,7 +153,62 @@ mod inspect {
         let text = report("utf8.msi", &data, &["info", "--verify-signature"]);
         assert!(text.contains("安装包") && text.contains(ID), "{text}");
         assert!(!text.contains("Template") && !text.contains("Catalog signature"));
-        assert!(text.contains("not checked (verification supports PE images only)"));
+        assert!(text.contains("MSI signature: not found (no embedded MSI signature stream)"));
+    }
+
+    #[test]
+    fn signature_streams_alone_never_establish_trust() {
+        let data = package(Version::V3, PACKAGE, "File", b"Example", &summary());
+        for (stream, payload) in [
+            ("\u{5}DigitalSignature", b"not a signature".as_slice()),
+            ("\u{5}DigitalSignature", &[]),
+            ("\u{5}MsiDigitalSignatureEx", &[1; 32]),
+        ] {
+            let mut db = CompoundFile::open(Cursor::new(data.clone())).unwrap();
+            db.create_stream(stream)
+                .unwrap()
+                .write_all(payload)
+                .unwrap();
+            let bytes = db.into_inner().into_inner();
+            let plain = report("plain.msi", &bytes, &["info"]);
+            assert!(!plain.contains("MSI signature"));
+            let text = report("test.bin", &bytes, &["info", "--verify-signature"]);
+            assert!(text.contains(ID) && text.contains("x64;1033"), "{text}");
+            assert!(!text.contains("Catalog signature") && !text.contains("Embedded signature"));
+            let status = text
+                .lines()
+                .find_map(|line| line.strip_prefix("MSI signature: "))
+                .unwrap();
+            if payload.is_empty() || stream.ends_with("Ex") {
+                assert_eq!(status, "not checked (invalid MSI signature stream)");
+            } else {
+                #[cfg(windows)]
+                assert!(
+                    status.starts_with("failed (") || status.starts_with("not verified ("),
+                    "{text}"
+                );
+                #[cfg(not(windows))]
+                assert_eq!(status, "not checked (requires Windows)");
+            }
+        }
+    }
+
+    #[test]
+    fn a_package_can_retain_the_signature_table_of_a_merged_module() {
+        let data = package(Version::V3, PACKAGE, "ModuleSignature", b"Merged", &[]);
+        let mut db = CompoundFile::open(Cursor::new(data)).unwrap();
+        // Add Feature alongside Property and ModuleSignature.
+        db.create_stream(table("_Tables"))
+            .unwrap()
+            .write_all(&[1, 0, 8, 0, 9, 0])
+            .unwrap();
+        let text = report(
+            "merged.msi",
+            &db.into_inner().into_inner(),
+            &["info", "--verify-signature"],
+        );
+        assert!(text.contains(ID) && text.contains("Merged"), "{text}");
+        assert!(text.contains("MSI signature: not found"));
     }
 
     #[test]

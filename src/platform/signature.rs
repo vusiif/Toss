@@ -1,4 +1,4 @@
-//! Independent embedded and installed-catalog checks for explicit PE inspection.
+//! Offline Windows trust checks for PE images and MSI packages.
 
 use std::fs::File;
 use std::path::Path;
@@ -25,18 +25,31 @@ pub(crate) fn verify(path: &Path, file: &File, certificate: Option<bool>) -> Rep
     }
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
-        let Some(provider) = native::load_verifier() else {
-            return unavailable("not checked (Windows trust provider unavailable)");
+        let (provider, wide) = match native::prepare(path) {
+            Ok(input) => input,
+            Err(reason) => return unavailable(reason),
         };
-        let Ok(path) = std::path::absolute(path) else {
-            return unavailable("not checked (path unavailable)");
-        };
-        let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
         Report {
-            embedded: embedded.map_or_else(|| provider.embedded(&wide, file), String::from),
+            embedded: embedded.map_or_else(|| provider.embedded(&wide, file, None), String::from),
             catalog: provider.catalog(&wide, file),
         }
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn verify_msi(_path: &Path, _file: &File) -> String {
+    "not checked (requires Windows)".into()
+}
+
+#[cfg(windows)]
+pub(crate) fn verify_msi(path: &Path, file: &File) -> String {
+    use windows_sys::core::GUID;
+    // The MSI SIP subject identifier differs from the database CLSID.
+    // Select the package provider even when the extension has changed.
+    const MSI_SUBJECT: GUID = GUID::from_u128(0x000c10f1_0000_0000_c000_000000000046);
+    match native::prepare(path) {
+        Ok((provider, wide)) => provider.embedded(&wide, file, Some(MSI_SUBJECT)),
+        Err(reason) => reason.into(),
     }
 }
 
@@ -60,6 +73,16 @@ mod native {
     pub(super) struct Provider {
         verify: VerifyTrust,
         catalog: Option<catalog::Api>,
+    }
+
+    pub(super) fn prepare(path: &Path) -> Result<(&'static Provider, Vec<u16>), &'static str> {
+        use std::os::windows::ffi::OsStrExt;
+        let provider = load_verifier().ok_or("not checked (Windows trust provider unavailable)")?;
+        let path = std::path::absolute(path).map_err(|_| "not checked (path unavailable)")?;
+        Ok((
+            provider,
+            path.as_os_str().encode_wide().chain([0]).collect(),
+        ))
     }
 
     pub(super) fn load_verifier() -> Option<&'static Provider> {
@@ -94,7 +117,12 @@ mod native {
     }
 
     impl Provider {
-        pub(super) fn embedded(&self, wide: &[u16], mut file: &File) -> String {
+        pub(super) fn embedded(
+            &self,
+            wide: &[u16],
+            mut file: &File,
+            mut subject: Option<GUID>,
+        ) -> String {
             if file.rewind().is_err() {
                 return "not checked (file unavailable)".into();
             }
@@ -102,7 +130,9 @@ mod native {
                 cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
                 pcwszFilePath: wide.as_ptr(),
                 hFile: file.as_raw_handle(),
-                pgKnownSubject: std::ptr::null_mut(),
+                pgKnownSubject: subject
+                    .as_mut()
+                    .map_or(std::ptr::null_mut(), std::ptr::from_mut),
             };
             let mut data = offline_policy(WTD_CHOICE_FILE);
             data.Anonymous = WINTRUST_DATA_0 { pFile: &mut input };

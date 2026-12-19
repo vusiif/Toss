@@ -103,6 +103,7 @@ unknown verbs as paths and may automatically extract the following archive.
 .\toss.exe info .\program.exe .\library.dll
 .\toss.exe info --verify-signature .\program.exe
 .\toss.exe info .\package.msi
+.\toss.exe info --verify-signature .\package.msi
 .\toss.exe hash file.iso
 .\toss.exe --help
 ```
@@ -163,12 +164,25 @@ and the package code. These values come from the package. They do not establish
 publisher identity or describe the installed state of this computer.
 
 Toss reads the compound file directly. It does not run the installer, apply
-transforms or unpack cabinets. `--verify-signature` only verifies PE images.
-Automatic mode is unchanged. The MSI reader accepts files up to 512 MiB,
-limits compound file reads to 16 MiB and checks at most 4,096 property rows.
+transforms or unpack cabinets. Automatic mode is unchanged. The MSI reader
+accepts files up to 512 MiB, limits compound file reads to 16 MiB and checks
+at most 4,096 property rows.
 Unrecognised databases, unreadable required streams and packages outside these
 limits fall back to the basic report. Missing or invalid summary fields are
 omitted independently.
+
+On Windows, `info --verify-signature` checks a recognised MSI package's
+embedded signature using the Windows Installer trust provider. The
+`MSI signature` field reports the result under the same local, cache-only
+policy as PE verification, with revocation checks disabled. This applies to
+the package itself. Toss does not verify external cabinets, transforms or
+installed files, or search catalogs for MSI packages. Windows may read the
+whole package during verification, outside the metadata budget.
+
+A missing signature stream is reported as `not found`. An empty stream or
+an extended signature stream without the primary stream is reported as
+`not checked`. Other platforms can report stream absence but require Windows
+to verify a signature. A successful report can contain a failed check.
 
 Use `list` to inspect archive headers without creating files. Each archive
 heading is followed by tab-separated rows with a type (`file`, `dir`
