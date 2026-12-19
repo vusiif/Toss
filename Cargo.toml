@@ -58,7 +58,7 @@ media = [
 inspect = [
     "dep:object",
     "windows-sys/Win32_Security_WinTrust",
-    "windows-sys/Win32_Security_Cryptography",
+    "windows-sys/Win32_Security_Cryptography_Catalog",
     "windows-sys/Win32_System_LibraryLoader",
 ]
 hash = ["dep:sha2"]

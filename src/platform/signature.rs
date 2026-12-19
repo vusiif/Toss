@@ -1,21 +1,51 @@
-//! Offline Authenticode policy for embedded PE signatures only.
+//! Independent embedded and installed-catalog checks for explicit PE inspection.
 
 use std::fs::File;
 use std::path::Path;
 
-#[cfg(not(windows))]
-pub(crate) fn verify(_path: &Path, _file: &File) -> String {
-    "not checked (requires Windows)".into()
+pub(crate) struct Report {
+    pub(crate) embedded: String,
+    pub(crate) catalog: String,
+}
+
+pub(crate) fn verify(path: &Path, file: &File, certificate: Option<bool>) -> Report {
+    let embedded = match certificate {
+        Some(true) => None,
+        Some(false) => Some("not found (no embedded certificate table)"),
+        None => Some("not checked (unreadable certificate table)"),
+    };
+    let unavailable = |reason: &str| Report {
+        embedded: embedded.unwrap_or(reason).into(),
+        catalog: reason.into(),
+    };
+    #[cfg(not(windows))]
+    {
+        let _ = (path, file);
+        unavailable("not checked (requires Windows)")
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let Some(provider) = native::load_verifier() else {
+            return unavailable("not checked (Windows trust provider unavailable)");
+        };
+        let Ok(path) = std::path::absolute(path) else {
+            return unavailable("not checked (path unavailable)");
+        };
+        let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        Report {
+            embedded: embedded.map_or_else(|| provider.embedded(&wide, file), String::from),
+            catalog: provider.catalog(&wide, file),
+        }
+    }
 }
 
 #[cfg(windows)]
-pub(crate) use native::verify;
-
-#[cfg(windows)]
 mod native {
+    mod catalog;
+
     use super::*;
     use std::io::Seek;
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
     use std::sync::OnceLock;
     use windows_sys::Win32::Foundation::*;
@@ -27,64 +57,77 @@ mod native {
 
     type VerifyTrust = unsafe extern "system" fn(HWND, *mut GUID, *mut std::ffi::c_void) -> i32;
 
-    fn load_verifier() -> Option<VerifyTrust> {
+    pub(super) struct Provider {
+        verify: VerifyTrust,
+        catalog: Option<catalog::Api>,
+    }
+
+    pub(super) fn load_verifier() -> Option<&'static Provider> {
         // Keep ordinary info and other verbs independent of WinTrust. Retain
         // one module reference for the lifetime of the cached function pointer.
-        static VERIFY: OnceLock<Option<VerifyTrust>> = OnceLock::new();
-        *VERIFY.get_or_init(|| {
-            // SAFETY: fixed NUL-terminated names, System32-only search. The ABI
-            // matches WinVerifyTrust in wintrust.h (LONG, not BOOL).
-            unsafe {
-                let module = LoadLibraryExW(
-                    w!("wintrust.dll"),
-                    std::ptr::null_mut(),
-                    LOAD_LIBRARY_SEARCH_SYSTEM32,
-                );
-                if module.is_null() {
-                    return None;
+        static VERIFY: OnceLock<Option<Provider>> = OnceLock::new();
+        VERIFY
+            .get_or_init(|| {
+                // SAFETY: fixed NUL-terminated names, System32-only search. The ABI
+                // matches WinVerifyTrust in wintrust.h (LONG, not BOOL).
+                unsafe {
+                    let module = LoadLibraryExW(
+                        w!("wintrust.dll"),
+                        std::ptr::null_mut(),
+                        LOAD_LIBRARY_SEARCH_SYSTEM32,
+                    );
+                    if module.is_null() {
+                        return None;
+                    }
+                    let proc = GetProcAddress(module, s!("WinVerifyTrust"))?;
+                    let verify = std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        VerifyTrust,
+                    >(proc);
+                    Some(Provider {
+                        verify,
+                        catalog: catalog::Api::load(module),
+                    })
                 }
-                let proc = GetProcAddress(module, s!("WinVerifyTrust"))?;
-                Some(std::mem::transmute::<
-                    unsafe extern "system" fn() -> isize,
-                    VerifyTrust,
-                >(proc))
+            })
+            .as_ref()
+    }
+
+    impl Provider {
+        pub(super) fn embedded(&self, wide: &[u16], mut file: &File) -> String {
+            if file.rewind().is_err() {
+                return "not checked (file unavailable)".into();
             }
-        })
-    }
-
-    pub(crate) fn verify(path: &Path, mut file: &File) -> String {
-        let Some(verify_trust) = load_verifier() else {
-            return "not checked (Windows trust provider unavailable)".into();
-        };
-        let Ok(path) = std::path::absolute(path) else {
-            return "not checked (path unavailable)".into();
-        };
-        if file.rewind().is_err() {
-            return "not checked (file unavailable)".into();
+            let mut input = WINTRUST_FILE_INFO {
+                cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
+                pcwszFilePath: wide.as_ptr(),
+                hFile: file.as_raw_handle(),
+                pgKnownSubject: std::ptr::null_mut(),
+            };
+            let mut data = offline_policy(WTD_CHOICE_FILE);
+            data.Anonymous = WINTRUST_DATA_0 { pFile: &mut input };
+            let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+            // SAFETY: the NUL-terminated path, original read handle and all nested
+            // pointers live through this synchronous call. IGNORE retains no state.
+            let code =
+                unsafe { (self.verify)(INVALID_HANDLE_VALUE, &mut action, (&raw mut data).cast()) };
+            describe(code, WTD_CHOICE_FILE)
         }
-        let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-        let mut input = WINTRUST_FILE_INFO {
-            cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
-            pcwszFilePath: wide.as_ptr(),
-            hFile: file.as_raw_handle(),
-            pgKnownSubject: std::ptr::null_mut(),
-        };
-        let mut data = offline_policy();
-        data.Anonymous = WINTRUST_DATA_0 { pFile: &mut input };
-        let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-        // SAFETY: the NUL-terminated path, original read handle and all nested
-        // pointers live through this synchronous call. IGNORE retains no state.
-        let code =
-            unsafe { verify_trust(INVALID_HANDLE_VALUE, &mut action, (&raw mut data).cast()) };
-        describe(code)
+
+        pub(super) fn catalog(&self, wide: &[u16], file: &File) -> String {
+            match &self.catalog {
+                Some(api) => api.check(self.verify, wide, file),
+                None => "not checked (Windows catalog API unavailable)".into(),
+            }
+        }
     }
 
-    fn offline_policy() -> WINTRUST_DATA {
+    fn offline_policy(choice: u32) -> WINTRUST_DATA {
         WINTRUST_DATA {
             cbStruct: size_of::<WINTRUST_DATA>() as u32,
             dwUIChoice: WTD_UI_NONE,
             fdwRevocationChecks: WTD_REVOKE_NONE,
-            dwUnionChoice: WTD_CHOICE_FILE,
+            dwUnionChoice: choice,
             dwStateAction: WTD_STATEACTION_IGNORE,
             // Disabling revocation alone does not prevent URL retrieval.
             dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL
@@ -94,7 +137,7 @@ mod native {
         }
     }
 
-    fn describe(code: i32) -> String {
+    fn describe(code: i32, choice: u32) -> String {
         // WinVerifyTrust returns a LONG. Only zero means policy success.
         let reason = match code {
             0 => return "verified (Windows offline policy, revocation not checked)".into(),
@@ -106,6 +149,9 @@ mod native {
             CERT_E_CHAINING => "not verified (incomplete chain)",
             CRYPT_E_REVOCATION_OFFLINE | CERT_E_REVOCATION_FAILURE => {
                 "not verified (revocation unknown)"
+            }
+            TRUST_E_NOSIGNATURE if choice == WTD_CHOICE_CATALOG => {
+                "not verified (no recognized catalog signature)"
             }
             TRUST_E_NOSIGNATURE => "not verified (no recognized embedded signature)",
             TRUST_E_PROVIDER_UNKNOWN => "not verified (trust provider unavailable)",
@@ -120,18 +166,20 @@ mod native {
 
         #[test]
         fn policy_disables_ui_and_network_retrieval() {
-            let policy = offline_policy();
-            assert_eq!(policy.dwUIChoice, WTD_UI_NONE);
-            assert_eq!(policy.dwUnionChoice, WTD_CHOICE_FILE);
-            assert_eq!(policy.fdwRevocationChecks, WTD_REVOKE_NONE);
-            assert_ne!(policy.dwProvFlags & WTD_CACHE_ONLY_URL_RETRIEVAL, 0);
-            assert_ne!(policy.dwProvFlags & WTD_REVOCATION_CHECK_NONE, 0);
+            for choice in [WTD_CHOICE_FILE, WTD_CHOICE_CATALOG] {
+                let policy = offline_policy(choice);
+                assert_eq!(policy.dwUIChoice, WTD_UI_NONE);
+                assert_eq!(policy.dwUnionChoice, choice);
+                assert_eq!(policy.fdwRevocationChecks, WTD_REVOKE_NONE);
+                assert_ne!(policy.dwProvFlags & WTD_CACHE_ONLY_URL_RETRIEVAL, 0);
+                assert_ne!(policy.dwProvFlags & WTD_REVOCATION_CHECK_NONE, 0);
+            }
         }
 
         #[test]
         fn only_zero_passes_and_failures_keep_the_native_code() {
             assert_eq!(
-                describe(0),
+                describe(0, WTD_CHOICE_FILE),
                 "verified (Windows offline policy, revocation not checked)"
             );
             for (code, label) in [
@@ -142,7 +190,7 @@ mod native {
                 (1, "not verified"),
                 (-1, "not verified"),
             ] {
-                let text = describe(code);
+                let text = describe(code, WTD_CHOICE_FILE);
                 assert!(text.contains(label) && !text.starts_with("verified"));
                 assert!(text.ends_with(&format!("[0x{:08X}]", code as u32)));
             }

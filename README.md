@@ -125,11 +125,20 @@ directories or inspection limits can leave individual fields unavailable.
 Unrecognised headers fall back to the usual file report. Automatic mode
 and drag-and-drop keep their existing behaviour.
 
-On Windows, `info --verify-signature` also checks the embedded Authenticode
-signature of each PE file. This opt-in check can read the entire file.
-Toss calls WinVerifyTrust without UI, restricts URL retrieval to the local
-cache and skips revocation checks. It does not launch the input. Use a local
-file for offline work. Opening a network path can itself require network access.
+On Windows, `info --verify-signature` reports two independent checks for each
+PE file. `Embedded signature` checks Authenticode data in the file. `Catalog
+signature` checks membership in a signed catalog installed on this computer.
+For example, a Windows component can have no embedded certificate table and
+still pass catalog verification.
+
+Toss searches by SHA-256 member hash first, then tries SHA-1 for older catalogs
+if needed. It checks up to 16 matching catalogs per algorithm and stops at
+the first member accepted by WinVerifyTrust. The reported algorithm identifies
+the member hash, not the catalog signer's signature algorithm. This opt-in
+check can read the entire file multiple times. Toss disables the verification
+UI, restricts URL retrieval to the local cache and skips revocation checks.
+It does not launch the input. Opening a network path can itself require network
+access.
 
 - `verified` means the local Windows policy accepted the signature. It does
   not guarantee that the program is safe or that the certificate is still valid
@@ -137,9 +146,10 @@ file for offline work. Opening a network path can itself require network access.
 - `failed` reports a specific failure such as a digest mismatch. `not verified`
   can indicate a missing trust chain or an unrecognised signature. Nonzero
   Windows verification results include the native status code.
-- `not found` means no embedded certificate table was found. Toss does not
-  search system catalogs. `not checked` includes unreadable tables and platforms
-  without Windows verification support.
+- `not found` refers to the individual check. A missing local catalog match
+  does not rule out a signature on a different system. `not checked` can
+  indicate an unreadable table, a lookup error or unavailable Windows APIs.
+  A catalog inspection limit is reported as `not verified`.
 
 The exit status describes whether Toss produced the report. A failed signature
 check can appear in a successful report. Do not use exit code 0 as a trust check.

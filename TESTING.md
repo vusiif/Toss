@@ -1,5 +1,20 @@
 # Toss 验收记录
 
+## 2026-12-19 Windows PE 系统目录签名
+
+基线为 `4706ca18` 加本地 Catalog 改动，Rust 1.100.1。Windows 全功能测试 431 项通过、6 项忽略，最小构建 156 项通过、3 项忽略。下列定向测试在 Windows 通过 148 项，WSL Ubuntu 26.04 改用 `--no-default-features --features portable,inspect` 通过 141 项。根包格式检查、Windows 全功能全目标和 WSL 定向严格 Clippy 通过。
+
+```powershell
+cargo test --locked --offline --features inspect --bin toss --test info --test pe_info
+.\target\debug\toss.exe info --verify-signature "$env:WINDIR\System32\cmd.exe" "$env:WINDIR\System32\version.dll" "$PSHOME\pwsh.exe"
+```
+
+- 本机 System32 下的 cmd.exe、notepad.exe、where.exe、whoami.exe 均无内嵌证书表，目录验签通过。kernel32.dll、ntdll.dll、version.dll、shell32.dll 和 drivers/disk.sys 两项均通过。PowerShell 7 的 pwsh.exe 仅内嵌通过，本地构建的 toss.exe 两项均未找到。普通 `info` 不输出验签字段。将这 11 个输入在同一进程重复 4 遍，结果一致。
+- 取 cmd.exe、version.dll 和 pwsh.exe 的临时副本，改为带中文和空格的 .bin 文件名，结果保持不变。把每个副本的 COFF 时间戳首字节异或 1，三者均无匹配目录，后两者内嵌验签返回摘要不匹配 `0x80096010`。验签前后副本字节一致。WSL 检查原始 cmd.exe 和 version.dll 时，目录字段均明确提示需要 Windows。
+- Windows 单元测试保留系统目录上下文和文件哈希计算，模拟目录枚举与信任策略，覆盖候选全部被拒、第二个候选通过、SHA-1 回退、数据库错误和枚举上限。真实样本只命中 SHA-256 目录。合成 CLI 夹具另覆盖无证书表、表损坏、无效内嵌签名和非 PE 输入。
+
+结果取决于本机目录和信任库。目录命中后还需 WinVerifyTrust 验证该成员通过。未查询证书吊销，未做网络抓包、干净断网系统或真实 SHA-1 目录验收。报告成功的退出码不能用来判断文件是否可信。
+
 ## 2026-12-18 PE 内嵌签名离线检查
 
 基线为 `afbda828` 加本地验签改动。Windows 根包全功能 426 项通过、6 项忽略，最小构建 156 项通过、3 项忽略。下列定向测试在 Windows 通过 143 项，WSL 改用 `--no-default-features --features portable,inspect` 通过 141 项。Windows 多出的两项检查 WinTrust 调用参数和返回值映射。

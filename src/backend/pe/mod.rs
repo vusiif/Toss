@@ -34,7 +34,7 @@ pub(crate) struct Details {
     imports: Result<Vec<String>>,
     delay_imports: Result<Vec<String>>,
     certificate: Result<bool>,
-    signature: Option<String>,
+    signature: Option<crate::platform::signature::Report>,
     version: Result<Option<Version>>,
 }
 
@@ -80,11 +80,11 @@ pub(crate) fn inspect(path: &Path, verify_signature: bool) -> Option<Details> {
     };
     let file = data.into_file();
     if verify_signature {
-        details.signature = Some(match details.certificate {
-            Ok(true) => crate::platform::signature::verify(path, &file),
-            Ok(false) => "not found (no embedded certificate table)".into(),
-            Err(_) => "not checked (unreadable certificate table)".into(),
-        });
+        details.signature = Some(crate::platform::signature::verify(
+            path,
+            &file,
+            details.certificate.ok(),
+        ));
     }
     let end = path.metadata().ok()?;
     (initial.len() == end.len() && initial.modified().ok() == end.modified().ok())

@@ -122,6 +122,14 @@ mod inspect {
     const ARM64: u16 = 0xaa64;
     const VERIFY: &[&str] = &["info", "--verify-signature"];
 
+    fn assert_no_catalog(text: &str) {
+        let catalog = field(text, "Catalog signature");
+        #[cfg(windows)]
+        assert_eq!(catalog, "not found (no matching local catalog)", "{text}");
+        #[cfg(not(windows))]
+        assert_eq!(catalog, "not checked (requires Windows)", "{text}");
+    }
+
     #[test]
     fn verification_distinguishes_missing_and_unreadable_tables() {
         let mut data = image(X64, false, 3);
@@ -130,7 +138,7 @@ mod inspect {
             field(&text, "Embedded signature"),
             "not found (no embedded certificate table)"
         );
-        assert_eq!(field(&text, "Catalog signature"), "not checked");
+        assert_no_catalog(&text);
 
         directory(&mut data, 4, 0x400, 16);
         let text = report_with_args("bad-table.exe", &data, VERIFY);
@@ -139,10 +147,19 @@ mod inspect {
             field(&text, "Embedded signature"),
             "not checked (unreadable certificate table)"
         );
+        let catalog = field(&text, "Catalog signature");
+        assert!(
+            catalog.starts_with("not checked (") || catalog.starts_with("not found ("),
+            "{text}"
+        );
 
         let text = report_with_args("unrecognized.exe", b"MZ", VERIFY);
         assert_eq!(
             field(&text, "Embedded signature"),
+            "not checked (no readable PE image)"
+        );
+        assert_eq!(
+            field(&text, "Catalog signature"),
             "not checked (no readable PE image)"
         );
     }
@@ -345,6 +362,7 @@ mod inspect {
         assert!(!text.contains('\x1b'), "{text:?}");
         assert_eq!(field(&text, "Certificate table"), "present (not verified)");
         assert!(!text.contains("Embedded signature"));
+        assert!(!text.contains("Catalog signature"));
 
         let text = report_with_args("fake-cert.exe", &data, VERIFY);
         assert_eq!(field(&text, "Certificate table"), "present");
@@ -356,7 +374,7 @@ mod inspect {
         );
         #[cfg(not(windows))]
         assert_eq!(status, "not checked (requires Windows)");
-        assert_eq!(field(&text, "Catalog signature"), "not checked");
+        assert_no_catalog(&text);
     }
 
     #[test]

@@ -79,8 +79,8 @@ impl Details {
             },
         );
         if let Some(status) = &self.signature {
-            field(out, "Embedded signature", status);
-            field(out, "Catalog signature", "not checked");
+            field(out, "Embedded signature", &status.embedded);
+            field(out, "Catalog signature", &status.catalog);
         }
         for (label, imports) in [
             ("Imports", &self.imports),

@@ -202,6 +202,7 @@ fn route(
             let mut report = facts.render(classify().label());
             if verify_signature {
                 report.push_str("Embedded signature: not checked (no readable PE image)\n");
+                report.push_str("Catalog signature: not checked (no readable PE image)\n");
             }
             log::out(&report);
             Ok(())
