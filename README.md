@@ -522,6 +522,10 @@ to promote the first occupied row to a fixed header.
 
 Redirected stdout exports UTF-8 CSV from the first worksheet by default. With
 `toss view`, use `--sheet` to select another worksheet or `--format json` for JSON.
+Both formats write rows directly from the parsed worksheet. Toss still holds
+the parsed ranges in memory, but skips building a second grid of values and
+formulas for export.
+
 Numeric-looking CSV fields remain strings. Toss displays cached formula results
 without recalculating them. If a formula cell looks blank, select it to see
 `No cached result` or `Cached empty string` in the status bar. Press Enter

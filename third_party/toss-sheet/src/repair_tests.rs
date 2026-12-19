@@ -114,6 +114,41 @@ fn export_escapes_headers_sheet_and_all_text() {
     assert_eq!(rows[0].get(1), Some("line\nbreak"));
     assert_eq!(rows[1].get(0), Some("back\\slash\nand\ttab"));
 }
+
+#[test]
+fn parsed_exports_match_materialized_exports() {
+    for (name, sheet_name) in [
+        ("basic.xlsx", "Data"),
+        ("basic.xlsx", "Quote\"Sheet"),
+        ("numeric-precision.xlsx", "Data"),
+        ("text-line-breaks.xlsx", "Data"),
+        ("date1904.xlsx", "Dates"),
+        ("offset.xlsx", "Offset"),
+        ("explicit-empty-formula-cache.xlsx", "Cached"),
+        ("style-only.xlsx", "Empty"),
+        ("encoding-utf16le.csv", "encoding-utf16le"),
+    ] {
+        for no_header in [false, true] {
+            let sheet = Workbook::open_with_options(fixture(name), no_header, None)
+                .unwrap()
+                .load_sheet_lazy(sheet_name)
+                .unwrap();
+            let mut parsed_csv = Vec::new();
+            let mut parsed_json = Vec::new();
+            crate::export::csv_parsed(&mut parsed_csv, &sheet).unwrap();
+            crate::export::json_parsed(&mut parsed_json, &sheet, sheet_name).unwrap();
+
+            let sheet = sheet.to_sheet_data();
+            let mut csv = Vec::new();
+            let mut json = Vec::new();
+            crate::export::csv(&mut csv, &sheet).unwrap();
+            crate::export::json(&mut json, &sheet, sheet_name).unwrap();
+            assert_eq!(parsed_csv, csv, "{name} (no_header={no_header})");
+            assert_eq!(parsed_json, json, "{name} (no_header={no_header})");
+        }
+    }
+}
+
 struct FailAfter(usize);
 impl Write for FailAfter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -130,10 +165,15 @@ impl Write for FailAfter {
 }
 #[test]
 fn serializers_propagate_short_write_and_flush_errors() {
-    let sheet = Workbook::open(fixture("basic.xlsx"))
+    let parsed = Workbook::open(fixture("basic.xlsx"))
         .unwrap()
-        .load_sheet("Data")
+        .load_sheet_lazy("Data")
         .unwrap();
+    for cap in [0, 5, usize::MAX] {
+        assert!(crate::export::csv_parsed(FailAfter(cap), &parsed).is_err());
+        assert!(crate::export::json_parsed(FailAfter(cap), &parsed, "Data").is_err());
+    }
+    let sheet = parsed.to_sheet_data();
     for cap in [0, 5, usize::MAX] {
         assert!(crate::export::csv(FailAfter(cap), &sheet).is_err());
         assert!(crate::export::json(FailAfter(cap), &sheet, "Data").is_err());

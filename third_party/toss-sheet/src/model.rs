@@ -92,11 +92,9 @@ impl LazySheetData {
         let mut values = Vec::with_capacity(end - start);
         let mut formulas = Vec::with_capacity(end - start);
         for row in start..end {
-            let absolute_row = self.origin.0 + (row + self.header_rows) as u32;
             let mut cells = Vec::with_capacity(self.width);
             let mut expressions = Vec::with_capacity(self.width);
-            for col in 0..self.width {
-                let pos = (absolute_row, self.origin.1 + col as u32);
+            for pos in self.row_positions(row) {
                 cells.push(
                     self.range
                         .get_value(pos)
@@ -126,6 +124,19 @@ impl LazySheetData {
             height: self.height,
             data_start: self.data_start,
         }
+    }
+
+    fn row_positions(&self, row: usize) -> impl ExactSizeIterator<Item = (u32, u32)> + Clone {
+        let absolute_row = self.origin.0 + (row + self.header_rows) as u32;
+        (0..self.width).map(move |col| (absolute_row, self.origin.1 + col as u32))
+    }
+
+    // Formula-only cells can extend the sheet beyond the cached value range.
+    pub(crate) fn raw_row(
+        &self,
+        row: usize,
+    ) -> impl ExactSizeIterator<Item = Option<&Data>> + Clone {
+        self.row_positions(row).map(|pos| self.range.get_value(pos))
     }
 }
 

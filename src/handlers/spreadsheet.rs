@@ -16,7 +16,7 @@ pub fn view_with_options(path: &Path, xlsx: bool, options: SheetOptions) -> Resu
     }
     #[cfg(feature = "spreadsheet")]
     {
-        use std::io::IsTerminal;
+        use std::io::{BufWriter, IsTerminal};
         use toss_sheet::{config::Config, workbook::Workbook};
         if xlsx && options.encoding.is_some() {
             return Err(TossError::invalid_arguments(
@@ -77,18 +77,21 @@ pub fn view_with_options(path: &Path, xlsx: bool, options: SheetOptions) -> Resu
             toss_sheet::tui::run_tui(workbook, &sheet, &Config::default(), true)
                 .map_err(|error| TossError::other(format!("spreadsheet viewer failed: {error:#}")))
         } else {
-            let data = workbook
-                .load_sheet(&sheet)
-                .map_err(|error| TossError::CorruptInput {
-                    path: path.to_path_buf(),
-                    context: format!("{error:#}"),
-                })?;
+            let data =
+                workbook
+                    .load_sheet_lazy(&sheet)
+                    .map_err(|error| TossError::CorruptInput {
+                        path: path.to_path_buf(),
+                        context: format!("{error:#}"),
+                    })?;
+            drop(workbook);
             let result = match options.format {
                 SheetFormat::Json => {
-                    toss_sheet::export::json(std::io::stdout().lock(), &data, &sheet)
+                    let stdout = BufWriter::with_capacity(64 * 1024, std::io::stdout().lock());
+                    toss_sheet::export::json_parsed(stdout, &data, &sheet)
                 }
                 SheetFormat::Auto | SheetFormat::Csv => {
-                    toss_sheet::export::csv(std::io::stdout().lock(), &data)
+                    toss_sheet::export::csv_parsed(std::io::stdout().lock(), &data)
                 }
             };
             result.map_err(|error| {

@@ -1,5 +1,20 @@
 # Toss 验收记录
 
+## 2026-12-19 表格逐行导出
+
+Windows 上以 `7c2dcc71` 为基线，两个版本均用 Rust 1.100.1 和 `cargo build --release --locked --offline --features spreadsheet` 构建。每组各预热一次，再交替运行五轮 `toss view 文件 --format csv`，取中位数。用 Windows 的 `PeakWorkingSetSize` 每 2 ms 采样进程峰值工作集，耗时包含启动、解析和管道输出。前三组各有 10 万行数据、12 列和一行表头。最后一组的表头有 10 列，之后 199,999 行各只有一个 `x`。
+
+| 输入 | 峰值工作集（MiB） | 导出 CSV 耗时（ms） |
+| --- | ---: | ---: |
+| UTF-8 CSV | 157.8 → 109.8 | 366 → 197 |
+| UTF-16LE CSV | 157.8 → 109.8 | 408 → 234 |
+| XLSX | 132.3 → 99.9 | 1032 → 1007 |
+| 缺列 CSV | 195.5 → 77.5 | 249 → 111 |
+
+相同四组用 `--format json` 复测，峰值分别减少约 48、48、32、118 MiB。四组大表的两种输出及两组小表的 CSV 输出均逐轮核对 SHA-256。另对 [47 个样本](third_party/toss-sheet/tests/fixtures) 组合默认重定向、CSV、JSON 和两种表头模式，282 组标准输出、标准错误和退出码均与基线一致，其中 96 组返回错误码 6。
+
+[库回归](third_party/toss-sheet/src/repair_tests.rs) 逐字节比较逐行导出与整表导出，覆盖坐标偏移、空表、缓存空字符串、换行、日期、数值精度和 UTF-16，另模拟短写和刷新失败。解析阶段仍保留工作表范围，以上数据仅适用于本机导出场景。交互首屏和滚动内存需单独测量。
+
 ## 2026-12-19 Excel 公式结果提示
 
 在 [表格终端测试](third_party/toss-sheet/src/tui.rs)中用 Ratatui TestBackend 渲染 80×24 画面。对 [缓存样本](third_party/toss-sheet/tests/fixtures/explicit-empty-formula-cache.xlsx) 分别使用整表加载和按行缓存。选中 B2 时状态栏和 Enter 详情应显示 `No cached result`，下移至 B3 时显示 `Cached empty string`，两个详情均保留公式。另用 basic.xlsx 验证 D2 仍显示结果 84，D3 普通空白格没有公式提示。

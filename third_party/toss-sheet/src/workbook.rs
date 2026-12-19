@@ -392,7 +392,7 @@ impl SheetData {
         }
     }
 
-    fn datatype_to_cellvalue(cell: &Data) -> CellValue {
+    pub(crate) fn datatype_to_cellvalue(cell: &Data) -> CellValue {
         match cell {
             Data::Empty => CellValue::Empty,
             Data::String(s) => CellValue::String(s.clone()),
