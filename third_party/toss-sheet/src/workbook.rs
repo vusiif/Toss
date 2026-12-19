@@ -164,9 +164,9 @@ impl Workbook {
         // A failed switch must leave the active sheet's display styles intact.
         let mut cell_colors = Default::default();
         let mut number_styles = Default::default();
-        let (range, formulas) = if let Some(sheets) = &mut self.sheets {
-            let (range, formulas) = match sheets {
-                Sheets::Xlsx(book) => crate::xlsx_stream::load_formatted(
+        let mut data = match &mut self.sheets {
+            Some(Sheets::Xlsx(book)) => {
+                let sheet = crate::xlsx_stream::load_formatted(
                     book,
                     name,
                     self.catalog.as_ref(),
@@ -174,44 +174,34 @@ impl Workbook {
                     self.number_catalog
                         .as_ref()
                         .map(|c| (c, &mut number_styles)),
-                )?,
-                other => {
-                    let range = other
-                        .worksheet_range(name)
-                        .with_context(|| format!("Sheet '{name}' not found"))?;
-                    let formulas = other.worksheet_formula(name).ok();
-                    (range, formulas)
-                }
-            };
-            (Arc::new(range), formulas)
-        } else {
-            if name != self.csv_name {
-                anyhow::bail!("Sheet not found");
+                )?;
+                crate::admission::check_dense_ranges(sheet.bounds(), None)?;
+                LazySheetData::from_xlsx(sheet, self.no_header)
             }
-            let data = self.csv.as_ref().expect("CSV backend invariant");
-            crate::admission::check_dense_ranges(data.bounds(), None)?;
-            return Ok(LazySheetData::from_csv(data.clone(), self.no_header));
+            Some(other) => {
+                let range = other
+                    .worksheet_range(name)
+                    .with_context(|| format!("Sheet '{name}' not found"))?;
+                let formulas = other.worksheet_formula(name).ok();
+                crate::admission::check_dense_ranges(
+                    range.start().zip(range.end()),
+                    formulas.as_ref().and_then(|f| f.start().zip(f.end())),
+                )?;
+                LazySheetData::with_options(range, formulas, self.no_header)
+            }
+            None => {
+                if name != self.csv_name {
+                    anyhow::bail!("Sheet not found");
+                }
+                let data = self.csv.as_ref().expect("CSV backend invariant");
+                crate::admission::check_dense_ranges(data.bounds(), None)?;
+                return Ok(LazySheetData::from_csv(data.clone(), self.no_header));
+            }
         };
-        crate::admission::check_dense_ranges(
-            range.start().zip(range.end()),
-            formulas.as_ref().and_then(|f| f.start().zip(f.end())),
-        )?;
         self.cell_colors = cell_colors;
         self.number_styles = number_styles;
-        let mut data = LazySheetData::with_shared(range.clone(), formulas, self.no_header);
-        if !self.no_header
-            && self.number_catalog.is_some()
-            && let Some(row) = data.data_start.0.checked_sub(1)
-        {
-            for (col, header) in data.headers.iter_mut().enumerate() {
-                if let Some(value) = range.get_value((row, data.data_start.1 + col as u32)) {
-                    *header = self.display_value(
-                        row as usize,
-                        data.data_start.1 as usize + col,
-                        &SheetData::datatype_to_cellvalue(value),
-                    );
-                }
-            }
+        if self.number_catalog.is_some() {
+            data.format_headers(self);
         }
         Ok(data)
     }

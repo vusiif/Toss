@@ -1,11 +1,13 @@
 //! Toss-owned range mapping. Upstream calamine remains the format parser.
 use super::{CellValue, SheetData};
 use crate::csv_input::CsvData;
+use crate::xlsx_stream::XlsxSheet;
 use calamine::{Data, Range};
 use std::sync::Arc;
 
 enum Values {
     Excel(Arc<Range<Data>>),
+    Xlsx(Box<XlsxSheet>),
     Csv(Arc<CsvData>),
 }
 
@@ -19,20 +21,21 @@ impl Values {
     fn bounds(&self) -> Option<((u32, u32), (u32, u32))> {
         match self {
             Self::Excel(range) => range.start().zip(range.end()),
+            Self::Xlsx(sheet) => sheet.bounds(),
             Self::Csv(data) => data.bounds(),
         }
     }
 
     fn get(&self, pos: (u32, u32)) -> Option<RawCell<'_>> {
-        match self {
-            Self::Csv(data) => data.get(pos.0 as usize, pos.1 as usize).map(RawCell::Text),
-            Self::Excel(range) => match range.get_value(pos)? {
-                Data::Empty => None,
-                Data::String(s) | Data::DateTimeIso(s) | Data::DurationIso(s) => {
-                    Some(RawCell::Text(s))
-                }
-                other => Some(RawCell::Typed(other)),
-            },
+        let value = match self {
+            Self::Csv(data) => return data.get(pos.0 as usize, pos.1 as usize).map(RawCell::Text),
+            Self::Excel(range) => range.get_value(pos)?,
+            Self::Xlsx(sheet) => sheet.value(pos)?,
+        };
+        match value {
+            Data::Empty => None,
+            Data::String(s) | Data::DateTimeIso(s) | Data::DurationIso(s) => Some(RawCell::Text(s)),
+            other => Some(RawCell::Typed(other)),
         }
     }
 }
@@ -68,6 +71,27 @@ impl LazySheetData {
         no_header: bool,
     ) -> Self {
         Self::from_values(Values::Excel(range), formulas, no_header)
+    }
+
+    pub(super) fn from_xlsx(sheet: XlsxSheet, no_header: bool) -> Self {
+        Self::from_values(Values::Xlsx(Box::new(sheet)), None, no_header)
+    }
+
+    pub(super) fn format_headers(&mut self, workbook: &super::Workbook) {
+        if self.header_rows == 0 {
+            return;
+        }
+        let (row, start) = self.origin;
+        for (col, header) in self.headers.iter_mut().enumerate() {
+            let pos = (row, start + col as u32);
+            if let Some(RawCell::Typed(value)) = self.values.get(pos) {
+                *header = workbook.display_value(
+                    row as usize,
+                    pos.1 as usize,
+                    &SheetData::datatype_to_cellvalue(value),
+                );
+            }
+        }
     }
 
     pub(super) fn from_csv(data: Arc<CsvData>, no_header: bool) -> Self {
@@ -182,6 +206,9 @@ impl LazySheetData {
     }
 
     fn formula_at(&self, pos: (u32, u32)) -> Option<&str> {
+        if let Values::Xlsx(sheet) = &self.values {
+            return sheet.formula(pos);
+        }
         self.formulas
             .as_ref()?
             .get_value(pos)

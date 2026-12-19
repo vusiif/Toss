@@ -1,10 +1,20 @@
-//! Bound cell collection before dense Range construction using calamine's
-//! public stream API, without an extra worksheet XML parser.
+//! Collect bounded XLSX rows from the public calamine cell stream.
 use anyhow::{Context, Result, bail};
-use calamine::{Cell, Data, DataRef, Range, Xlsx};
+use calamine::{Data, DataRef, Xlsx};
+use std::collections::{HashMap, hash_map::Entry};
 use std::io::{Read, Seek};
+use std::sync::Arc;
+
+mod rows;
+pub(crate) use rows::XlsxSheet;
+use rows::{Builder, Value};
+
 const MAX_CELLS: usize = 4_000_000;
 const MAX_TEXT: usize = 1024 * 1024;
+// For short, mostly distinct labels the index can cost more than the text.
+// Limit that overhead while still sharing long strings on large sheets.
+const SHORT_TEXT_CACHE: usize = 4096;
+const LONG_TEXT_BYTES: usize = 64;
 
 /// Prepare display styles on demand without building a second data range.
 pub fn collect_styles<R: Read + Seek>(
@@ -61,21 +71,23 @@ type NumberStyles<'a> = (
     &'a crate::number_format::Catalog,
     &'a mut crate::number_format::StyleIndices,
 );
-pub fn load_formatted<R: Read + Seek>(
+pub(crate) fn load_formatted<R: Read + Seek>(
     book: &mut Xlsx<R>,
     name: &str,
     catalog: Option<&crate::colors::Catalog>,
     colors: &mut std::collections::HashMap<(u32, u32), usize>,
     mut numeric: Option<NumberStyles<'_>>,
-) -> Result<(Range<Data>, Option<Range<String>>)> {
+) -> Result<XlsxSheet> {
     let mut span = Span::default();
-    let mut values = Vec::new();
-    let mut ordered = true;
-    let mut last = None;
+    let mut values = Builder::new();
     {
         let mut reader = book
             .worksheet_cells_reader(name)
             .with_context(|| format!("cannot read worksheet {name}"))?;
+        // Calamine borrows shared strings from the immutable workbook table.
+        // Use slice identity during this pass so repeated long fields take
+        // constant time. Only owned data survives the reader.
+        let mut shared = HashMap::<*const str, Arc<Data>>::new();
         let mut visited = 0;
         while let Some((cell, style_index)) = reader
             .next_cell_with_style_id()
@@ -112,21 +124,26 @@ pub fn load_formatted<R: Read + Seek>(
             }
             let pos = cell.get_position();
             span.add(pos)?;
-            if last.is_some_and(|p| p > pos) {
-                ordered = false;
-            }
-            last = Some(pos);
-            values.push(Cell::new(pos, Data::from(value.clone())));
+            let value = match value {
+                DataRef::SharedString(text) => {
+                    let cache = text.len() >= LONG_TEXT_BYTES || shared.len() < SHORT_TEXT_CACHE;
+                    match shared.entry(std::ptr::from_ref(*text)) {
+                        Entry::Occupied(entry) => Value::Shared(Arc::clone(entry.get())),
+                        Entry::Vacant(entry) if cache => {
+                            let value = Arc::new(Data::String((*text).to_owned()));
+                            entry.insert(Arc::clone(&value));
+                            Value::Shared(value)
+                        }
+                        Entry::Vacant(_) => Value::Owned(Data::String((*text).to_owned())),
+                    }
+                }
+                other => Value::Owned(Data::from(other.clone())),
+            };
+            values.push(pos, value);
         }
     }
-    if !ordered {
-        values.sort_unstable_by_key(Cell::get_position);
-    }
-    let values = Range::from_sparse(values)
-        .context("worksheet occupied rectangle exceeds 4 million cell budget")?;
-    let mut formulas = Vec::new();
-    let mut ordered = true;
-    let mut last = None;
+    let values = values.finish();
+    let mut formulas = Builder::new();
     {
         let mut reader = book
             .worksheet_cells_reader(name)
@@ -149,19 +166,14 @@ pub fn load_formatted<R: Read + Seek>(
             }
             let pos = cell.get_position();
             span.add(pos)?;
-            if last.is_some_and(|p| p > pos) {
-                ordered = false;
-            }
-            last = Some(pos);
-            formulas.push(cell);
+            formulas.push(pos, Box::<str>::from(value.as_str()));
         }
     }
-    if !ordered {
-        formulas.sort_unstable_by_key(Cell::get_position);
-    }
-    let formulas = Range::from_sparse(formulas)
-        .context("worksheet occupied rectangle exceeds 4 million cell budget")?;
-    Ok((values, Some(formulas)))
+    Ok(XlsxSheet {
+        bounds: span.start.map(|low| (low, span.end)),
+        values,
+        formulas: formulas.finish(),
+    })
 }
 
 #[cfg(test)]
@@ -169,7 +181,53 @@ mod tests {
     use super::*;
     use std::path::Path;
     #[test]
-    fn span_checks_precede_dense_allocation_and_include_formulas() {
+    fn shared_text_survives_the_reader_and_formula_only_edges_extend_bounds() {
+        use calamine::Reader;
+        use std::io::{Cursor, Write};
+
+        let payload = "note".repeat(1024);
+        let strings = format!("<sst><si><t>{payload}</t></si></sst>");
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (path, xml) in [
+            (
+                "_rels/.rels",
+                r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/workbook.xml",
+                r#"<workbook xmlns:r="urn:test"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            ("xl/sharedStrings.xml", &strings),
+            (
+                "xl/worksheets/sheet1.xml",
+                r#"<worksheet><sheetData>
+                <row r="5"><c r="D5" t="s"><v>0</v></c><c r="G5" t="s"><v>0</v></c></row>
+                <row r="400"><c r="FAN400"><f>1+2</f></c></row>
+            </sheetData></worksheet>"#,
+            ),
+        ] {
+            zip.start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(xml.as_bytes()).unwrap();
+        }
+        let mut book = Xlsx::new(zip.finish().unwrap()).unwrap();
+        let sheet = load_formatted(&mut book, "Data", None, &mut HashMap::new(), None).unwrap();
+        drop(book);
+        assert_eq!(sheet.bounds(), Some(((4, 3), (399, 4095))));
+        let left = sheet.value((4, 3)).unwrap();
+        assert_eq!(left, &Data::String(payload));
+        assert!(std::ptr::eq(left, sheet.value((4, 6)).unwrap()));
+        assert!(sheet.value((4, 4)).is_none());
+        assert!(sheet.value((399, 4095)).is_none());
+        assert_eq!(sheet.formula((399, 4095)), Some("1+2"));
+    }
+
+    #[test]
+    fn span_checks_cover_values_and_formulas() {
         let mut span = Span::default();
         span.add((0, 0)).unwrap();
         assert!(span.add((400000, 9)).is_err());
@@ -185,7 +243,7 @@ mod tests {
             let error = workbook
                 .load_sheet_lazy("Data")
                 .err()
-                .expect("must stop before dense range construction");
+                .expect("must reject invalid worksheet data");
             assert!(
                 error.to_string().contains(if file.contains("long-cell") {
                     "text exceeds"
@@ -197,7 +255,7 @@ mod tests {
         }
     }
     #[test]
-    fn out_of_order_cells_are_sorted_before_range_construction() {
+    fn out_of_order_cells_keep_their_coordinates() {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stream-unordered.xlsx");
         let mut book = crate::workbook::Workbook::open(p).unwrap();
         let data = book.load_sheet("Data").unwrap();

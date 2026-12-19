@@ -524,8 +524,12 @@ Redirected stdout exports UTF-8 CSV from the first worksheet by default. With
 `toss view`, use `--sheet` to select another worksheet or `--format json` for JSON.
 Both formats write rows directly from the parsed worksheet. The interactive
 viewer samples up to 100 data rows for column widths and draws the visible
-cells. Toss keeps parsed data in memory. Excel worksheets use rectangular
-ranges. CSV and TSV store each record's text with an index of its fields.
+cells. Toss keeps parsed data in memory. For XLSX and XLSM, it stores values
+and formulas separately and indexes consecutive cells together. Gaps still
+count toward the worksheet's rectangular cell limit, including cells with
+a formula but no cached result.
+
+CSV and TSV store each record's text with an index of its fields.
 Short records use no storage for missing fields, but the cell limit still
 counts every row at the width of the widest record.
 
