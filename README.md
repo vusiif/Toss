@@ -464,6 +464,41 @@ format and first-use checks. When reporting a bug, include the Toss version,
 operating system, command or action, observed behaviour and a shareable minimal
 sample. Avoid posting private documents.
 
+### Standalone terminal reader (development example)
+
+Build or run the log reader from a checkout with a real terminal attached.
+It has its own executable and leaves Toss's file dispatch unchanged.
+
+```text
+cargo run --locked --release --example text_reader -- server.log
+cargo run --locked --release --example text_reader -- --gb18030 legacy.log
+```
+
+The reader opens one regular file read-only. A byte order mark selects UTF-8
+or UTF-16 LE/BE. Without one it uses UTF-8 unless you specify GB18030.
+Decoding is strict. The viewer treats LF and CRLF as line endings, expands
+tabs to four-column stops and displays control characters as inert text.
+It starts reading before the line index is complete.
+
+| Key | Action |
+| --- | --- |
+| Up / Down, Page Up / Page Down | Scroll by line or page |
+| Home / End | Return to the start or request the last page |
+| Left / Right, Shift + Left / Right | Scroll by eight columns or one screen width |
+| `g` or `c`, number, Enter | Jump to a line or display column, starting at 1 |
+| `/`, text, Enter | Start a case-sensitive literal search |
+| `n` / `N` | Cycle through matching lines, moving the first match into view |
+| `p` | Pause or resume indexing and search |
+| Esc | Close the prompt, clear search or stop indexing until resumed |
+| `r` | Reopen the file from the start |
+| `q` or Ctrl+C | Quit outside a prompt, or use Ctrl+C at any time |
+
+Search counts matching lines and retains the first 4096 for navigation.
+When the file size or modification time changes, the reader suspends scans
+and prompts for a reload. It does not follow a growing log automatically.
+Rewrites preserving both attributes can go undetected. A jump within a very
+long line may need to decode the line again from the beginning.
+
 ## Dependencies and provenance
 
 Toss uses libarchive/zlib/liblzma for archives, Windows imaging and Media

@@ -1,6 +1,7 @@
-//! Test-only experiment for large logs. No file associations or CLI changes.
+//! Shared by the standalone reader and the large-log measurement harness.
 use encoding_rs::{DecoderResult, Encoding, UTF_16BE, UTF_16LE};
 use std::io::{self, Read, Seek, SeekFrom};
+use unicode_width::UnicodeWidthChar;
 
 pub const BLOCK: usize = 64 * 1024;
 const PREVIEW_BYTES: usize = 16 * 1024;
@@ -30,28 +31,40 @@ impl<R: Read + Seek> Log<R> {
         })
     }
 
-    /// A callback can yield after any block. The decoder retains incomplete
-    /// sequences, including a surrogate pair split between two reads.
+    pub fn source(&self) -> &R {
+        &self.input
+    }
+
+    pub fn encoding(&self) -> &'static Encoding {
+        self.encoding
+    }
+
+    pub fn size(&self) -> u64 {
+        self.end
+    }
+
     pub fn decode(&mut self, visit: impl FnMut(&str) -> bool) -> io::Result<()> {
         self.decode_from(self.start, visit)
     }
 
     fn decode_from(&mut self, offset: u64, mut visit: impl FnMut(&str) -> bool) -> io::Result<()> {
-        let mut decoder = self.encoding.new_decoder_without_bom_handling();
-        let mut output = String::with_capacity(BLOCK * 3 + 16);
-        self.blocks(offset, |_, bytes, last| {
-            output.clear();
-            let (result, used) =
-                decoder.decode_to_string_without_replacement(bytes, &mut output, last);
-            match result {
-                DecoderResult::InputEmpty if used == bytes.len() => Ok(visit(&output)),
-                DecoderResult::Malformed(..) => Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid log encoding",
-                )),
-                _ => Err(io::Error::other("insufficient decoder buffer")),
+        let mut stream = self.stream_at(offset);
+        let mut buffer = vec![0; BLOCK];
+        while !stream.done() {
+            if !visit(stream.step(self, &mut buffer)?) {
+                break;
             }
-        })
+        }
+        Ok(())
+    }
+
+    pub fn stream_at(&self, offset: u64) -> Stream {
+        Stream {
+            decoder: self.encoding.new_decoder_without_bom_handling(),
+            offset: offset.max(self.start),
+            end: self.end,
+            output: String::with_capacity(BLOCK * 3 + 16),
+        }
     }
 
     pub fn preview(&mut self) -> io::Result<String> {
@@ -90,6 +103,15 @@ impl<R: Read + Seek> Log<R> {
     /// Only LF (including CRLF) starts a new line. Offsets are source bytes.
     /// In well-formed UTF-8 and GB18030, LF cannot occur inside a character.
     pub fn index(&mut self, stride: u64) -> io::Result<Index> {
+        let mut index = self.begin_index(stride);
+        let mut buffer = vec![0; BLOCK];
+        while !index.done() {
+            self.index_step(&mut index, &mut buffer)?;
+        }
+        Ok(index)
+    }
+
+    pub fn begin_index(&self, stride: u64) -> Index {
         assert_ne!(stride, 0);
         let mut index = Index {
             stride,
@@ -97,63 +119,60 @@ impl<R: Read + Seek> Log<R> {
             offsets: Vec::new(),
             far: Vec::new(),
             next_byte: 0,
+            offset: self.start,
+            end: self.end,
         };
-        let end = self.end;
-        let encoding = self.encoding;
-        if self.start < end {
+        if self.start < self.end {
             index.record(self.start);
         }
-        self.blocks(self.start, |offset, bytes, _| {
-            let mut newline = |next: usize| {
-                let pos = offset + next as u64;
-                if pos < end {
-                    index.record(pos);
-                }
-            };
-            if encoding == UTF_16LE || encoding == UTF_16BE {
-                let lf = if encoding == UTF_16LE {
-                    [10, 0]
-                } else {
-                    [0, 10]
-                };
-                let (units, incomplete) = bytes.as_chunks::<2>();
-                if !incomplete.is_empty() {
-                    return Err(io::Error::from(io::ErrorKind::InvalidData));
-                }
-                for (i, &unit) in units.iter().enumerate() {
-                    if unit == lf {
-                        newline(2 * (i + 1));
-                    }
-                }
-            } else {
-                for (i, &byte) in bytes.iter().enumerate() {
-                    if byte == b'\n' {
-                        newline(i + 1);
-                    }
-                }
-            }
-            Ok(true)
-        })?;
-        Ok(index)
+        index
     }
 
-    fn blocks(
-        &mut self,
-        mut offset: u64,
-        mut visit: impl FnMut(u64, &[u8], bool) -> io::Result<bool>,
-    ) -> io::Result<()> {
-        self.input.seek(SeekFrom::Start(offset))?;
-        let mut buffer = vec![0; BLOCK];
-        while offset < self.end {
-            let size = (self.end - offset).min(BLOCK as u64) as usize;
-            self.input.read_exact(&mut buffer[..size])?;
-            let next = offset + size as u64;
-            if !visit(offset, &buffer[..size], next == self.end)? {
-                break;
+    pub fn index_step(&mut self, index: &mut Index, buffer: &mut [u8]) -> io::Result<()> {
+        let end = self.end;
+        let encoding = self.encoding;
+        let offset = index.offset;
+        let bytes = self.block(offset, buffer)?;
+        let mut newline = |next: usize| {
+            let pos = offset + next as u64;
+            if pos < end {
+                index.record(pos);
             }
-            offset = next;
+        };
+        if encoding == UTF_16LE || encoding == UTF_16BE {
+            let lf = if encoding == UTF_16LE {
+                [10, 0]
+            } else {
+                [0, 10]
+            };
+            let (units, incomplete) = bytes.as_chunks::<2>();
+            if !incomplete.is_empty() {
+                return Err(io::Error::from(io::ErrorKind::InvalidData));
+            }
+            for (i, &unit) in units.iter().enumerate() {
+                if unit == lf {
+                    newline(2 * (i + 1));
+                }
+            }
+        } else {
+            for (i, &byte) in bytes.iter().enumerate() {
+                if byte == b'\n' {
+                    newline(i + 1);
+                }
+            }
         }
+        index.offset += bytes.len() as u64;
         Ok(())
+    }
+
+    // Index, search and viewport share a file handle. Each task keeps its
+    // own logical position so they can take turns without reopening a path.
+    fn block<'a>(&mut self, offset: u64, buffer: &'a mut [u8]) -> io::Result<&'a [u8]> {
+        assert_eq!(buffer.len(), BLOCK);
+        let size = (self.end - offset).min(BLOCK as u64) as usize;
+        self.input.seek(SeekFrom::Start(offset))?;
+        self.input.read_exact(&mut buffer[..size])?;
+        Ok(&buffer[..size])
     }
 
     pub fn whole_preview(&mut self) -> io::Result<String> {
@@ -170,7 +189,45 @@ impl<R: Read + Seek> Log<R> {
     }
 }
 
+/// A sequential decoder retains incomplete code points across task switches.
+pub struct Stream {
+    decoder: encoding_rs::Decoder,
+    offset: u64,
+    end: u64,
+    output: String,
+}
+
+impl Stream {
+    pub fn done(&self) -> bool {
+        self.offset == self.end
+    }
+
+    pub fn step<R: Read + Seek>(
+        &mut self,
+        log: &mut Log<R>,
+        buffer: &mut [u8],
+    ) -> io::Result<&str> {
+        let bytes = log.block(self.offset, buffer)?;
+        self.offset += bytes.len() as u64;
+        self.output.clear();
+        let last = self.done();
+        let (result, used) =
+            self.decoder
+                .decode_to_string_without_replacement(bytes, &mut self.output, last);
+        match result {
+            DecoderResult::InputEmpty if used == bytes.len() => Ok(&self.output),
+            DecoderResult::Malformed(..) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid text encoding",
+            )),
+            _ => Err(io::Error::other("insufficient decoder buffer")),
+        }
+    }
+}
+
 pub struct Index {
+    pub offset: u64,
+    end: u64,
     stride: u64,
     pub lines: u64,
     pub offsets: Vec<u64>,
@@ -180,6 +237,10 @@ pub struct Index {
 }
 
 impl Index {
+    pub fn done(&self) -> bool {
+        self.offset == self.end
+    }
+
     fn record(&mut self, offset: u64) {
         // A single very long line must not force each subsequent jump
         // to decode that entire line again. Always resume at a line start.
@@ -211,42 +272,80 @@ impl Index {
     }
 }
 
+pub fn printable(ch: char) -> char {
+    match ch {
+        '\u{061c}'
+        | '\u{200e}'
+        | '\u{200f}'
+        | '\u{2028}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}' => '�',
+        c if c.is_control() => '�',
+        c => c,
+    }
+}
+
+pub fn width(ch: char, column: usize) -> usize {
+    if ch == '\r' {
+        0
+    } else if ch == '\t' {
+        4 - column % 4
+    } else {
+        printable(ch).width().unwrap_or(0)
+    }
+}
+
+fn display_end(text: &str, start: usize) -> usize {
+    if text.is_ascii() && !text.contains(['\t', '\r']) {
+        return start.saturating_add(text.len());
+    }
+    text.chars()
+        .fold(start, |col, ch| col.saturating_add(width(ch, col)))
+}
+
 /// One hit per matching line. Keep scanning after the result list fills
 /// to measure the cost of a complete scan independently of the hit rate.
-pub struct Search<'a> {
-    query: &'a str,
+pub struct Search {
+    pub query: String,
     line: u64,
     matched: bool,
     pending: String,
     pub count: u64,
     pub results: Vec<u64>,
+    pub columns: Vec<usize>,
+    column: usize,
 }
 
-impl<'a> Search<'a> {
-    pub fn new(query: &'a str) -> Self {
+impl Search {
+    pub fn new(query: &str) -> Self {
         assert!(!query.is_empty() && !query.contains('\n') && query.len() <= 4096);
         Self {
-            query,
+            query: query.to_owned(),
             line: 1,
             matched: false,
             pending: String::new(),
             count: 0,
             results: Vec::new(),
+            columns: Vec::new(),
+            column: 0,
         }
     }
 
     pub fn feed(&mut self, text: &str) {
         self.pending.push_str(text);
         for part in self.pending.split_inclusive('\n') {
-            if !self.matched && part.contains(self.query) {
+            if !self.matched
+                && let Some(pos) = part.find(&self.query)
+            {
                 self.count += 1;
                 self.matched = true;
                 if self.results.len() < MAX_RESULTS {
                     self.results.push(self.line);
+                    self.columns.push(display_end(&part[..pos], self.column));
                 }
             }
             if part.ends_with('\n') {
                 self.line += 1;
+                self.column = 0;
                 self.matched = false;
             }
         }
@@ -258,6 +357,9 @@ impl<'a> Search<'a> {
             let start = suffix.len().saturating_sub(self.query.len() - 1);
             suffix.len() - suffix.ceil_char_boundary(start)
         };
+        if !self.matched {
+            self.column = display_end(&suffix[..suffix.len() - keep], self.column);
+        }
         self.pending.drain(..self.pending.len() - keep);
     }
 }

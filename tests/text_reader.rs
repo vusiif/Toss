@@ -1,6 +1,6 @@
 //! Large log reader feasibility checks, separate from the shipping binary.
-#[path = "text_reader/scan.rs"]
-mod scan;
+#[path = "../examples/text_reader/scan.rs"]
+pub mod scan;
 
 use encoding_rs::{GB18030, UTF_8};
 use scan::{BLOCK, Log, Search};
@@ -205,7 +205,10 @@ fn measure_log() {
                 true
             })
             .unwrap();
-            (search.count, search.results.capacity() * 8)
+            (
+                search.count,
+                search.results.capacity() * 8 + search.columns.capacity() * size_of::<usize>(),
+            )
         }
         _ => panic!("unknown phase"),
     };
