@@ -11,8 +11,7 @@ use object::LittleEndian as LE;
 use object::pe::*;
 use object::read::ReadRef;
 use object::read::pe::{DataDirectories, ImageNtHeaders, ImageOptionalHeader, SectionTable};
-use std::fs::OpenOptions;
-use std::io::Read;
+use std::fs::File;
 use std::path::Path;
 
 use reader::Reader;
@@ -44,31 +43,17 @@ struct Image<'a> {
     directories: DataDirectories<'a>,
 }
 
-pub(crate) fn inspect(path: &Path, verify_signature: bool) -> Option<Details> {
-    // Skip special files before opening (a pipe could block), and check
-    // the actual handle as well. Avoid allocating a page for non-MZ inputs.
-    if !path.is_file() {
-        return None;
-    }
-    let mut options = OpenOptions::new();
-    #[cfg(windows)]
-    if verify_signature {
-        use std::os::windows::fs::OpenOptionsExt;
-        // Deny concurrent writes and replacement throughout both reads.
-        options.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
-    }
-    let mut file = options.read(true).open(path).ok()?;
-    let initial = file.metadata().ok()?;
-    if !initial.is_file() || initial.len() < size_of::<ImageDosHeader>() as u64 {
-        return None;
-    }
-    let mut magic = [0; 2];
-    file.read_exact(&mut magic).ok()?;
-    if &magic != b"MZ" {
+pub(super) fn inspect(
+    path: &Path,
+    file: File,
+    length: u64,
+    verify_signature: bool,
+) -> Option<Details> {
+    if length < size_of::<ImageDosHeader>() as u64 {
         return None;
     }
 
-    let data = Reader::new(file, initial.len());
+    let data = Reader::new(file, length);
     let offset = u64::from(ImageDosHeader::parse(&data).ok()?.nt_headers_offset());
     if offset < size_of::<ImageDosHeader>() as u64 {
         return None;
@@ -86,9 +71,7 @@ pub(crate) fn inspect(path: &Path, verify_signature: bool) -> Option<Details> {
             details.certificate.ok(),
         ));
     }
-    let end = path.metadata().ok()?;
-    (initial.len() == end.len() && initial.modified().ok() == end.modified().ok())
-        .then_some(details)
+    Some(details)
 }
 
 fn headers<Pe: ImageNtHeaders>(data: &Reader, mut offset: u64) -> Option<Details> {

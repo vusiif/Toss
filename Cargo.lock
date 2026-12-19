@@ -3756,7 +3756,10 @@ name = "toss"
 version = "0.1.2"
 dependencies = [
  "cfb 0.10.0",
+ "cfb 0.16.0",
+ "codepage",
  "doxx",
+ "encoding_rs",
  "flate2",
  "hayro",
  "image",

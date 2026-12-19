@@ -192,10 +192,9 @@ fn route(
             let facts = info::gather(input.path());
             #[cfg(feature = "inspect")]
             if let Input::File(path) = input
-                && let Some(details) = crate::backend::pe::inspect(path, verify_signature)
+                && let Some(report) =
+                    crate::backend::inspect::report(path, &facts, verify_signature)
             {
-                let mut report = facts.render("Windows PE");
-                details.append_to(&mut report);
                 log::out(&report);
                 return Ok(());
             }

@@ -102,6 +102,7 @@ unknown verbs as paths and may automatically extract the following archive.
 .\toss.exe info unknown.bin
 .\toss.exe info .\program.exe .\library.dll
 .\toss.exe info --verify-signature .\program.exe
+.\toss.exe info .\package.msi
 .\toss.exe hash file.iso
 .\toss.exe --help
 ```
@@ -118,7 +119,7 @@ delay-loaded libraries separately (up to 128 names per table). Toss reads
 the names from the file without loading libraries or resolving dependencies.
 Libraries loaded dynamically at runtime may be absent from both lists.
 
-Plain `info` reads metadata on demand with a 2 MiB data cache limit. Its
+For PE files, plain `info` reads metadata on demand with a 2 MiB data cache limit. Its
 `Certificate table` field describes the embedded directory only. A table
 marked `present (not verified)` may contain unusable data. Invalid optional
 directories or inspection limits can leave individual fields unavailable.
@@ -153,6 +154,21 @@ access.
 
 The exit status describes whether Toss produced the report. A failed signature
 check can appear in a successful report. Do not use exit code 0 as a trust check.
+
+On Windows and Linux, `info` with `inspect` also recognises Windows Installer
+packages by content. It reads the MSI Property table for the product name,
+version, manufacturer, language ID, product code and upgrade code. The
+optional summary adds the platform and language template (such as `x64;1033`)
+and the package code. These values come from the package. They do not establish
+publisher identity or describe the installed state of this computer.
+
+Toss reads the compound file directly. It does not run the installer, apply
+transforms or unpack cabinets. `--verify-signature` only verifies PE images.
+Automatic mode is unchanged. The MSI reader accepts files up to 512 MiB,
+limits compound file reads to 16 MiB and checks at most 4,096 property rows.
+Unrecognised databases, unreadable required streams and packages outside these
+limits fall back to the basic report. Missing or invalid summary fields are
+omitted independently.
 
 Use `list` to inspect archive headers without creating files. Each archive
 heading is followed by tab-separated rows with a type (`file`, `dir`

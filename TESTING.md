@@ -1,5 +1,18 @@
 # Toss 验收记录
 
+## 2026-12-19 MSI 元数据检查
+
+基线为 `2e5f4d45` 加本地 MSI 改动，Rust 1.100.1。Windows 全功能 437 项通过、6 项忽略，最小构建 157 项通过、3 项忽略。Windows 定向 154 项、WSL Ubuntu 26.04 定向 147 项通过。根包格式、Windows 全功能全目标和 WSL 定向严格 Clippy 通过。
+
+```powershell
+cargo test --locked --offline --features inspect --bin toss --test info --test pe_info --test msi_info
+cargo test --locked --offline --no-default-features --features portable,inspect --bin toss --test info --test pe_info --test msi_info
+```
+
+- 从本机 Package Cache 和 Windows Installer 缓存按大小各取 30 个 MSI，范围 49,152 至 258,998,272 字节。独立对照程序用 [MsiOpenDatabaseW](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msiopendatabasew) 以只读方式打开，查询 Property 表中的 ProductName、ProductVersion、Manufacturer、ProductLanguage、ProductCode、UpgradeCode，并用摘要属性 7、9 核对 Template 和 Package code。Windows 和 WSL 的 Toss 各有 480 个字段一致。样本来自同一台开发机，不能代表所有厂商的安装包。
+- 临时副本改为带中文和空格的 .bin 文件名后仍按内容识别。加 `--verify-signature` 保留元数据并提示仅支持 PE，检查前后副本字节和所在目录内容不变。将副本扩至 512 MiB 加 1 字节，或单独破坏目录位置、扇区大小和 MiniFAT 数量，均回退到基础报告。
+- [合成 CLI 夹具](tests/msi_info.rs)覆盖 CFB v3/v4、两字节与三字节字符串索引、Windows-1252、UTF-8、控制符、属性白名单、损坏摘要、无效索引、重复键和预算限制。补丁、合并模块、补丁创建数据库和其他复合文件使用不同的类标识或表名模拟。测试不包含安装、修复、转换应用和 MSI 签名验证。
+
 ## 2026-12-19 Windows PE 系统目录签名
 
 基线为 `4706ca18` 加本地 Catalog 改动，Rust 1.100.1。Windows 全功能测试 431 项通过、6 项忽略，最小构建 156 项通过、3 项忽略。下列定向测试在 Windows 通过 148 项，WSL Ubuntu 26.04 改用 `--no-default-features --features portable,inspect` 通过 141 项。根包格式检查、Windows 全功能全目标和 WSL 定向严格 Clippy 通过。

@@ -168,6 +168,14 @@ consumers or upgrading the parser.
 Toss also uses parts of the terminal and document stack through its EPUB,
 spreadsheet, and portable image features.
 
+### MSI inspection
+
+The `inspect` feature reads MSI compound files with `cfb` 0.16.0 (MIT)
+and decodes property strings with `codepage` 0.1.3 (Apache-2.0 OR MIT) and
+`encoding_rs` 0.8.35 ((Apache-2.0 OR MIT) AND BSD-3-Clause). These versions
+are shared with the spreadsheet dependency tree. The legacy Word reader
+continues to use its existing `cfb` version.
+
 ### Spreadsheet and PDF components
 
 - The `spreadsheet` feature links the internal GPL-3.0-or-later

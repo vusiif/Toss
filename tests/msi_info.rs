@@ -1,0 +1,202 @@
+//! Synthetic compound files only. No installer, package cache or Windows SDK needed.
+use std::{fs, mem::DropGuard, process::Command};
+
+fn report(name: &str, data: &[u8], args: &[&str]) -> String {
+    let dir = std::env::temp_dir().join(format!("toss-msi-{}-{name}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join(name);
+    let _cleanup = DropGuard::new(&path, |p| {
+        let _ = fs::remove_file(p);
+        let _ = fs::remove_dir(&dir);
+    });
+    fs::write(&path, data).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_toss"))
+        .current_dir(&dir)
+        .args(args)
+        .arg(name)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success() && result.stderr.is_empty(),
+        "{result:?}"
+    );
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    assert_eq!(fs::read(&path).unwrap(), data);
+    String::from_utf8(result.stdout).unwrap()
+}
+
+#[test]
+fn a_suffix_and_a_compound_file_header_are_not_a_package() {
+    let text = report(
+        "truncated.msi",
+        b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+        &["info"],
+    );
+    assert!(!text.contains("Windows Installer"));
+    assert_eq!(text.trim_end().lines().count(), 6);
+}
+
+#[cfg(feature = "inspect")]
+mod inspect {
+    use super::*;
+    use msi_cfb::{CompoundFile, Version};
+    use std::io::{Cursor, Write};
+
+    const ID: &str = "{12345678-0000-0000-0000-000000000001}";
+    const PACKAGE: &str = "000C1084-0000-0000-C000-000000000046";
+
+    fn table(name: &str) -> String {
+        const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._";
+        let index = |b: u8| ALPHABET.iter().position(|&a| a == b).unwrap() as u32;
+        let mut encoded = String::from("\u{4840}");
+        for pair in name.as_bytes().chunks(2) {
+            let c = if pair.len() == 2 {
+                0x3800 + index(pair[0]) + 64 * index(pair[1])
+            } else {
+                0x4800 + index(pair[0])
+            };
+            encoded.push(char::from_u32(c).unwrap());
+        }
+        encoded
+    }
+
+    fn summary() -> Vec<u8> {
+        let mut bytes = vec![0; 48];
+        bytes[..2].copy_from_slice(&[0xfe, 0xff]);
+        bytes[24] = 1;
+        bytes[28..44]
+            .copy_from_slice(b"\xe0\x85\x9f\xf2\xf9\x4f\x68\x10\xab\x91\x08\x00\x2b\x27\xb3\xd9");
+        bytes[44] = 48;
+        for word in [40u32, 1, 7, 16, 30, 9] {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend(b"x64;1033\0");
+        bytes.resize(88, 0);
+        bytes
+    }
+
+    fn package(version: Version, clsid: &str, extra: &str, name: &[u8], summary: &[u8]) -> Vec<u8> {
+        let mut db = CompoundFile::create_with_version(version, Cursor::new(Vec::new())).unwrap();
+        db.set_storage_clsid("/", clsid.parse().unwrap()).unwrap();
+        let long = version == Version::V4;
+        let mut pool = if long { 0x8000_fde9u32 } else { 1252u32 }
+            .to_le_bytes()
+            .to_vec();
+        let mut data = Vec::new();
+        for value in [
+            b"Property".as_slice(),
+            b"ProductCode",
+            b"ProductName",
+            b"Private",
+            ID.as_bytes(),
+            name,
+            b"not-for-display",
+            extra.as_bytes(),
+        ] {
+            pool.extend((value.len() as u16).to_le_bytes());
+            pool.extend(1u16.to_le_bytes());
+            data.extend(value);
+        }
+        let ids = |values: &[u8]| {
+            let mut out = Vec::new();
+            for &v in values {
+                out.extend([v, 0]);
+                if long {
+                    out.push(0);
+                }
+            }
+            out
+        };
+        for (key, value) in [
+            ("_StringPool", pool),
+            ("_StringData", data),
+            ("_Tables", ids(&[1, 8])),
+            ("Property", ids(&[2, 3, 4, 5, 6, 7])),
+        ] {
+            db.create_stream(table(key))
+                .unwrap()
+                .write_all(&value)
+                .unwrap();
+        }
+        db.create_stream("\u{5}SummaryInformation")
+            .unwrap()
+            .write_all(summary)
+            .unwrap();
+        db.into_inner().into_inner()
+    }
+
+    #[test]
+    fn renamed_package_is_read_only_and_only_exposes_selected_properties() {
+        let data = package(
+            Version::V3,
+            PACKAGE,
+            "File",
+            b"Caf\xe9\n\x1b[31m",
+            &summary(),
+        );
+        let text = report("renamed.bin", &data, &["info"]);
+        assert!(text.contains("Windows Installer (MSI)"), "{text}");
+        assert!(text.contains("Café\\n\\u{1b}[31m"), "{text}");
+        assert!(text.contains(ID) && text.contains("x64;1033"));
+        assert!(!text.contains("not-for-display") && !text.contains('\x1b'));
+        assert!(!text.contains("Signature"));
+        let auto = report("automatic.msi", &data, &[]);
+        assert!(!auto.contains(ID) && !auto.contains("Café"));
+    }
+
+    #[test]
+    fn long_references_utf8_and_invalid_summary_keep_the_product() {
+        let mut broken = summary();
+        broken[44..48].fill(0xff);
+        let data = package(Version::V4, PACKAGE, "File", "安装包".as_bytes(), &broken);
+        let text = report("utf8.msi", &data, &["info", "--verify-signature"]);
+        assert!(text.contains("安装包") && text.contains(ID), "{text}");
+        assert!(!text.contains("Template") && !text.contains("Catalog signature"));
+        assert!(text.contains("not checked (verification supports PE images only)"));
+    }
+
+    #[test]
+    fn other_compound_documents_and_merge_modules_do_not_match() {
+        for (clsid, extra) in [
+            ("000C1086-0000-0000-C000-000000000046", "File"),
+            ("00000000-0000-0000-0000-000000000000", "File"),
+            (PACKAGE, "ModuleSignature"),
+            (PACKAGE, "TargetImages"),
+        ] {
+            let data = package(Version::V3, clsid, extra, b"Sample", &[]);
+            let text = report("other.msi", &data, &["info"]);
+            assert!(!text.contains("Windows Installer") && !text.contains(ID));
+        }
+    }
+
+    #[test]
+    fn invalid_string_references_and_truncated_tables_do_not_leak_partial_metadata() {
+        let data = package(Version::V3, PACKAGE, "File", b"Example", &summary());
+        for (key, bytes) in [
+            ("_StringPool", &[0, 0, 0, 0, 0, 0, 1, 0][..]),
+            ("_StringData", b"missing".as_slice()),
+            ("_Tables", &[1, 0, 2]),
+            ("Property", &[2, 0, 3, 0, 5, 0, 99, 0]),
+            ("Property", &[2, 0, 3, 0, 3, 0, 5, 0, 6, 0, 7, 0]),
+        ] {
+            let mut db = CompoundFile::open(Cursor::new(data.clone())).unwrap();
+            db.create_stream(table(key))
+                .unwrap()
+                .write_all(bytes)
+                .unwrap();
+            let broken = db.into_inner().into_inner();
+            let text = report("broken.msi", &broken, &["info"]);
+            assert_eq!(text.trim_end().lines().count(), 6, "{key}: {text}");
+        }
+    }
+
+    #[test]
+    fn metadata_budgets_bound_output_and_reject_oversized_allocation_tables() {
+        let mut data = package(Version::V3, PACKAGE, "File", &[b'x'; 1025], &[]);
+        let text = report("limited.msi", &data, &["info"]);
+        assert!(text.contains("inspection limit reached") && text.contains(ID));
+        assert!(!text.contains("xxxxxxxx"));
+        data[64..68].fill(0xff);
+        assert!(!report("oversize.msi", &data, &["info"]).contains("Windows Installer"));
+    }
+}
