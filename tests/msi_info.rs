@@ -146,6 +146,87 @@ mod inspect {
     }
 
     #[test]
+    fn product_names_use_the_declared_code_page_without_lossy_fallback() {
+        for (page, bytes, expected) in [
+            (936u16, &b"\xb0\xb2\xd7\xb0\xb0\xfc"[..], "安装包"),
+            (950, b"\xa6w\xb8\xcb", "安裝"),
+            (932, b"\x90\xbb\x95\x69", "製品"),
+            (949, b"\xbc\xb3\xc4\xa1", "설치"),
+            (1251, b"\xd2\xe5\xf1\xf2", "Тест"),
+            (0, b"Neutral", "Neutral"),
+            (0, b"\xe9", "unreadable (code page 0)"),
+            (936, b"\xb0", "unreadable (code page 936)"),
+            (65535, b"\xff", "unreadable (code page 65535)"),
+        ] {
+            let data = package(Version::V3, PACKAGE, "File", bytes, &summary());
+            let mut db = CompoundFile::open(Cursor::new(data)).unwrap();
+            db.open_stream(table("_StringPool"))
+                .unwrap()
+                .write_all(&page.to_le_bytes())
+                .unwrap();
+            let text = report("codepage.msi", &db.into_inner().into_inner(), &["info"]);
+            let product = format!("Product      : {expected}");
+            assert!(text.lines().any(|line| line == product), "{page}: {text}");
+            assert!(text.contains(ID) && text.contains("x64;1033"));
+        }
+    }
+
+    fn number(data: &[u8], at: usize) -> usize {
+        u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize
+    }
+
+    #[test]
+    fn adjacent_red_nodes_do_not_relax_chain_or_directory_checks() {
+        let mut data = package(Version::V3, PACKAGE, "File", b"Red", &[]);
+        let root = (1 + number(&data, 48)) * 512;
+        let fat = (1 + number(&data, 76)) * 512;
+        let mut dir = number(&data, 48);
+        // Colour all stream siblings red, including their parent in the tree.
+        while dir != 0xffff_fffe {
+            let start = (dir + 1) * 512;
+            for entry in data[start..start + 512].as_chunks_mut::<128>().0 {
+                if entry[66] == 2 {
+                    entry[67] = 0;
+                }
+            }
+            dir = number(&data, fat + 4 * dir);
+        }
+        assert!(CompoundFile::open_strict(Cursor::new(&data)).is_err());
+        let text = report("red.msi", &data, &["info", "--verify-signature"]);
+        assert!(
+            text.contains(ID) && text.contains("MSI signature: not found"),
+            "{text}"
+        );
+
+        let first = number(&data, 48);
+        for (at, value) in [(64, 0), (fat + first * 4, first), (root + 76, 0)] {
+            let mut broken = data.clone();
+            broken[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+            assert!(!report("loop.msi", &broken, &["info"]).contains("Windows Installer"));
+        }
+    }
+
+    #[test]
+    fn only_one_unused_end_marker_may_follow_the_mini_stream() {
+        let mut data = package(Version::V4, PACKAGE, "File", b"Padding", &[]);
+        let root = (1 + number(&data, 48)) * 4096;
+        let mini = (1 + number(&data, 60)) * 4096;
+        let count = number(&data, root + 120) / 64;
+        let tail = mini + 4 * count;
+        assert_eq!(number(&data, tail), u32::MAX as usize);
+        data[tail] = 0xfe;
+        assert!(CompoundFile::open_strict(Cursor::new(&data)).is_err());
+        let text = report("padding.msi", &data, &["info"]);
+        assert!(text.contains(ID) && text.contains("Padding"), "{text}");
+
+        for (at, value) in [(tail + 4, 0xffff_fffe), (tail, 0), (mini, count as u32)] {
+            let mut broken = data.clone();
+            broken[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            assert!(!report("tail.msi", &broken, &["info"]).contains("Windows Installer"));
+        }
+    }
+
+    #[test]
     fn long_references_utf8_and_invalid_summary_keep_the_product() {
         let mut broken = summary();
         broken[44..48].fill(0xff);

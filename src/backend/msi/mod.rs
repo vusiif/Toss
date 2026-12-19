@@ -1,6 +1,7 @@
 //! Read only the small set of MSI database streams needed by explicit info.
 //! Do not open a Windows Installer session, resolve transforms or visit cabinets.
 
+mod compat;
 mod summary;
 
 use msi_cfb::CompoundFile;
@@ -33,6 +34,8 @@ struct Source {
     file: File,
     remaining: usize,
     seeks: u32,
+    offset: u64,
+    fixes: compat::Fixes,
 }
 
 impl Read for Source {
@@ -42,6 +45,8 @@ impl Read for Source {
         }
         let n = self.file.read(buf)?;
         self.remaining -= n;
+        self.fixes.apply(self.offset, &mut buf[..n]);
+        self.offset += n as u64;
         Ok(n)
     }
 }
@@ -57,13 +62,14 @@ impl Seek for Source {
         if offset > MAX_FILE {
             return Err(io::Error::other("MSI size limit"));
         }
+        self.offset = offset;
         Ok(offset)
     }
 }
 
 pub(super) fn inspect(
     path: &Path,
-    mut file: File,
+    file: File,
     length: u64,
     verify_signature: bool,
 ) -> Option<String> {
@@ -72,9 +78,16 @@ pub(super) fn inspect(
     if length > MAX_FILE {
         return None;
     }
+    let mut source = Source {
+        file,
+        remaining: 16 * MIB,
+        seeks: 65_536,
+        offset: 0,
+        fixes: compat::Fixes::default(),
+    };
     let mut header = [0; 68];
-    file.rewind().ok()?;
-    file.read_exact(&mut header).ok()?;
+    source.rewind().ok()?;
+    source.read_exact(&mut header).ok()?;
     let sector = match (word(&header, 26)?, word(&header, 30)?) {
         (3, 9) => 512u64,
         (4, 12) => 4096,
@@ -87,22 +100,21 @@ pub(super) fn inspect(
     if dir + sector > length {
         return None;
     }
-    file.seek(SeekFrom::Start(dir + 80)).ok()?;
+    source.seek(SeekFrom::Start(dir + 80)).ok()?;
     let mut clsid = [0; 16];
-    file.read_exact(&mut clsid).ok()?;
+    source.read_exact(&mut clsid).ok()?;
     if &clsid != PACKAGE {
         return None;
     }
-    let source = Source {
-        file,
-        remaining: 16 * MIB,
-        seeks: 65_536,
+    let options = || msi_cfb::OpenOptions::new().strict().max_buffer_size(MIB);
+    let mut db = match options().open_with(&mut source) {
+        Ok(db) => db,
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+            source.fixes = compat::Fixes::collect(&mut source, sector, length)?;
+            options().open_with(&mut source).ok()?
+        }
+        Err(_) => return None,
     };
-    let mut db = msi_cfb::OpenOptions::new()
-        .strict()
-        .max_buffer_size(MIB)
-        .open_with(source)
-        .ok()?;
     if &db.root_entry().clsid().to_bytes_le() != PACKAGE {
         return None;
     }
@@ -122,7 +134,7 @@ pub(super) fn inspect(
     Some(report)
 }
 
-fn package_signature(path: &Path, db: CompoundFile<Source>) -> String {
+fn package_signature(path: &Path, db: CompoundFile<&mut Source>) -> String {
     // Only the root DigitalSignature stream carries the package signature.
     // The extended metadata stream alone cannot authenticate the package.
     match db.entry("\u{5}DigitalSignature") {
@@ -140,7 +152,7 @@ fn package_signature(path: &Path, db: CompoundFile<Source>) -> String {
     }
 }
 
-fn stream(db: &mut CompoundFile<Source>, name: &str, limit: usize) -> Option<Vec<u8>> {
+fn stream(db: &mut CompoundFile<&mut Source>, name: &str, limit: usize) -> Option<Vec<u8>> {
     let mut stream = db.open_stream(name).ok()?;
     let len = usize::try_from(stream.len()).ok()?;
     if len > limit {
