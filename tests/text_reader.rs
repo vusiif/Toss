@@ -1,4 +1,6 @@
 //! Large log reader feasibility checks, separate from the shipping binary.
+#[path = "text_reader/boundary.rs"]
+mod boundary;
 #[path = "../examples/text_reader/scan.rs"]
 pub mod scan;
 
