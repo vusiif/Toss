@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-fn view(data: &[u8], keys: &[u8], expected: i32) {
+fn view(data: &[u8], keys: Option<&[u8]>, expected: i32) {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("notes.LOG");
     fs::write(&path, data).unwrap();
@@ -42,16 +42,18 @@ fn view(data: &[u8], keys: &[u8], expected: i32) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut sent = false;
+    let mut displayed = false;
     let mut output = Vec::new();
     let mut buffer = [0; 4096];
     while child.try_wait().unwrap().is_none() {
         match master.read(&mut buffer) {
-            Ok(n) if !sent => {
+            Ok(n) if !displayed => {
                 output.extend_from_slice(&buffer[..n]);
                 if output.windows(5).any(|s| s == b"ALPHA") {
-                    master.write_all(keys).unwrap();
-                    sent = true;
+                    displayed = true;
+                    if let Some(keys) = keys {
+                        master.write_all(keys).unwrap();
+                    }
                 }
             }
             Ok(_) => {}
@@ -63,7 +65,18 @@ fn view(data: &[u8], keys: &[u8], expected: i32) {
     }
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.status.code(), Some(expected), "{result:?}");
-    assert!(sent, "reader never displayed the first line");
+    if !displayed {
+        match master.read_to_end(&mut output) {
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+            Err(err) => panic!("PTY read failed: {err}"),
+        }
+        displayed = output.windows(5).any(|s| s == b"ALPHA");
+    }
+    assert_eq!(displayed, keys.is_some(), "unexpected first data paint");
+    if expected == 6 {
+        assert!(String::from_utf8_lossy(&result.stderr).contains("invalid text encoding"));
+    }
     let after = tcgetattr(&terminal).unwrap();
     assert_eq!(after.local_modes, before.local_modes);
     assert_eq!(after.input_modes, before.input_modes);
@@ -72,7 +85,16 @@ fn view(data: &[u8], keys: &[u8], expected: i32) {
 
 #[test]
 fn interactive_view_restores_the_terminal_on_quit() {
-    view(b"ALPHA\n", b"q", 0);
+    view(b"ALPHA\n", Some(b"q"), 0);
+}
+
+#[test]
+fn decode_error_before_first_frame_restores_the_terminal() {
+    let mut data = b"\xef\xbb\xbfALPHA\n".to_vec();
+    // The sample ends at BLOCK; the first viewport read starts after the BOM.
+    data.resize(super::BLOCK, b'x');
+    data.push(0xff);
+    view(&data, None, 6);
 }
 
 #[test]
@@ -80,5 +102,5 @@ fn search_reports_a_late_decode_error_and_restores_the_terminal() {
     let mut data = b"ALPHA\n".to_vec();
     data.resize(super::BLOCK + 1, b'\n');
     data.push(0xff);
-    view(&data, b"/missing\r", 6);
+    view(&data, Some(b"/missing\r"), 6);
 }

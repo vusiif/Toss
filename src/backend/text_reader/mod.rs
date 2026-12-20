@@ -92,8 +92,16 @@ fn run(terminal: &mut DefaultTerminal, app: Reader) -> io::Result<()> {
     let (frames, rx) = mpsc::sync_channel(1);
     let job = std::thread::spawn(move || worker(app, input, frames));
     let result = (|| -> io::Result<()> {
+        let mut first_frame = true;
         loop {
-            match rx.try_recv() {
+            let frame = if first_frame {
+                // The worker wakes this receive when it sends a page or exits.
+                first_frame = false;
+                rx.recv().map_err(|_| TryRecvError::Disconnected)
+            } else {
+                rx.try_recv()
+            };
+            match frame {
                 Ok(page) => {
                     terminal
                         .draw(|frame| frame.render_widget(Paragraph::new(page), frame.area()))?;
