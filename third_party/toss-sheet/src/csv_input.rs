@@ -27,6 +27,7 @@ pub(crate) struct CsvData {
     // limit is smaller than u32::MAX, including the overflow probe byte.
     field_ends: Vec<u32>,
     width: usize,
+    pub(crate) unclosed_quote: bool,
 }
 
 impl CsvData {
@@ -187,7 +188,7 @@ fn parse(mut source: impl Read, delimiter: u8) -> Result<CsvData> {
         .flexible(true)
         .delimiter(delimiter)
         .buffer_capacity(8192)
-        .from_reader(RecordPrefixes::new(source));
+        .from_reader(RecordPrefixes::new(source, delimiter));
     let mut data = CsvData::default();
     let mut record = csv::StringRecord::new();
     loop {
@@ -205,6 +206,7 @@ fn parse(mut source: impl Read, delimiter: u8) -> Result<CsvData> {
         }
         data.push_record(&record)?;
     }
+    data.unclosed_quote = reader.get_ref().unclosed_quote;
     Ok(data)
 }
 fn check_shape(rows: usize, width: usize) -> Result<()> {
@@ -214,8 +216,7 @@ fn check_shape(rows: usize, width: usize) -> Result<()> {
     Ok(())
 }
 
-// Inspect only the raw prefix at boundaries supplied by csv::Reader. Quoted
-// multiline fields stay entirely under that parser's control. Keep its latest
+// Count blank records at boundaries supplied by csv::Reader. Keep its latest
 // input chunk because it can read ahead across many records in one Read call.
 struct RecordPrefixes<R> {
     inner: R,
@@ -223,15 +224,23 @@ struct RecordPrefixes<R> {
     chunk_start: u64,
     total: u64,
     prefix: Prefix,
+    delimiter: u8,
+    quote: QuoteState,
+    quote_start: usize,
+    unclosed_quote: bool,
 }
 impl<R> RecordPrefixes<R> {
-    fn new(inner: R) -> Self {
+    fn new(inner: R, delimiter: u8) -> Self {
         Self {
             inner,
             chunk: Vec::new(),
             chunk_start: 0,
             total: 0,
             prefix: Prefix::new(false, true),
+            delimiter,
+            quote: QuoteState::FieldStart,
+            quote_start: 0,
+            unclosed_quote: false,
         }
     }
     fn mark(&mut self, at: u64) {
@@ -241,27 +250,78 @@ impl<R> RecordPrefixes<R> {
             .and_then(|i| self.chunk.get(i as usize))
             .is_some_and(|b| *b == b'\r');
         self.prefix = Prefix::new(previous_cr, at == 0);
-        if let Some(i) = at
-            .checked_sub(self.chunk_start)
-            .filter(|i| *i <= self.chunk.len() as u64)
-        {
-            self.prefix.scan(&self.chunk[i as usize..]);
+        let start = at.checked_sub(self.chunk_start).map(|i| i as usize);
+        self.quote = QuoteState::FieldStart;
+        self.quote_start = start.unwrap_or(0);
+        if let Some(bytes) = start.and_then(|i| self.chunk.get(i..)) {
+            self.prefix.scan(bytes);
         }
     }
 }
 impl<R: Read> Read for RecordPrefixes<R> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         let n = self.inner.read(out)?;
-        if n != 0 {
-            self.prefix.scan(&out[..n]);
-            self.chunk_start = self.total;
-            self.total += n as u64;
-            self.chunk.clear();
-            self.chunk.extend_from_slice(&out[..n]);
+        // csv::Reader refills only after consuming this chunk. Inspect the
+        // part belonging to the current record, skipping completed records.
+        let bytes = self.chunk.get(self.quote_start..).unwrap_or_default();
+        let record = if self.chunk_start == 0 && self.quote_start == 0 {
+            bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+        } else {
+            bytes
+        };
+        self.quote.scan(record, self.delimiter);
+        if n == 0 {
+            self.unclosed_quote |= matches!(self.quote, QuoteState::Quoted);
+            self.quote_start = self.chunk.len();
+            return Ok(0);
         }
+        let input = &out[..n];
+        self.prefix.scan(input);
+        self.chunk_start = self.total;
+        self.total += n as u64;
+        self.quote_start = 0;
+        self.chunk.clear();
+        self.chunk.extend_from_slice(input);
         Ok(n)
     }
 }
+// csv-core accepts EOF inside a quoted field. Track just the quoting state
+// on the same decoded stream so that recovery can be reported to the user.
+enum QuoteState {
+    FieldStart,
+    Unquoted,
+    Quoted,
+    AfterQuote,
+}
+
+impl QuoteState {
+    fn scan(&mut self, input: &[u8], delimiter: u8) {
+        use QuoteState::*;
+        if !input.contains(&b'"') {
+            if !matches!(self, Quoted)
+                && let Some(&last) = input.last()
+            {
+                *self = if matches!(last, b'\r' | b'\n') || last == delimiter {
+                    FieldStart
+                } else {
+                    Unquoted
+                };
+            }
+            return;
+        }
+        for &byte in input {
+            *self = match (&*self, byte) {
+                (FieldStart | AfterQuote, b'"') => Quoted,
+                (Quoted, b'"') => AfterQuote,
+                (Quoted, _) => Quoted,
+                (_, b'\r' | b'\n') => FieldStart,
+                (_, byte) if byte == delimiter => FieldStart,
+                _ => Unquoted,
+            };
+        }
+    }
+}
+
 struct Prefix {
     active: bool,
     blanks: usize,
@@ -315,10 +375,10 @@ impl Prefix {
 }
 
 #[cfg(test)]
-mod blank_tests {
+mod tests {
     use super::*;
     use std::io::Cursor;
-    fn rows(input: &[u8], chunk: usize) -> Vec<Vec<String>> {
+    fn read_chunked(input: &[u8], chunk: usize, delimiter: u8) -> CsvData {
         struct Chunks<'a> {
             data: &'a [u8],
             chunk: usize,
@@ -331,7 +391,11 @@ mod blank_tests {
                 Ok(n)
             }
         }
-        let data = parse(Chunks { data: input, chunk }, b',').unwrap();
+        parse(Chunks { data: input, chunk }, delimiter).unwrap()
+    }
+
+    fn rows(input: &[u8], chunk: usize) -> Vec<Vec<String>> {
+        let data = read_chunked(input, chunk, b',');
         (0..data.rows.len())
             .map(|row| {
                 (0..data.width)
@@ -339,6 +403,40 @@ mod blank_tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn unclosed_quotes_respect_csv_syntax_across_chunks() {
+        let cases: &[(&[u8], u8, bool)] = &[
+            (b"key,note\nfirst,\"open\nsecond,data\n", b',', true),
+            (b"\xef\xbb\xbf\"open", b',', true),
+            (b"first\t\"open", b'\t', true),
+            (b"\"escaped\"\"", b',', true),
+            (b"\"escaped\"\"\"", b',', false),
+            (b"\r\nfirst,\"a\r\nb\"\r\n", b',', false),
+            (b"first,a\"b\r\nsecond,\"complete\"", b',', false),
+            (b"\"closed\"suffix\"literal", b',', false),
+            (b"\"closed\"suffix,\"open", b',', true),
+        ];
+        for &(input, delimiter, unclosed) in cases {
+            for chunk in [1, 2, 3, 7, 8192] {
+                assert_eq!(
+                    read_chunked(input, chunk, delimiter).unclosed_quote,
+                    unclosed,
+                    "{input:?}, chunk={chunk}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn eof_quote_warning_tracks_the_final_record_through_refills() {
+        let mut input = b"prior,\"complete\"\r\n".repeat(600);
+        input.extend(b"last,\"open\r\n");
+        input.extend(vec![b'x'; 20_000]);
+        assert!(read_chunked(&input, 8192, b',').unclosed_quote);
+        input.push(b'"');
+        assert!(!read_chunked(&input, 8192, b',').unclosed_quote);
     }
 
     #[test]

@@ -653,6 +653,8 @@ Without an explicit format, the usual interactive/redirected behavior remains.
 `utf-16be`, `gb18030`, or `gbk` (the GB18030-compatible path). Explicit encoding
 must agree with any BOM. UTF-16 without a BOM requires an explicit encoding;
 NUL text is rejected. Both raw input and decoded UTF-8 are limited to 64 MiB.
+If a quoted CSV/TSV field is still open at end of input, Toss keeps the parsed
+result and warns on stderr and in the interactive viewer that rows may be merged.
 
 JSON contains `sheet`, `rows`, `columns`, `headers` and a two-dimensional `data`
 array. Numeric cells and booleans keep their JSON types; CSV text stays text,

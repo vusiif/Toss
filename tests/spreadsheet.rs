@@ -28,6 +28,31 @@ fn automatic_csv_and_explicit_view_are_equivalent() {
 }
 #[cfg(feature = "spreadsheet")]
 #[test]
+fn malformed_csv_quote_warns_without_changing_the_export_contract() {
+    let path = fixture("unclosed-quote.csv");
+    let automatic = run(&[path.as_os_str()]);
+    let json = run(&[
+        "view".as_ref(),
+        path.as_os_str(),
+        "--format".as_ref(),
+        "json".as_ref(),
+    ]);
+    for out in [&automatic, &json] {
+        assert!(out.status.success(), "{out:?}");
+        let warning = String::from_utf8_lossy(&out.stderr);
+        assert!(warning.contains("unclosed quote") && warning.contains("Rows may be merged"));
+    }
+    assert!(String::from_utf8_lossy(&automatic.stdout).contains("second,stays visible"));
+    let result: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let rows = result["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][0], "first");
+    let text: Vec<_> = rows[0][1].as_str().unwrap().lines().collect();
+    assert_eq!(text, ["unclosed", "second,stays visible"]);
+}
+
+#[cfg(feature = "spreadsheet")]
+#[test]
 fn xlsx_and_tsv_use_table_handler_instead_of_zip_or_info() {
     for (name, value) in [("basic.xlsx", "Alpha,42"), ("edge.tsv", "Alpha,中文")] {
         let out = run(&[fixture(name).as_os_str()]);

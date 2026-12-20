@@ -452,12 +452,24 @@ impl TuiState {
 
         let status_style = Style::default().fg(Color::White);
 
-        let status = Paragraph::new(status_text).style(status_style).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::White))
-                .title(title),
-        );
+        let mut status_block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(status_style)
+            .title(title);
+        if let Some(warning) = self.workbook.csv_warning() {
+            let text = if usize::from(area.width) >= warning.len() + 4 {
+                warning
+            } else {
+                "Unclosed quote"
+            };
+            status_block = status_block.title_bottom(Span::styled(
+                format!(" {text} "),
+                Style::default().fg(Color::Yellow),
+            ));
+        }
+        let status = Paragraph::new(status_text)
+            .style(status_style)
+            .block(status_block);
 
         frame.render_widget(status, area);
     }

@@ -502,6 +502,38 @@ mod toss_eval_tests {
         }
     }
     #[test]
+    fn csv_quote_warning_is_visible_in_the_status_bar() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/unclosed-quote.csv");
+        let mut app = TuiState::new(
+            Workbook::open(path).unwrap(),
+            "unclosed-quote",
+            &crate::config::Config::default(),
+            true,
+        )
+        .unwrap();
+        for (width, expected) in [
+            (18, "Unclosed quote"),
+            (80, "unclosed quote at end of input. Rows may be merged."),
+        ] {
+            let mut terminal =
+                Terminal::new(ratatui::backend::TestBackend::new(width, 24)).unwrap();
+            terminal.draw(|frame| app.render(frame)).unwrap();
+            let status: String = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .rev()
+                .take(width as usize)
+                .rev()
+                .map(|cell| cell.symbol())
+                .collect();
+            assert!(status.contains(expected), "{status}");
+        }
+    }
+
+    #[test]
     fn failed_sheet_switch_shows_the_whole_reason_on_narrow_terminals() {
         let mut app = app();
         // A missing target named "cell" reproduces the 47-column cell-read error.

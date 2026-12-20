@@ -73,6 +73,9 @@ pub fn view_with_options(path: &Path, xlsx: bool, options: SheetOptions) -> Resu
                     context: "workbook has no sheets".into(),
                 })?
         };
+        if let Some(warning) = workbook.csv_warning() {
+            eprintln!("Warning: {warning}");
+        }
         if interactive {
             toss_sheet::tui::run_tui(workbook, &sheet, &Config::default(), true)
                 .map_err(|error| TossError::other(format!("spreadsheet viewer failed: {error:#}")))

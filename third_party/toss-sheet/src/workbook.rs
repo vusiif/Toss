@@ -134,6 +134,13 @@ impl Workbook {
     pub fn uses_headers(&self) -> bool {
         !self.no_header
     }
+
+    pub fn csv_warning(&self) -> Option<&'static str> {
+        self.csv
+            .as_ref()
+            .filter(|data| data.unclosed_quote)
+            .map(|_| "CSV has an unclosed quote at end of input. Rows may be merged.")
+    }
     pub fn prepare_colors(&mut self, name: &str) -> Result<()> {
         if self.catalog.is_none() {
             self.enable_colors()?;
