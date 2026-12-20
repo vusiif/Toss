@@ -43,3 +43,60 @@ fn info_preserves_missing_path_exit_code() {
     let result = inspect(&path);
     assert_eq!(result.status.code(), Some(4), "{result:?}");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fifo_detection_never_waits_for_a_writer() {
+    use std::os::unix::fs::symlink;
+
+    // Bound each invocation so a blocking open fails the test instead of hanging CI.
+    fn run(verb: Option<&str>, path: &Path) -> std::process::Output {
+        let result = Command::new("timeout")
+            .args(["5", env!("CARGO_BIN_EXE_toss")])
+            .args(verb)
+            .arg(path)
+            .output()
+            .expect("timeout runs toss");
+        assert_ne!(
+            result.status.code(),
+            Some(124),
+            "{verb:?} blocked on {path:?}"
+        );
+        result
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let fifo = root.path().join("pending.log");
+    let link = root.path().join("link.log");
+    let csv = root.path().join("table.csv");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    symlink(&fifo, &link).unwrap();
+    symlink(&fifo, &csv).unwrap();
+
+    // A recognized extension must not dispatch the pipe to a file handler either.
+    for path in [&fifo, &link, &csv] {
+        for verb in [None, Some("info")] {
+            let result = run(verb, path);
+            assert!(result.status.success(), "{verb:?} {path:?}: {result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert!(String::from_utf8_lossy(&result.stdout).contains("Detected type: unknown"));
+        }
+        let result = run(Some("view"), path);
+        assert_eq!(result.status.code(), Some(3), "{path:?}: {result:?}");
+        assert!(result.stdout.is_empty(), "{result:?}");
+    }
+
+    // Symlinks to regular files still participate in header detection.
+    let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/image/odd.png");
+    let photo = root.path().join("photo.log");
+    symlink(image, &photo).unwrap();
+    let result = run(Some("info"), &photo);
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("Detected type: image"));
+}

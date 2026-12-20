@@ -91,9 +91,8 @@ pub fn classify(input: &Input) -> Kind {
 }
 
 fn classify_file(path: &Path) -> Kind {
-    // A special file skipped by the PE reader must not be opened by the
-    // fallback header sniff either (a FIFO may block waiting for a writer).
-    #[cfg(any(feature = "content-detection", feature = "inspect"))]
+    // Check the resolved target before extension routing or any header read.
+    // Opening a FIFO, even through a symlink, can block waiting for a writer.
     if !path.is_file() {
         return Kind::Unknown;
     }
