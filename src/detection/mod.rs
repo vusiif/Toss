@@ -99,25 +99,33 @@ fn classify_file(path: &Path) -> Kind {
     classify_regular_file(path)
 }
 
-/// The directory enumerator has already verified the file type.
+/// The caller has already checked the file type, including during directory scans.
 pub(crate) fn classify_regular_file(path: &Path) -> Kind {
-    let hint = kind_from_extension(path);
-    #[cfg(feature = "content-detection")]
-    if let Some(kind) = probe(path, hint) {
-        return kind;
+    #[cfg(not(feature = "content-detection"))]
+    {
+        // Without content detection, a known suffix needs no file access.
+        if let Some(kind) = kind_from_extension(path) {
+            return kind;
+        }
+        File::open(path)
+            .and_then(|mut file| sniff(&mut file))
+            .unwrap_or(Kind::Unknown)
     }
-
-    hint.or_else(|| sniff(path)).unwrap_or(Kind::Unknown)
+    #[cfg(feature = "content-detection")]
+    {
+        let Ok(mut file) = File::open(path) else {
+            return kind_from_extension(path).unwrap_or(Kind::Unknown);
+        };
+        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+            return Kind::Unknown;
+        }
+        classify_open(path, &mut file).unwrap_or(Kind::Unknown)
+    }
 }
 
-#[cfg(feature = "content-detection")]
-fn probe(path: &Path, hint: Option<Kind>) -> Option<Kind> {
-    let result = kindprobe::detect_path_core(path, &kindprobe::DetectOptions::default()).ok()?;
-    probe_kind(result, hint)
-}
-
-/// Keep classification, the text sample and subsequent reads on the same handle.
-#[cfg(feature = "text-reader")]
+/// Use the same handle for content detection and fallback, including the text reader.
+/// Calling KindProbe's path API as well would link a second set of generic detectors.
+#[cfg(any(feature = "content-detection", feature = "text-reader"))]
 pub(crate) fn classify_open(path: &Path, file: &mut File) -> std::io::Result<Kind> {
     use std::io::Seek;
 
@@ -125,10 +133,7 @@ pub(crate) fn classify_open(path: &Path, file: &mut File) -> std::io::Result<Kin
     #[cfg(feature = "content-detection")]
     {
         let options = kindprobe::DetectOptions {
-            extension_hint: path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .map(str::to_owned),
+            extension_hint: probe_extension(path).map(str::to_owned),
             ..Default::default()
         };
         if let Ok(result) = kindprobe::detect_reader_core(file, &options)
@@ -141,9 +146,23 @@ pub(crate) fn classify_open(path: &Path, file: &mut File) -> std::io::Result<Kin
         return Ok(kind);
     }
     file.rewind()?;
-    let mut header = [0; SNIFF_LEN];
-    let count = fill_header(file, &mut header)?;
-    Ok(kind_from_magic(&header[..count]).unwrap_or(Kind::Unknown))
+    sniff(file)
+}
+
+/// Match KindProbe's path hints without expanding Toss's archive routing policy.
+#[cfg(feature = "content-detection")]
+fn probe_extension(path: &Path) -> Option<&str> {
+    if let Some(name) = path.file_name()?.to_str() {
+        for suffix in [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"] {
+            if name
+                .get(name.len().saturating_sub(suffix.len())..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(suffix))
+            {
+                return Some(&suffix[1..]);
+            }
+        }
+    }
+    path.extension()?.to_str()
 }
 
 #[cfg(feature = "content-detection")]
@@ -238,21 +257,13 @@ fn kind_from_extension(path: &Path) -> Option<Kind> {
     }
 }
 
-fn sniff(path: &Path) -> Option<Kind> {
-    let mut header = [0u8; SNIFF_LEN];
-    let read = read_header(path, &mut header)?;
-
-    kind_from_magic(&header[..read])
+fn sniff(file: &mut File) -> std::io::Result<Kind> {
+    let mut header = [0; SNIFF_LEN];
+    let count = fill_header(file, &mut header)?;
+    Ok(kind_from_magic(&header[..count]).unwrap_or(Kind::Unknown))
 }
 
-/// Fill `buf` with at most `buf.len()` bytes from the head of `path`.
-///
-/// Returns `None` if the file cannot be opened or read; the caller then
-/// falls back to whatever the extension said, rather than failing (§7).
-fn read_header(path: &Path, buf: &mut [u8]) -> Option<usize> {
-    fill_header(&mut File::open(path).ok()?, buf).ok()
-}
-
+/// Fill the fixed header buffer without reading past the sniff budget.
 fn fill_header(file: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
     let mut filled = 0;
     while filled < buf.len() {
@@ -324,7 +335,7 @@ fn kind_from_magic(header: &[u8]) -> Option<Kind> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Kind, SNIFF_LEN, classify, kind_from_extension, kind_from_magic, read_header};
+    use super::{Kind, SNIFF_LEN, classify, fill_header, kind_from_extension, kind_from_magic};
     use crate::core::input::Input;
 
     fn manifest(relative: &str) -> PathBuf {
@@ -400,6 +411,65 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "content-detection")]
+    #[test]
+    fn probe_hints_preserve_compound_suffixes_without_adding_archive_routes() {
+        for (name, expected, archive) in [
+            ("日志.TAR.Gz", Some("tar.gz"), true),
+            ("a.b.Tar.XZ", Some("tar.xz"), true),
+            ("a.tar.BZ2", Some("tar.bz2"), false),
+            ("a.tar.zst", Some("tar.zst"), false),
+            (".tar.gz", Some("tar.gz"), false),
+            ("tar.gz", Some("gz"), false),
+            ("notar.GZ", Some("GZ"), false),
+            ("x.tar.gz.log", Some("log"), false),
+            ("文档.txt", Some("txt"), false),
+            ("README", None, false),
+        ] {
+            let path = Path::new(name);
+            assert_eq!(super::probe_extension(path), expected, "{name}");
+            assert_eq!(
+                kind_from_extension(path) == Some(Kind::Archive),
+                archive,
+                "{name}"
+            );
+        }
+    }
+
+    #[cfg(all(unix, feature = "content-detection"))]
+    #[test]
+    fn invalid_utf8_stems_keep_the_last_extension_hint() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = Path::new(std::ffi::OsStr::from_bytes(b"\xff.tar.XZ"));
+        assert_eq!(super::probe_extension(path), Some("XZ"));
+        assert_eq!(kind_from_extension(path), Some(Kind::Archive));
+    }
+
+    #[cfg(feature = "content-detection")]
+    #[test]
+    fn office_detection_stays_on_the_open_file_after_path_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("renamed.log");
+        for (fixture, kind) in [
+            (
+                "tests/fixtures/word-legacy/nested_tables.doc",
+                Kind::LegacyDocument,
+            ),
+            (
+                "third_party/toss-sheet/tests/fixtures/basic.xlsx",
+                Kind::Workbook,
+            ),
+        ] {
+            std::fs::copy(manifest(fixture), &path).unwrap();
+            assert_eq!(super::classify_regular_file(&path), kind);
+            let mut file = std::fs::File::open(&path).unwrap();
+            std::fs::rename(&path, root.path().join(kind.label())).unwrap();
+            std::fs::write(&path, b"%PDF-1.7\n").unwrap();
+            assert_eq!(super::classify_open(&path, &mut file).unwrap(), kind);
+            assert_eq!(super::classify_regular_file(&path), Kind::Pdf);
+        }
+    }
+
     #[test]
     fn magic_bytes_identify_each_family_without_a_usable_extension() {
         let cases: [(&[u8], Kind); 16] = [
@@ -465,7 +535,7 @@ mod tests {
         std::fs::write(&path, vec![0u8; 1024 * 1024]).expect("temp file written");
 
         let mut buf = [0u8; SNIFF_LEN];
-        let read = read_header(&path, &mut buf).expect("readable");
+        let read = fill_header(&mut std::fs::File::open(&path).unwrap(), &mut buf).unwrap();
 
         let _ = std::fs::remove_file(&path);
         assert!(
