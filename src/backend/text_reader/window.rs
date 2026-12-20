@@ -1,4 +1,4 @@
-//! Keep just the visible portion, even for a line spanning many blocks.
+//! Keep only the visible portion, even for a line spanning many blocks.
 use super::scan::{Index, Log, Stream};
 use super::scan::{printable, width};
 use std::{fs::File, io};

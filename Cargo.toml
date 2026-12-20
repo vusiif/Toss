@@ -67,6 +67,7 @@ inspect = [
 hash = ["dep:sha2"]
 file-parts = ["hash", "dep:libc", "dep:rustix", "dep:serde", "dep:serde_json", "dep:tempfile"]
 content-detection = ["dep:kindprobe"]
+text-reader = ["dep:encoding_rs", "dep:ratatui", "dep:unicode-width", "dep:rustix", "dep:windows-sys"]
 spreadsheet = ["dep:toss-sheet", "quick-xml?/encoding"]
 # Enables Word document viewing via vendored doxx (WORD_VIEWER.md §3, §4.C).
 word = ["dep:doxx", "dep:rwml", "dep:cfb"]
@@ -92,9 +93,11 @@ full = [
     "word-pdf",
     "spreadsheet",
     "content-detection",
+    "text-reader",
 ]
 
 [dependencies]
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache"], optional = true }
 object = { version = "=0.39.1", optional = true, default-features = false, features = ["read_core", "pe"] }
 flate2 = { version = "1.1.10", optional = true }
 sha2 = { version = "0.11", optional = true }
@@ -169,19 +172,24 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"], optional = true }
 # The no-display fallback draws in the terminal with the same ratatui stack
 # the Word and spreadsheet viewers already ship (no new crates).
-ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache"], optional = true }
 ratatui-image = { version = "11.1", default-features = false, features = ["crossterm"], optional = true }
 
 # Test the actual structured stdout with the same mature JSON parser already
 # present in the runtime dependency graph; no extra runtime dependency.
 [dev-dependencies]
-# Standalone reader example. No additional runtime dependencies for Toss.
+# Keep the standalone reader and measurement harness available in minimal builds.
 tempfile = "3"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
 unicode-width = "0.2"
 # Shared between the reader example and its measurement harness.
 encoding_rs = { version = "0.8", default-features = false, features = ["alloc"] }
 serde_json = "1"
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1", features = ["fs", "pty", "termios"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [[example]]
 name = "text_reader"

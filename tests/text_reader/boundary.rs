@@ -1,43 +1,11 @@
-//! Test-only candidate for an explicit, interactive view of an otherwise
-//! unknown input. The shipping dispatcher does not use this policy.
-use encoding_rs::{DecoderResult, Encoding, UTF_8};
-use std::io::{self, Read};
+//! Exercise the shipping text policy and CLI boundaries.
+#[path = "../../src/backend/text_reader/sample.rs"]
+mod policy;
+use policy::{LIMIT, eligible, sample};
 use std::path::Path;
 
-const LIMIT: usize = 64 * 1024;
-
-pub fn candidate(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    if !ext.eq_ignore_ascii_case("log") && !ext.eq_ignore_ascii_case("txt") {
-        return false;
-    }
-    // Reject a symlink, directory or FIFO before opening it for the sample.
-    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return false;
-    }
-    std::fs::File::open(path).and_then(sample).unwrap_or(false)
-}
-
-fn sample(input: impl Read) -> io::Result<bool> {
-    let mut bytes = Vec::with_capacity(LIMIT + 1);
-    input.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-    let final_block = bytes.len() <= LIMIT;
-    bytes.truncate(LIMIT);
-    let (encoding, skip) = Encoding::for_bom(&bytes).unwrap_or((UTF_8, 0));
-    let mut decoder = encoding.new_decoder_without_bom_handling();
-    let mut text = String::with_capacity(bytes.len() * 3 + 16);
-    let (result, used) =
-        decoder.decode_to_string_without_replacement(&bytes[skip..], &mut text, final_block);
-    // Allow terminal color sequences in logs. The renderer makes escape
-    // characters inert, and never forwards the original bytes to a terminal.
-    Ok(result == DecoderResult::InputEmpty
-        && used == bytes.len() - skip
-        && !text.trim().is_empty()
-        && text
-            .chars()
-            .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t' | '\x1b')))
+fn candidate(path: &Path) -> bool {
+    eligible(path) && std::fs::File::open(path).and_then(sample).unwrap_or(false)
 }
 
 #[cfg(test)]

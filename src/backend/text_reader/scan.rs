@@ -1,10 +1,9 @@
-//! Shared by the standalone reader and the large-log measurement harness.
+//! Shared by the terminal reader and the large-log measurement harness.
 use encoding_rs::{DecoderResult, Encoding, UTF_16BE, UTF_16LE};
 use std::io::{self, Read, Seek, SeekFrom};
 use unicode_width::UnicodeWidthChar;
 
 pub const BLOCK: usize = 64 * 1024;
-const PREVIEW_BYTES: usize = 16 * 1024;
 const MAX_RESULTS: usize = 4096;
 
 /// Capture the byte limit once so an active writer cannot prolong the scan.
@@ -31,31 +30,12 @@ impl<R: Read + Seek> Log<R> {
         })
     }
 
-    pub fn source(&self) -> &R {
-        &self.input
-    }
-
     pub fn encoding(&self) -> &'static Encoding {
         self.encoding
     }
 
     pub fn size(&self) -> u64 {
         self.end
-    }
-
-    pub fn decode(&mut self, visit: impl FnMut(&str) -> bool) -> io::Result<()> {
-        self.decode_from(self.start, visit)
-    }
-
-    fn decode_from(&mut self, offset: u64, mut visit: impl FnMut(&str) -> bool) -> io::Result<()> {
-        let mut stream = self.stream_at(offset);
-        let mut buffer = vec![0; BLOCK];
-        while !stream.done() {
-            if !visit(stream.step(self, &mut buffer)?) {
-                break;
-            }
-        }
-        Ok(())
     }
 
     pub fn stream_at(&self, offset: u64) -> Stream {
@@ -65,50 +45,6 @@ impl<R: Read + Seek> Log<R> {
             end: self.end,
             output: String::with_capacity(BLOCK * 3 + 16),
         }
-    }
-
-    pub fn preview(&mut self) -> io::Result<String> {
-        self.read_page(self.start, 0)
-    }
-
-    pub fn page_at(&mut self, index: &Index, line: u64) -> io::Result<String> {
-        if line == 0 || line > index.lines {
-            return Err(io::Error::from(io::ErrorKind::InvalidInput));
-        }
-        let (anchor, skip) = index.locate(line - 1);
-        self.read_page(anchor, skip)
-    }
-
-    fn read_page(&mut self, offset: u64, mut skip: u64) -> io::Result<String> {
-        let mut page = String::new();
-        let mut lines = 0;
-        self.decode_from(offset, |text| {
-            for part in text.split_inclusive('\n') {
-                if skip != 0 {
-                    skip -= u64::from(part.ends_with('\n'));
-                    continue;
-                }
-                let room = PREVIEW_BYTES - page.len();
-                page.push_str(&part[..part.floor_char_boundary(room.min(part.len()))]);
-                lines += usize::from(part.ends_with('\n'));
-                if lines == 24 || part.len() >= room {
-                    return false;
-                }
-            }
-            true
-        })?;
-        Ok(page)
-    }
-
-    /// Only LF (including CRLF) starts a new line. Offsets are source bytes.
-    /// In well-formed UTF-8 and GB18030, LF cannot occur inside a character.
-    pub fn index(&mut self, stride: u64) -> io::Result<Index> {
-        let mut index = self.begin_index(stride);
-        let mut buffer = vec![0; BLOCK];
-        while !index.done() {
-            self.index_step(&mut index, &mut buffer)?;
-        }
-        Ok(index)
     }
 
     pub fn begin_index(&self, stride: u64) -> Index {
@@ -173,19 +109,6 @@ impl<R: Read + Seek> Log<R> {
         self.input.seek(SeekFrom::Start(offset))?;
         self.input.read_exact(&mut buffer[..size])?;
         Ok(&buffer[..size])
-    }
-
-    pub fn whole_preview(&mut self) -> io::Result<String> {
-        self.input.seek(SeekFrom::Start(self.start))?;
-        let size = usize::try_from(self.end - self.start).map_err(io::Error::other)?;
-        let mut bytes = vec![0; size];
-        self.input.read_exact(&mut bytes)?;
-        let text = self
-            .encoding
-            .decode_without_bom_handling_and_without_replacement(&bytes)
-            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
-        let prefix = &text[..text.floor_char_boundary(PREVIEW_BYTES.min(text.len()))];
-        Ok(prefix.split_inclusive('\n').take(24).collect())
     }
 }
 
@@ -254,10 +177,6 @@ impl Index {
             return;
         }
         self.next_byte = offset.saturating_add(1024 * 1024);
-    }
-
-    pub fn capacity_bytes(&self) -> usize {
-        self.offsets.capacity() * 8 + self.far.capacity() * 16
     }
 
     pub fn locate(&self, row: u64) -> (u64, u64) {
@@ -361,5 +280,95 @@ impl Search {
             self.column = display_end(&suffix[..suffix.len() - keep], self.column);
         }
         self.pending.drain(..self.pending.len() - keep);
+    }
+}
+
+// Whole-file baselines and synchronous helpers are only used by the measurement tests.
+#[cfg(test)]
+#[allow(dead_code)]
+mod measurement {
+    use super::*;
+    const PREVIEW_BYTES: usize = 16 * 1024;
+    impl<R: Read + Seek> Log<R> {
+        pub fn decode(&mut self, visit: impl FnMut(&str) -> bool) -> io::Result<()> {
+            self.decode_from(self.start, visit)
+        }
+
+        fn decode_from(
+            &mut self,
+            offset: u64,
+            mut visit: impl FnMut(&str) -> bool,
+        ) -> io::Result<()> {
+            let mut stream = self.stream_at(offset);
+            let mut buffer = vec![0; BLOCK];
+            while !stream.done() {
+                if !visit(stream.step(self, &mut buffer)?) {
+                    break;
+                }
+            }
+            Ok(())
+        }
+
+        pub fn preview(&mut self) -> io::Result<String> {
+            self.read_page(self.start, 0)
+        }
+
+        pub fn page_at(&mut self, index: &Index, line: u64) -> io::Result<String> {
+            if line == 0 || line > index.lines {
+                return Err(io::Error::from(io::ErrorKind::InvalidInput));
+            }
+            let (anchor, skip) = index.locate(line - 1);
+            self.read_page(anchor, skip)
+        }
+
+        fn read_page(&mut self, offset: u64, mut skip: u64) -> io::Result<String> {
+            let mut page = String::new();
+            let mut lines = 0;
+            self.decode_from(offset, |text| {
+                for part in text.split_inclusive('\n') {
+                    if skip != 0 {
+                        skip -= u64::from(part.ends_with('\n'));
+                        continue;
+                    }
+                    let room = PREVIEW_BYTES - page.len();
+                    page.push_str(&part[..part.floor_char_boundary(room.min(part.len()))]);
+                    lines += usize::from(part.ends_with('\n'));
+                    if lines == 24 || part.len() >= room {
+                        return false;
+                    }
+                }
+                true
+            })?;
+            Ok(page)
+        }
+
+        /// Only LF (including CRLF) starts a new line. Offsets are source bytes.
+        /// In well-formed UTF-8 and GB18030, LF cannot occur inside a character.
+        pub fn index(&mut self, stride: u64) -> io::Result<Index> {
+            let mut index = self.begin_index(stride);
+            let mut buffer = vec![0; BLOCK];
+            while !index.done() {
+                self.index_step(&mut index, &mut buffer)?;
+            }
+            Ok(index)
+        }
+
+        pub fn whole_preview(&mut self) -> io::Result<String> {
+            self.input.seek(SeekFrom::Start(self.start))?;
+            let size = usize::try_from(self.end - self.start).map_err(io::Error::other)?;
+            let mut bytes = vec![0; size];
+            self.input.read_exact(&mut bytes)?;
+            let text = self
+                .encoding
+                .decode_without_bom_handling_and_without_replacement(&bytes)
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+            let prefix = &text[..text.floor_char_boundary(PREVIEW_BYTES.min(text.len()))];
+            Ok(prefix.split_inclusive('\n').take(24).collect())
+        }
+    }
+    impl Index {
+        pub fn capacity_bytes(&self) -> usize {
+            self.offsets.capacity() * 8 + self.far.capacity() * 16
+        }
     }
 }

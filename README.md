@@ -98,6 +98,7 @@ unknown verbs as paths and may automatically extract the following archive.
 .\toss.exe test archive.zip
 .\toss.exe pack .\Documents\
 .\toss.exe view report.docx
+.\toss.exe view server.log
 .\toss.exe play music.flac
 .\toss.exe info unknown.bin
 .\toss.exe info .\program.exe .\library.dll
@@ -249,6 +250,48 @@ up to 10,000 parts.
 ```powershell
 .\toss.exe split file.iso 100000000 file-parts
 .\toss.exe join file-parts\manifest.json restored.iso
+```
+
+## Interactive text and log reading
+
+Run `toss view server.log` or `toss view notes.txt` with both standard input
+and standard output attached to a terminal. The `text-reader` feature ships in
+`full`. It accepts one regular, non-symlink file with a `.log` or `.txt` suffix
+(case-insensitive) after the existing format checks leave the type unknown.
+Opening the path directly or using `toss info` still prints metadata. Redirecting
+either stream or supplying multiple text files leaves `view` unsupported
+(exit 3).
+
+The reader samples the first 64 KiB. It accepts nonblank UTF-8 text and
+BOM-marked UTF-16 LE/BE. Binary-looking samples are rejected. A later decoding
+error restores the terminal and reports an invalid input (exit 6). The reader
+treats LF and CRLF as line endings, expands tabs to four-column stops and
+displays control characters as inert text. Reading starts before indexing
+finishes.
+
+| Key | Action |
+| --- | --- |
+| Up / Down, Page Up / Page Down | Scroll by line or page |
+| Home / End | Return to the start or request the last page |
+| Left / Right, Shift + Left / Right | Scroll by eight columns or one screen width |
+| `g` or `c`, number, Enter | Jump to a line or display column, starting at 1 |
+| `/`, text, Enter | Start a case-sensitive literal search |
+| `n` / `N` | Cycle through matching lines, moving the first match into view |
+| `p` | Pause or resume indexing and search |
+| Esc | Close the prompt, clear search or stop indexing until resumed |
+| `r` | Reopen the file from the start |
+| `q` or Ctrl+C | Quit outside a prompt, or use Ctrl+C at any time |
+
+Search counts matching lines and retains the first 4096 for navigation.
+On file replacement, a change in size or a new modification time, the reader
+pauses and prompts for a reload. Press `r` to check the new file and start over.
+In-place edits preserving both size and modification time can go undetected.
+A jump within a very long line may need to decode the line again from the start.
+
+The standalone development example also accepts an explicit GB18030 fallback.
+
+```text
+cargo run --locked --release --example text_reader -- --gb18030 legacy.log
 ```
 
 ## EPUB reading
@@ -463,41 +506,6 @@ See [TESTING.md](TESTING.md) for the release test results and remaining device,
 format and first-use checks. When reporting a bug, include the Toss version,
 operating system, command or action, observed behaviour and a shareable minimal
 sample. Avoid posting private documents.
-
-### Standalone terminal reader (development example)
-
-Build or run the log reader from a checkout with a real terminal attached.
-It has its own executable and leaves Toss's file dispatch unchanged.
-
-```text
-cargo run --locked --release --example text_reader -- server.log
-cargo run --locked --release --example text_reader -- --gb18030 legacy.log
-```
-
-The reader opens one regular file read-only. A byte order mark selects UTF-8
-or UTF-16 LE/BE. Without one it uses UTF-8 unless you specify GB18030.
-Decoding is strict. The viewer treats LF and CRLF as line endings, expands
-tabs to four-column stops and displays control characters as inert text.
-It starts reading before the line index is complete.
-
-| Key | Action |
-| --- | --- |
-| Up / Down, Page Up / Page Down | Scroll by line or page |
-| Home / End | Return to the start or request the last page |
-| Left / Right, Shift + Left / Right | Scroll by eight columns or one screen width |
-| `g` or `c`, number, Enter | Jump to a line or display column, starting at 1 |
-| `/`, text, Enter | Start a case-sensitive literal search |
-| `n` / `N` | Cycle through matching lines, moving the first match into view |
-| `p` | Pause or resume indexing and search |
-| Esc | Close the prompt, clear search or stop indexing until resumed |
-| `r` | Reopen the file from the start |
-| `q` or Ctrl+C | Quit outside a prompt, or use Ctrl+C at any time |
-
-Search counts matching lines and retains the first 4096 for navigation.
-When the file size or modification time changes, the reader suspends scans
-and prompts for a reload. It does not follow a growing log automatically.
-Rewrites preserving both attributes can go undetected. A jump within a very
-long line may need to decode the line again from the beginning.
 
 ## Dependencies and provenance
 

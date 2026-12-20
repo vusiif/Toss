@@ -1,5 +1,14 @@
 # Toss 验收记录
 
+## 2026-12-20 显式交互式文本阅读
+
+`text-reader` 已纳入 `full`，保留空默认特性集。仅当标准输入、输出均为终端且用户只给出一个普通的非符号链接 `.txt` 或 `.log` 时，显式 `view` 才尝试文本阅读。已支持的类型保留原分派。自动模式和 `info` 仍显示未知文件元数据。独立示例与正式版本共用[阅读器](src/backend/text_reader/mod.rs)，详见[使用说明](README.md#interactive-text-and-log-reading)。
+
+- [分类](src/detection/mod.rs)、[采样](src/backend/text_reader/sample.rs)、索引、搜索与视口读取共用打开的文件。采样上限 64 KiB，另读 1 字节区分样本边界和文件末尾。UTF-8 或带 BOM 的 UTF-16 文本可进入阅读器。样本不能保证全文有效，纯可打印字节的二进制内容也可能通过。后续读取到无效编码时恢复终端并返回 6。
+- [源文件检查](src/backend/text_reader/source.rs) 除长度和修改时间外，在 Linux 上比较设备与 inode，在 Windows 上比较卷序列号与文件索引。同长度、同修改时间的路径替换会暂停扫描，按 `r` 后重新分类和采样。保留长度与修改时间的原地改写仍可能漏检。
+- Windows 最小构建测试通过 177 项，忽略 4 项。全特性运行主程序单元测试、`info`、`text_reader` 和同名示例，通过 290 项，忽略 4 项。全目标全特性严格 Clippy、格式检查均通过。独立隐藏控制台复测 `full` 发布版的 28 个未知类型样本，11 个正常阅读，16 个返回 3，1 个在采样后遇到无效编码返回 6。全部恢复控制台输入模式。
+- WSL 分别启用 `text-reader` 和 `text-reader,content-detection`，上述测试目标每组通过 158 项，忽略 1 项。每组另测 18 次伪终端调用，覆盖搜索、替换、重载时拒绝 PDF、单端重定向、FIFO、符号链接和延迟解码错误。可用 `cargo test --locked --features text-reader --test text_reader terminal::` 单独复验[正常退出及错误退出后的终端恢复](tests/text_reader/terminal.rs)。
+
 ## 2026-12-20 Linux 命名管道回归
 
 [文件分类](src/detection/mod.rs) 在按扩展名分派或读取文件头之前先检查目标是否为普通文件。此前最小构建会跳过这一步。在 WSL 中运行 `cargo test --locked --no-default-features --test info fifo_detection`，修复前自动模式访问无写入端的 FIFO 时阻塞，5 秒后由 `timeout` 终止，退出码为 124。
@@ -72,7 +81,7 @@ Windows 最小和全特性各通过 12 项文本测试，WSL 最小构建通过 
 
 ## 2026-12-19 独立终端文本阅读器
 
-[开发示例](examples/text_reader.rs) 和 [按键说明](README.md#standalone-terminal-reader-development-example)。以 `1a9e3ad0` 为基线，Windows、Rust 1.100.1。使用 `cargo build --locked --offline --release --example text_reader --target-dir target/text-reader` 构建。每个样本单独启动隐藏控制台，先预热一次，再跑五轮取中位数。计时从启动进程到实际读到含标记的首屏，工作集取自阅读器进程。峰值截至最后一次交互，包含后台任务和终端绘制。与下节仅测文件读取的数字分开看。
+[开发示例](examples/text_reader.rs) 和 [按键说明](README.md#interactive-text-and-log-reading)。以 `1a9e3ad0` 为基线，Windows、Rust 1.100.1。使用 `cargo build --locked --offline --release --example text_reader --target-dir target/text-reader` 构建。每个样本单独启动隐藏控制台，先预热一次，再跑五轮取中位数。计时从启动进程到实际读到含标记的首屏，工作集取自阅读器进程。峰值截至最后一次交互，包含后台任务和终端绘制。与下节仅测文件读取的数字分开看。
 
 | 合成样本 | 首屏 ms | 首屏工作集 MiB | 峰值工作集 MiB |
 | --- | ---: | ---: | ---: |
@@ -83,13 +92,13 @@ Windows 最小和全特性各通过 12 项文本测试，WSL 最小构建通过 
 
 - 大日志每行 128 字节。首屏后暂停和恢复索引，取消未命中的搜索，首尾往返，跳转第 99999 行，循环访问第 500 和第 200000 行的两条命中。长行样本的 `needleX` 从零基字节偏移 65532 开始，横跨 64 KiB 边界，验证按列跳转、左右滚动和搜索自动定位。
 - 追加和截断后均验证变化提示和手动重载。无效 UTF-16 数据导致解码失败，Windows 和 WSL 均检查退出后终端模式和备用屏幕恢复。另检查非终端输入拒绝、WSL 伪终端搜索、控制序列不生效。
-- `cargo test --locked --offline --test text_reader --example text_reader` 在 Windows 最小构建、全特性以及 WSL 最小构建各通过 7 项读取测试和 5 项[交互状态测试](examples/text_reader/tests.rs)，各忽略 1 项手动测量。Windows 最小构建完整测试 169 通过、4 忽略，全目标全特性严格 Clippy 和格式检查通过。
+- `cargo test --locked --offline --test text_reader --example text_reader` 在 Windows 最小构建、全特性以及 WSL 最小构建各通过 7 项读取测试和 5 项[交互状态测试](src/backend/text_reader/tests.rs)，各忽略 1 项手动测量。Windows 最小构建完整测试 169 通过、4 忽略，全目标全特性严格 Clippy 和格式检查通过。
 
-[工作线程](examples/text_reader.rs) 交替推进视口、索引和搜索，共用同一文件句柄，每项每轮最多读取 64 KiB。输入队列和待绘帧均有上限。搜索保留前 4096 个命中行及首个命中的显示列。视口最多显示 256 行、1024 列，按字符估算终端宽度，复杂组合字符和表情的宽度可能与终端不同。文件变化依赖长度及修改时间，未提供不可变快照。当前示例不改变正式文件分派。
+[工作线程](src/backend/text_reader/mod.rs) 交替推进视口、索引和搜索，共用同一文件句柄，每项每轮最多读取 64 KiB。输入队列和待绘帧均有上限。搜索保留前 4096 个命中行及首个命中的显示列。视口最多显示 256 行、1024 列，按字符估算终端宽度，复杂组合字符和表情的宽度可能与终端不同。文件变化依赖长度及修改时间，未提供不可变快照。当时的独立示例未改变正式文件分派。
 
 ## 2026-12-19 大文件文本阅读原型
 
-[读取原型](examples/text_reader/scan.rs) 和 [测量入口](tests/text_reader.rs) 在此阶段仅编进测试。基线 `20b510b8`，复用锁文件里的 encoding_rs 0.8.35。没有新增文件识别、命令或终端界面。下文的首屏是从打开文件到取得至多 24 行或 16 KiB UTF-8 文本的时间，尚未计入终端排版和绘制。
+[读取原型](src/backend/text_reader/scan.rs) 和 [测量入口](tests/text_reader.rs) 在此阶段仅编进测试。基线 `20b510b8`，复用锁文件里的 encoding_rs 0.8.35。没有新增文件识别、命令或终端界面。下文的首屏是从打开文件到取得至多 24 行或 16 KiB UTF-8 文本的时间，尚未计入终端排版和绘制。
 
 Windows，Rust 1.100.1，release 构建。每个阶段在独立测试进程中运行，预热一次，交替正序和逆序执行五轮取中位数。峰值为测试进程的 `PeakWorkingSetSize`，包含测试框架。各阶段独立，不能相加当作完整阅读器的内存。时间在进程内测量，使用系统文件缓存。
 

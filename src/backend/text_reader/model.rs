@@ -1,5 +1,6 @@
 use super::{
     scan::{BLOCK, Index, Log, Search, Stream, printable},
+    source::{Source, Stamp},
     window::Window,
 };
 use encoding_rs::Encoding;
@@ -10,7 +11,6 @@ use std::{
     fs::File,
     io,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 struct Find {
@@ -23,7 +23,8 @@ pub struct Reader {
     path: PathBuf,
     fallback: &'static Encoding,
     log: Log<File>,
-    modified: Option<SystemTime>,
+    stamp: Stamp,
+    reopen: fn(&Path) -> io::Result<Source>,
     index: Index,
     buffer: Vec<u8>,
     window: Window,
@@ -37,23 +38,25 @@ pub struct Reader {
 }
 
 impl Reader {
-    pub fn open(path: &Path, fallback: &'static Encoding, size: (u16, u16)) -> io::Result<Self> {
-        if !path.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "expected a regular file",
-            ));
+    pub fn new(
+        path: &Path,
+        source: Source,
+        fallback: &'static Encoding,
+        size: (u16, u16),
+        reopen: fn(&Path) -> io::Result<Source>,
+    ) -> io::Result<Self> {
+        let log = Log::open(source.file, fallback)?;
+        if !source.stamp.matches(path) {
+            return Err(io::Error::other("file changed while opening"));
         }
-        let file = File::open(path)?;
-        let modified = file.metadata()?.modified().ok();
-        let log = Log::open(file, fallback)?;
         let index = log.begin_index(1024);
         let window = Window::new(&log, &index, 1, 0, size);
         Ok(Self {
             path: path.into(),
             fallback,
             log,
-            modified,
+            stamp: source.stamp,
+            reopen,
             index,
             buffer: vec![0; BLOCK],
             window,
@@ -71,9 +74,7 @@ impl Reader {
         if self.stale {
             return false;
         }
-        let meta = self.path.metadata();
-        if matches!(meta, Ok(m) if m.len() == self.log.size() && m.modified().ok() == self.modified)
-        {
+        if self.stamp.matches(&self.path) {
             return false;
         }
         self.stale = true;
@@ -266,7 +267,9 @@ impl Reader {
     }
 
     fn reload(&mut self) {
-        match Self::open(&self.path, self.fallback, self.size) {
+        match (self.reopen)(&self.path)
+            .and_then(|source| Self::new(&self.path, source, self.fallback, self.size, self.reopen))
+        {
             Ok(reader) => *self = reader,
             Err(_) => self.message = "Reload failed - R retry".into(),
         }

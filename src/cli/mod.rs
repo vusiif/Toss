@@ -310,6 +310,9 @@ pub fn usage() -> String {
         if cfg!(feature = "inspect") {
             writeln!(f, "\n  info --verify-signature <path> ...  check PE and MSI signatures offline (Windows only)")?;
         }
+        if cfg!(feature = "text-reader") {
+            writeln!(f, "  view <file.log|file.txt>  read one text file in an interactive terminal")?;
+        }
         f.write_str(USAGE_TAIL)
     })
     .to_string()

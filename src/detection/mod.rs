@@ -112,9 +112,43 @@ pub(crate) fn classify_regular_file(path: &Path) -> Kind {
 
 #[cfg(feature = "content-detection")]
 fn probe(path: &Path, hint: Option<Kind>) -> Option<Kind> {
-    use kindprobe::{DetectOptions, Identification, Inspection, Verification};
+    let result = kindprobe::detect_path_core(path, &kindprobe::DetectOptions::default()).ok()?;
+    probe_kind(result, hint)
+}
 
-    let result = kindprobe::detect_path_core(path, &DetectOptions::default()).ok()?;
+/// Keep classification, the text sample and subsequent reads on the same handle.
+#[cfg(feature = "text-reader")]
+pub(crate) fn classify_open(path: &Path, file: &mut File) -> std::io::Result<Kind> {
+    use std::io::Seek;
+
+    let hint = kind_from_extension(path);
+    #[cfg(feature = "content-detection")]
+    {
+        let options = kindprobe::DetectOptions {
+            extension_hint: path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(str::to_owned),
+            ..Default::default()
+        };
+        if let Ok(result) = kindprobe::detect_reader_core(file, &options)
+            && let Some(kind) = probe_kind(result, hint)
+        {
+            return Ok(kind);
+        }
+    }
+    if let Some(kind) = hint {
+        return Ok(kind);
+    }
+    file.rewind()?;
+    let mut header = [0; SNIFF_LEN];
+    let count = fill_header(file, &mut header)?;
+    Ok(kind_from_magic(&header[..count]).unwrap_or(Kind::Unknown))
+}
+
+#[cfg(feature = "content-detection")]
+fn probe_kind(result: kindprobe::DetectionCore, hint: Option<Kind>) -> Option<Kind> {
+    use kindprobe::{Identification, Inspection, Verification};
     if hint == Some(Kind::Archive)
         && result
             .warning
@@ -216,19 +250,21 @@ fn sniff(path: &Path) -> Option<Kind> {
 /// Returns `None` if the file cannot be opened or read; the caller then
 /// falls back to whatever the extension said, rather than failing (§7).
 fn read_header(path: &Path, buf: &mut [u8]) -> Option<usize> {
-    let mut file = File::open(path).ok()?;
+    fill_header(&mut File::open(path).ok()?, buf).ok()
+}
 
+fn fill_header(file: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
     let mut filled = 0;
     while filled < buf.len() {
         match file.read(&mut buf[filled..]) {
             Ok(0) => break,
             Ok(count) => filled += count,
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return None,
+            Err(err) => return Err(err),
         }
     }
 
-    Some(filled)
+    Ok(filled)
 }
 
 fn kind_from_magic(header: &[u8]) -> Option<Kind> {

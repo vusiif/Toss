@@ -7,7 +7,14 @@ use tempfile::NamedTempFile;
 fn open(bytes: &[u8]) -> (NamedTempFile, Reader) {
     let mut file = NamedTempFile::new().unwrap();
     file.write_all(bytes).unwrap();
-    let reader = Reader::open(file.path(), UTF_8, (60, 9)).unwrap();
+    let reader = Reader::new(
+        file.path(),
+        Source::open(file.path()).unwrap(),
+        UTF_8,
+        (60, 9),
+        Source::open,
+    )
+    .unwrap();
     (file, reader)
 }
 
@@ -121,4 +128,54 @@ fn reload_discards_old_index_search_and_pending_navigation() {
     press(&mut app, Char('r'));
     assert_eq!(app.index.lines, 0);
     assert!(app.window.rows.is_empty());
+}
+
+#[test]
+fn replacement_with_the_same_length_and_timestamp_invalidates_the_index() {
+    use std::fs::{self, File};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.log");
+    fs::write(&path, "first\n").unwrap();
+    let modified = path.metadata().unwrap().modified().unwrap();
+    let source = Source::open(&path).unwrap();
+    let mut app = Reader::new(&path, source, UTF_8, (60, 9), Source::open).unwrap();
+    finish(&mut app);
+    assert!(!app.check_file());
+    fs::rename(&path, dir.path().join("old.log")).unwrap();
+    fs::write(&path, "other\n").unwrap();
+    File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
+    assert!(app.check_file());
+    assert!(app.stale && !app.busy());
+    assert_eq!(app.window.rows[0], "first");
+    press(&mut app, Char('r'));
+    finish(&mut app);
+    assert_eq!(app.window.rows[0], "other");
+}
+
+#[test]
+fn replacement_between_sampling_and_view_does_not_switch_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.log");
+    std::fs::write(&path, "one").unwrap();
+    let source = Source::open(&path).unwrap();
+    std::fs::rename(&path, dir.path().join("old")).unwrap();
+    std::fs::write(&path, "two").unwrap();
+    assert!(Reader::new(&path, source, UTF_8, (60, 9), Source::open).is_err());
+}
+
+#[test]
+fn delayed_invalid_encoding_is_reported_when_search_reaches_it() {
+    let mut data = vec![b'\n'; BLOCK];
+    data.push(0xff);
+    let (_file, mut app) = open(&data);
+    finish(&mut app);
+    app.submit('/', "missing".into());
+    app.step().unwrap();
+    assert_eq!(app.step().unwrap_err().kind(), io::ErrorKind::InvalidData);
 }

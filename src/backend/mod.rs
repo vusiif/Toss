@@ -31,6 +31,9 @@ pub mod archive;
 #[cfg(feature = "epub")]
 pub mod epub;
 
+#[cfg(feature = "text-reader")]
+pub mod text_reader;
+
 #[cfg(feature = "pdf")]
 pub mod pdf;
 

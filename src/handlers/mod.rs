@@ -29,6 +29,8 @@ pub mod image;
 pub mod media;
 pub mod pdf;
 pub mod spreadsheet;
+#[cfg(feature = "text-reader")]
+pub mod text;
 pub mod word;
 
 #[cfg(test)]

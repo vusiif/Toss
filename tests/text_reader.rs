@@ -1,8 +1,11 @@
-//! Large log reader feasibility checks, separate from the shipping binary.
+//! Large log reader regression and measurement tests.
 #[path = "text_reader/boundary.rs"]
 mod boundary;
-#[path = "../examples/text_reader/scan.rs"]
+#[path = "../src/backend/text_reader/scan.rs"]
 pub mod scan;
+#[cfg(all(target_os = "linux", feature = "text-reader"))]
+#[path = "text_reader/terminal.rs"]
+mod terminal;
 
 use encoding_rs::{GB18030, UTF_8};
 use scan::{BLOCK, Log, Search};

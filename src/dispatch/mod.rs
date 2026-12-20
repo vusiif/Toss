@@ -59,6 +59,19 @@ pub fn run(command: Command) -> Result<(), TossError> {
         Command::Automatic { paths } => run_automatic(&paths),
         Command::Explicit { verb, args } => {
             let inputs = resolve_inputs(&args)?;
+            #[cfg(feature = "text-reader")]
+            if verb == Verb::View
+                && let [Input::File(path)] = inputs.as_slice()
+                && crate::handlers::text::interactive(path)
+            {
+                let (kind, source) = crate::handlers::text::open(path)
+                    .map_err(|err| TossError::from_io(path, err))?;
+                if kind == Kind::Unknown {
+                    return crate::handlers::text::view(path, source);
+                }
+                // A supported format keeps its regular viewer, even under a .log name.
+                return route(Some(verb), &inputs[0], || kind);
+            }
             for input in &inputs {
                 route(Some(verb), input, || detection::classify(input))?;
             }
