@@ -6,7 +6,7 @@ use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
 
 use super::super::decode::decode;
 use super::paint::bitmap_info;
-use super::{drawn_size, outer_size, point_of, within_half_screen};
+use super::{drawn_size, outer_size, point_of, within_half_screen, zoom_key};
 use crate::platform::image::pan;
 use crate::platform::raster::Decoded;
 
@@ -140,6 +140,16 @@ fn the_limit_the_rule_allows_is_where_the_picture_edge_lands() {
     );
     assert_eq!(origin.0 + content.0, viewport.0, "x: edge meets edge");
     assert_eq!(origin.1 + content.1, viewport.1, "y: edge meets edge");
+}
+
+#[test]
+fn zoom_keys_move_one_wheel_detent_and_leave_other_keys_alone() {
+    // Main row and numeric keypad, by their documented virtual-key codes.
+    assert_eq!([0xBB, 0x6B].map(zoom_key), [Some(120); 2]);
+    assert_eq!([0xBD, 0x6D].map(zoom_key), [Some(-120); 2]);
+    for key in [b'F', b'1', b'0', 0x1B, 0x25, 0x27].map(u16::from) {
+        assert_eq!(zoom_key(key), None, "{key:#x}");
+    }
 }
 
 #[test]

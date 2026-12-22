@@ -91,12 +91,14 @@ pub(crate) fn corrupt(path: &Path, context: &str) -> TossError {
 /// advertising what is not built, and that applies to a console the user
 /// reads exactly as it applies to a README: a key printed here is a promise.
 pub(crate) fn summary(path: &Path, image: &Decoded, bytes: Option<u64>) -> String {
-    summary_with(path, image, bytes, &WINDOW_CONTROLS)
+    summary_with(path, image, bytes, WINDOW_CONTROLS)
 }
 
 /// The keys every viewer *window* answers to.
-pub(crate) const WINDOW_CONTROLS: [(&str, &str); 6] = [
+pub(crate) const WINDOW_CONTROLS: &[(&str, &str)] = &[
     ("Wheel", "Zoom around cursor"),
+    #[cfg(windows)]
+    ("+ / -", "Zoom in / out"),
     ("Left drag", "Pan"),
     ("Left/Right", "Previous / next image"),
     ("F", "Restore automatic fit"),
@@ -143,7 +145,9 @@ fn picture_status(path: &Path, image: &Decoded, bytes: Option<u64>) -> String {
 /// smaller set the terminal fallback does (`window == false`).
 #[cfg(feature = "pdf")]
 pub(crate) fn pdf_summary(path: &Path, pages: usize, window: bool) -> String {
-    let controls = if window {
+    let controls = if window && cfg!(windows) {
+        "←/→ or PgUp/PgDn: page | wheel or +/-: zoom | drag: pan | F: auto-fit | 1: 144 dpi | Esc: close"
+    } else if window {
         "←/→ or PgUp/PgDn: page | wheel: zoom | drag: pan | F: auto-fit | 1: 144 dpi | Esc: close"
     } else {
         "←/→ or PgUp/PgDn: page | Esc or q: close"
@@ -288,7 +292,7 @@ impl ViewerConsole {
         let header = match source {
             Source::Images(_) if line.is_some() => {
                 let mut text = String::from("Toss — Image Viewer\n");
-                write_controls(&mut text, &WINDOW_CONTROLS);
+                write_controls(&mut text, WINDOW_CONTROLS);
                 text
             }
             Source::Images(images) => {
@@ -401,6 +405,8 @@ mod tests {
                 "{key:?} is not padded before its action: {after:?}"
             );
         }
+        // Only the Windows window answers to the zoom keys.
+        assert_eq!(controls.contains("  + / -  "), cfg!(windows), "{text}");
     }
 
     #[test]

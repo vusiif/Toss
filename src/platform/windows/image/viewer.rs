@@ -17,7 +17,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT,
+    ReleaseCapture, SetCapture, VK_ADD, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_OEM_MINUS, VK_OEM_PLUS,
+    VK_PRIOR, VK_RIGHT, VK_SUBTRACT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -456,31 +457,9 @@ unsafe extern "system" fn window_proc(
                 // unsigned, and a scroll down becomes a scroll up.
                 let wheel = (wparam.0 >> 16) as u16 as i16;
 
-                let fit =
-                    zoom::fit_factor((state.image.width, state.image.height), client_size(window));
-                let next = zoom::wheel_factor(state.zoom, wheel, fit);
-
-                if next != state.zoom {
-                    let old_factor = state.zoom;
-                    let new_factor = next;
-                    state.zoom = next;
-                    state.auto_fit = false;
-                    // A wheel event ends any drag measured at the old scale.
-                    state.drag = None;
-
-                    // Keep the logical image pixel directly underneath the cursor
-                    // stationary across zoom changes (§13.9 of IMAGE_VIEWER.md).
-                    let cursor = client_point_of(window, lparam);
-                    let target_origin =
-                        zoom::anchor_origin(state.origin, cursor, old_factor, new_factor);
-                    let content = drawn_size(&state.image, new_factor);
-                    state.origin = pan::positioned(target_origin, content, client_size(window));
-
-                    // SAFETY: the window is live; a null rectangle means the
-                    // whole client area, which is exactly what a zoom
-                    // changes. Painting fills only the uncovered borders.
-                    let _ = InvalidateRect(Some(window), None, false);
-                }
+                // The pixel under the cursor stays put (§13.9 of IMAGE_VIEWER.md).
+                let cursor = client_point_of(window, lparam);
+                zoom_by(state, window, wheel, cursor);
 
                 LRESULT(0)
             }
@@ -600,6 +579,7 @@ unsafe extern "system" fn window_proc(
                 // Supported shortcuts:
                 // Left/Right: previous/next image
                 // Esc: close viewer
+                // + / -: zoom around the middle of the window
                 // F: fit-to-window
                 // 1: actual size (100%)
                 let title = match u16::try_from(wparam.0) {
@@ -619,6 +599,12 @@ unsafe extern "system" fn window_proc(
                     }
                     Ok(key) if key == b'1' as u16 => {
                         actual_size(&mut *(slot as *mut ViewerState), window);
+                        None
+                    }
+                    Ok(key) if let Some(delta) = zoom_key(key) => {
+                        let (width, height) = client_size(window);
+                        let middle = (width / 2, height / 2);
+                        zoom_by(&mut *(slot as *mut ViewerState), window, delta, middle);
                         None
                     }
                     _ => return DefWindowProcW(window, message, wparam, lparam),
@@ -659,6 +645,41 @@ fn resize_view(state: &mut ViewerState, window: HWND) {
         state.auto_fit,
     );
     state.drag = None;
+}
+
+/// The wheel movement a zoom key stands for: one detent in or out.
+///
+/// The main-row keys are matched by position, so `=` zooms in without Shift.
+fn zoom_key(key: u16) -> Option<i16> {
+    if key == VK_OEM_PLUS.0 || key == VK_ADD.0 {
+        Some(120)
+    } else if key == VK_OEM_MINUS.0 || key == VK_SUBTRACT.0 {
+        Some(-120)
+    } else {
+        None
+    }
+}
+
+/// Zoom by `delta` wheel units, keeping the image pixel at `anchor` (client
+/// coordinates) in place as far as the pan limits allow.
+fn zoom_by(state: &mut ViewerState, window: HWND, delta: i16, anchor: (i32, i32)) {
+    let client = client_size(window);
+    let fit = zoom::fit_factor((state.image.width, state.image.height), client);
+    let next = zoom::wheel_factor(state.zoom, delta, fit);
+    if next == state.zoom {
+        return;
+    }
+    let target = zoom::anchor_origin(state.origin, anchor, state.zoom, next);
+    state.origin = pan::positioned(target, drawn_size(&state.image, next), client);
+    state.zoom = next;
+    state.auto_fit = false;
+    // Zooming ends any drag measured at the old scale.
+    state.drag = None;
+    // SAFETY: the window is live; a null rectangle means the whole client
+    // area, which is what a zoom changes.
+    unsafe {
+        let _ = InvalidateRect(Some(window), None, false);
+    }
 }
 
 /// Restore automatic fit, including subsequent window resizes.

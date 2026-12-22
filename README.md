@@ -383,6 +383,7 @@ require up to 512 MiB for its pixel buffer, plus codec working memory.
 
 Images fit the window on opening and follow window resizing until manually
 zoomed. Use the mouse wheel to zoom and drag to pan; `F` returns to fit mode.
+On Windows, `+` and `-` also zoom, around the middle of the window.
 Left / Right browse neighbouring supported images, or turn PDF pages. PDF
 navigation stops at the first and last pages.
 
