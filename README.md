@@ -20,7 +20,7 @@ may support fewer features.
 |---|---|
 | ZIP, 7z, RAR, TAR, TAR.GZ, TGZ, TAR.XZ, TXZ | Extract beside the archive into a new directory |
 | Directory | Create a 7z archive |
-| JPEG, PNG, BMP, GIF | Open the image viewer |
+| JPEG, PNG, BMP, GIF, WebP | Open the image viewer |
 | MP4, MKV, WebM, AVI, MOV, MP3, FLAC, WAV | Attempt playback on the platform's media backend |
 | DOCX | Read text, paragraphs and tables in the terminal, with supported picture previews |
 | Word 97–2003 DOC | Read supported text, tables and pictures in the terminal |
@@ -375,7 +375,11 @@ The native image decoder limits output to 32,768 pixels per side, 64 Mi pixels
 and 256 MiB of BGRA storage, with recoverable buffer allocation errors. This
 does not cap all allocations inside Windows image codecs.
 
-The Windows and portable image viewers apply JPEG EXIF orientation, including
+WebP uses a bundled decoder on every platform, so Windows needs no WebP
+extension. Lossy, lossless and transparent images are supported. Animated WebP
+shows its first frame. Embedded colour profiles are not applied.
+
+The Windows and portable image viewers apply JPEG and WebP EXIF orientation, including
 mirrored photos. Missing or invalid tags leave the stored orientation unchanged.
 Axis swaps reuse the pixel buffer and need at most 8 MiB of visited bits.
 Portable decoding converts pixels in place. A 16-bit RGBA source can temporarily

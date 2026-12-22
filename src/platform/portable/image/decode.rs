@@ -13,11 +13,15 @@ use image_codecs::{ColorType, ImageDecoder, ImageError, ImageReader, Limits};
 
 use crate::core::error::TossError;
 use crate::platform::raster::{
-    Decoded, MAX_DIMENSION, MAX_PIXEL_BYTES, corrupt, pixel_buffer, pixel_layout,
+    Decoded, MAX_DIMENSION, MAX_PIXEL_BYTES, convert, corrupt, pixel_buffer, pixel_layout,
+    premultiplied_bgra, webp,
 };
 
 /// Decode `path` into premultiplied BGRA, or say why it could not be done.
 pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
+    if let Some(image) = webp::decode(path)? {
+        return Ok(image);
+    }
     let file = File::open(path).map_err(|err| TossError::from_io(path, err))?;
     let reader = ImageReader::new(BufReader::new(file))
         .with_guessed_format()
@@ -76,27 +80,8 @@ fn native_size(color: ColorType, bgra_length: usize, reported: u64) -> Option<us
     (bytes <= 8 && reported == expected as u64).then_some(expected)
 }
 
-/// Work backwards when expanding pixels and forwards when compressing them,
-/// so that a write never reaches an unread pixel. The buffer holds the
-/// larger of the packed source and BGRA destination.
-fn convert<const N: usize>(buffer: &mut [u8], map: impl Fn(&[u8; N]) -> [u8; 4]) {
-    let indices = 0..buffer.len() / N.max(4);
-    let convert_at = |i: usize| {
-        let pixel = map(buffer[i * N..].first_chunk::<N>().unwrap());
-        buffer[i * 4..][..4].copy_from_slice(&pixel);
-    };
-    if N < 4 {
-        indices.rev().for_each(convert_at);
-    } else {
-        indices.for_each(convert_at);
-    }
-}
-
 fn to_premultiplied_bgra(color: ColorType, buffer: &mut [u8]) -> Option<()> {
-    let bgra = |r: u8, g: u8, b: u8, a: u8| {
-        let premultiply = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
-        [premultiply(b), premultiply(g), premultiply(r), a]
-    };
+    let bgra = premultiplied_bgra;
     let wide =
         |chunk: &[u8], i: usize| (u16::from_ne_bytes([chunk[2 * i], chunk[2 * i + 1]]) >> 8) as u8;
     match color {
@@ -161,7 +146,8 @@ mod tests {
     const TOP_LEFT: [u8; 3] = [200, 60, 10];
 
     /// `(name, width, height)` — the same corpus the WIC decoder is held to.
-    const SAMPLES: [(&str, u32, u32); 6] = [
+    const SAMPLES: [(&str, u32, u32); 7] = [
+        ("odd.webp", 7, 5),
         ("odd.png", 7, 5),
         ("odd.bmp", 9, 4),
         ("small.gif", 5, 3),
@@ -170,7 +156,7 @@ mod tests {
         ("panel.png", 320, 200),
     ];
 
-    const LOSSLESS: [&str; 4] = ["odd.png", "odd.bmp", "small.gif", "panel.png"];
+    const LOSSLESS: [&str; 5] = ["odd.webp", "odd.png", "odd.bmp", "small.gif", "panel.png"];
 
     fn sample(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))

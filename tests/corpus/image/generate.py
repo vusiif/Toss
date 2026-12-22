@@ -17,6 +17,11 @@ the row stride wrong still succeeds on 8x8 and fails on 7x5:
     block.jpg        8 x 8   JPEG   lossy, dimensions only
     unicode ….png    3 x 3   PNG    non-ASCII file name
     panel.png      320 x 200 PNG    the one a person can actually look at
+    odd.webp         7 x 5   WebP   lossless, every pixel asserted
+    alpha.webp       3 x 1   WebP   lossless, half, no and full opacity
+    panel.webp     320 x 200 WebP   lossy (VP8)
+    animated.webp    6 x 4   WebP   two frames, the first one asserted
+    rotated.webp     3 x 2   WebP   EXIF orientation 6, shown as 2 x 3
     truncated.png      —     PNG    header cut in half, must not decode
 """
 
@@ -76,6 +81,23 @@ def main() -> None:
     panel_pixels[0, 0] = TOP_LEFT
     panel.save(ROOT / "panel.png", format="PNG")
 
+    painted((7, 5)).save(ROOT / "odd.webp", lossless=True)
+    alpha = Image.new("RGBA", (3, 1))
+    alpha.putdata([(255, 0, 0, 128), (0, 0, 0, 0), (0, 255, 0, 255)])
+    alpha.save(ROOT / "alpha.webp", lossless=True, exact=True)
+    smooth = Image.new("RGB", (320, 200))
+    smooth.putdata([(x * 255 // 319, y * 255 // 199, 128) for y in range(200) for x in range(320)])
+    smooth.save(ROOT / "panel.webp", quality=90)
+    frames = [Image.new("RGB", (6, 4), color) for color in (TOP_LEFT, SECOND)]
+    frames[0].save(
+        ROOT / "animated.webp", save_all=True, append_images=frames[1:], duration=200, lossless=True
+    )
+    rotated = Image.new("RGB", (3, 2))
+    rotated.putdata([(red, 0, 0) for red in (10, 20, 30, 40, 50, 60)])
+    exif = Image.Exif()
+    exif[274] = 6
+    rotated.save(ROOT / "rotated.webp", lossless=True, exif=exif)
+
     # Cut inside the header, not at the tail. A PNG whose IDAT merely stops
     # halfway is tolerated by WIC: it returns the rows it managed to read and
     # zeroes the rest, so a test built on that would be asserting an
@@ -86,7 +108,7 @@ def main() -> None:
     (ROOT / "truncated.png").write_bytes(whole[: int(len(whole) * 0.3)])
 
     for path in sorted(ROOT.iterdir()):
-        if path.suffix.lower() in {".png", ".jpg", ".bmp", ".gif"}:
+        if path.suffix.lower() in {".png", ".jpg", ".bmp", ".gif", ".webp"}:
             print(f"{path.name}: {path.stat().st_size} bytes")
 
 

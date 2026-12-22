@@ -200,7 +200,7 @@ fn probe_kind(result: kindprobe::DetectionCore, hint: Option<Kind>) -> Option<Ki
         "xlsx" | "xlsm" if result.verification == Verification::Structure => Some(Kind::Workbook),
         "epub" if result.verification == Verification::Structure => Some(Kind::Epub),
         "pdf" => Some(Kind::Pdf),
-        "jpeg" | "png" | "bmp" | "gif" => Some(Kind::Image),
+        "jpeg" | "png" | "bmp" | "gif" | "webp" => Some(Kind::Image),
         "mp4" | "mov" | "mkv" | "webm" | "avi" | "mp3" | "flac" | "wav" => Some(Kind::Media),
         // A confirmed ZIP package with an archive suffix can still be extracted.
         // For example, an ordinary ZIP with a JAR manifest often has a .zip name.
@@ -243,7 +243,7 @@ fn kind_from_extension(path: &Path) -> Option<Kind> {
         "zip" | "7z" | "rar" | "tar" | "tgz" | "txz" => Some(Kind::Archive),
         "gz" | "xz" if compressed_tar_stem(path).is_some() => Some(Kind::Archive),
         // v0.1 images (§18.3)
-        "jpg" | "jpeg" | "png" | "bmp" | "gif" => Some(Kind::Image),
+        "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" => Some(Kind::Image),
         // v0.1 media (§18.4)
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "mp3" | "flac" | "wav" => Some(Kind::Media),
         // Word documents (WORD_VIEWER.md §4.C)
@@ -312,8 +312,13 @@ fn kind_from_magic(header: &[u8]) -> Option<Kind> {
         return Some(Kind::Image);
     }
 
-    // Media. RIFF carries its form type at offset 8, so AVI and WAVE share
-    // a prefix and must be told apart by those four bytes.
+    // RIFF carries its form type at offset 8, so WebP, AVI and WAVE share a
+    // prefix and must be told apart by those four bytes.
+    if header.starts_with(b"RIFF") && header.get(8..12) == Some(&b"WEBP"[..]) {
+        return Some(Kind::Image);
+    }
+
+    // Media
     if header.get(8..12) == Some(&b"AVI "[..]) || header.get(8..12) == Some(&b"WAVE"[..]) {
         return Some(Kind::Media);
     }
@@ -366,6 +371,7 @@ mod tests {
             ("a.png", Kind::Image),
             ("a.bmp", Kind::Image),
             ("a.gif", Kind::Image),
+            ("a.WebP", Kind::Image),
             ("a.mp4", Kind::Media),
             ("a.mkv", Kind::Media),
             ("a.webm", Kind::Media),
@@ -472,7 +478,8 @@ mod tests {
 
     #[test]
     fn magic_bytes_identify_each_family_without_a_usable_extension() {
-        let cases: [(&[u8], Kind); 16] = [
+        let cases: [(&[u8], Kind); 17] = [
+            (b"RIFF\x00\x00\x00\x00WEBPVP8 ", Kind::Image),
             (b"PK\x03\x04rest", Kind::Archive),
             (b"%PDF-1.7", Kind::Pdf),
             (b"PK\x05\x06", Kind::Archive),

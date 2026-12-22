@@ -16,6 +16,7 @@ use crate::platform::console::status::StatusLine;
 use crate::platform::image::nav;
 
 mod orientation;
+pub(crate) mod webp;
 #[cfg(test)]
 pub(crate) use orientation::check_jpeg_orientation;
 
@@ -68,6 +69,27 @@ pub(crate) fn pixel_buffer(length: usize) -> Result<Vec<u8>, TossError> {
         .map_err(|_| TossError::other("not enough memory for the decoded image"))?;
     pixels.resize(length, 0);
     Ok(pixels)
+}
+
+/// Work backwards when expanding pixels and forwards when compressing them,
+/// so that a write never reaches an unread pixel. The buffer holds the
+/// larger of the packed source and BGRA destination.
+pub(crate) fn convert<const N: usize>(buffer: &mut [u8], map: impl Fn(&[u8; N]) -> [u8; 4]) {
+    let indices = 0..buffer.len() / N.max(4);
+    let convert_at = |i: usize| {
+        let pixel = map(buffer[i * N..].first_chunk::<N>().unwrap());
+        buffer[i * 4..][..4].copy_from_slice(&pixel);
+    };
+    if N < 4 {
+        indices.rev().for_each(convert_at);
+    } else {
+        indices.for_each(convert_at);
+    }
+}
+
+pub(crate) fn premultiplied_bgra(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
+    let premultiply = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+    [premultiply(b), premultiply(g), premultiply(r), a]
 }
 
 /// The contents of `path` will not decode (§24: exit 6), in the words the
@@ -185,6 +207,7 @@ pub(crate) fn format_name(path: &Path) -> &'static str {
         Some(ext) if ext.eq_ignore_ascii_case("png") => "PNG",
         Some(ext) if ext.eq_ignore_ascii_case("bmp") => "BMP",
         Some(ext) if ext.eq_ignore_ascii_case("gif") => "GIF",
+        Some(ext) if ext.eq_ignore_ascii_case("webp") => "WebP",
         _ => "(none)",
     }
 }

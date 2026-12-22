@@ -132,6 +132,7 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 | `object` | Apache-2.0 OR MIT | Read-only PE headers and data structures behind the `inspect` feature | YES |
 | `memchr` | Unlicense OR MIT | Byte searching used by `object` and other crates | YES |
 | `windows` (+ its `windows-*` transitive crates) | MIT OR Apache-2.0 | Win32 bindings, behind the `image`/`media` features | YES |
+| `image-webp` | MIT OR Apache-2.0 | WebP decoding on every platform, behind the `image` feature | YES |
 | `proc-macro2`, `quote`, `syn`, `unicode-ident` | MIT OR Apache-2.0 (`unicode-ident` **also** carries the Unicode License v3 for its derived identifier data) | build-time only (`windows` crate codegen) | YES |
 
 The default Cargo feature set is empty. The full release build enables all

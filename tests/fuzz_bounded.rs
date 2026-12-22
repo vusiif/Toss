@@ -127,6 +127,7 @@ fn would_open_window(path: &Path, header: &[u8]) -> bool {
                     | "png"
                     | "bmp"
                     | "gif"
+                    | "webp"
                     | "mp4"
                     | "mkv"
                     | "webm"
@@ -148,8 +149,8 @@ fn would_open_window(path: &Path, header: &[u8]) -> bool {
     match extension.as_deref() {
         Some("zip" | "7z" | "rar") => return false, // archive handler: no window
         Some(
-            "jpg" | "jpeg" | "png" | "bmp" | "gif" | "mp4" | "mkv" | "webm" | "avi" | "mov" | "mp3"
-            | "flac" | "wav" | "pdf",
+            "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" | "mp4" | "mkv" | "webm" | "avi"
+            | "mov" | "mp3" | "flac" | "wav" | "pdf",
         ) => return true, // would route to a window
         _ => {}
     }
@@ -165,6 +166,7 @@ fn would_open_window(path: &Path, header: &[u8]) -> bool {
     }
 
     header.get(8..12) == Some(&b"AVI "[..])
+        || header.get(8..12) == Some(&b"WEBP"[..])
         || header.get(8..12) == Some(&b"WAVE"[..])
         || header.get(4..8) == Some(&b"ftyp"[..])
         || header.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])

@@ -26,10 +26,13 @@ use windows::Win32::System::Variant::VT_UI2;
 use windows::core::{Error, PCWSTR, w};
 
 use crate::core::error::TossError;
-use crate::platform::raster::{Decoded, corrupt, pixel_buffer, pixel_layout};
+use crate::platform::raster::{Decoded, corrupt, pixel_buffer, pixel_layout, webp};
 
 /// Decode `path` into 32-bit PBGRA, or say why it could not be done.
 pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
+    if let Some(image) = webp::decode(path)? {
+        return Ok(image);
+    }
     // SAFETY: the reserved pointer is null, and the guard pairs every
     // successful initialization with CoUninitialize on this thread.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
@@ -247,7 +250,8 @@ mod tests {
     /// `(name, width, height)`. The sizes are deliberately not all multiples
     /// of four, because a decoder that gets the row stride wrong still
     /// succeeds on 8x8 and only fails on 7x5.
-    const SAMPLES: [(&str, u32, u32); 6] = [
+    const SAMPLES: [(&str, u32, u32); 7] = [
+        ("odd.webp", 7, 5),
         ("odd.png", 7, 5),
         ("odd.bmp", 9, 4),
         ("small.gif", 5, 3),
@@ -258,7 +262,7 @@ mod tests {
 
     /// Formats that cannot lose a pixel, so the first one can be compared
     /// exactly rather than merely being present.
-    const LOSSLESS: [&str; 4] = ["odd.png", "odd.bmp", "small.gif", "panel.png"];
+    const LOSSLESS: [&str; 5] = ["odd.webp", "odd.png", "odd.bmp", "small.gif", "panel.png"];
 
     fn sample(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
