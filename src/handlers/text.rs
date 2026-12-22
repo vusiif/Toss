@@ -15,9 +15,14 @@ pub fn open(path: &Path) -> io::Result<(Kind, Source)> {
     Ok((kind, source))
 }
 
+/// Sample the open file and record the encoding to read it with.
 fn accepts(source: &mut Source) -> io::Result<bool> {
     source.file.rewind()?;
-    sample::sample(&mut source.file)
+    let Some(encoding) = sample::sample(&mut source.file)? else {
+        return Ok(false);
+    };
+    source.encoding = encoding;
+    Ok(true)
 }
 
 // Reload is explicit but may now point at a different format. Never bypass
@@ -37,7 +42,7 @@ pub fn view(path: &Path, mut source: Source) -> Result<(), TossError> {
     if !accepts(&mut source).map_err(|err| TossError::from_io(path, err))? {
         return Err(TossError::UnsupportedFormat(path.to_owned()));
     }
-    text_reader::view(path, source, encoding_rs::UTF_8, reload).map_err(|err| {
+    text_reader::view(path, source, reload).map_err(|err| {
         if err.kind() == io::ErrorKind::InvalidData {
             TossError::CorruptInput {
                 path: path.to_owned(),
@@ -52,6 +57,7 @@ pub fn view(path: &Path, mut source: Source) -> Result<(), TossError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use encoding_rs::{GB18030, UTF_8};
     use std::fs;
 
     #[test]
@@ -63,7 +69,9 @@ mod tests {
             assert!(reload(&path).is_err());
         }
         fs::write(&path, b"plain log\n").unwrap();
-        assert!(reload(&path).is_ok());
+        assert_eq!(reload(&path).unwrap().encoding, UTF_8);
+        fs::write(&path, b"\xc8\xd5\xd6\xbe\n").unwrap();
+        assert_eq!(reload(&path).unwrap().encoding, GB18030);
     }
 
     #[test]

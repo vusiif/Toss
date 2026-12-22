@@ -1,5 +1,5 @@
 //! Bounded, strict prefix check for otherwise unclassified text.
-use encoding_rs::{DecoderResult, Encoding, UTF_8};
+use encoding_rs::{DecoderResult, Encoding, GB18030, UTF_8};
 use std::io::{self, Read};
 use std::path::Path;
 pub const LIMIT: usize = 64 * 1024;
@@ -33,22 +33,73 @@ pub fn eligible(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_file())
 }
 
-pub fn sample(input: impl Read) -> io::Result<bool> {
+/// The encoding to read the file with, or `None` when it does not look like
+/// text. A BOM decides alone. Without one, UTF-8 comes first and GB18030 (a
+/// superset of GBK) is only tried on bytes that are not UTF-8.
+pub fn sample(input: impl Read) -> io::Result<Option<&'static Encoding>> {
     let mut bytes = Vec::with_capacity(LIMIT + 1);
     input.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
     let final_block = bytes.len() <= LIMIT;
     bytes.truncate(LIMIT);
-    let (encoding, skip) = Encoding::for_bom(&bytes).unwrap_or((UTF_8, 0));
+    if let Some((encoding, skip)) = Encoding::for_bom(&bytes) {
+        let text = decode(encoding, &bytes[skip..], final_block);
+        return Ok(text.is_some_and(|text| readable(&text)).then_some(encoding));
+    }
+    if let Some(text) = decode(UTF_8, &bytes, final_block) {
+        return Ok(readable(&text).then_some(UTF_8));
+    }
+    let text = decode(GB18030, &bytes, final_block);
+    let accepted = text.is_some_and(|text| readable(&text) && !has_private_use(&text))
+        && mostly_common_chinese(&bytes);
+    Ok(accepted.then_some(GB18030))
+}
+
+fn decode(encoding: &'static Encoding, bytes: &[u8], final_block: bool) -> Option<String> {
     let mut decoder = encoding.new_decoder_without_bom_handling();
     let mut text = String::with_capacity(bytes.len() * 3 + 16);
     let (result, used) =
-        decoder.decode_to_string_without_replacement(&bytes[skip..], &mut text, final_block);
+        decoder.decode_to_string_without_replacement(bytes, &mut text, final_block);
+    (result == DecoderResult::InputEmpty && used == bytes.len()).then_some(text)
+}
+
+fn readable(text: &str) -> bool {
     // Allow terminal color sequences in logs. The renderer makes escape
     // characters inert, and never forwards the original bytes to a terminal.
-    Ok(result == DecoderResult::InputEmpty
-        && used == bytes.len() - skip
-        && !text.trim().is_empty()
+    !text.trim().is_empty()
         && text
             .chars()
-            .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t' | '\x1b')))
+            .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t' | '\x1b'))
+}
+
+/// GB18030 maps its user-defined areas here. Chinese text hardly ever uses
+/// them, while Big5 read as GB18030 lands in them constantly.
+fn has_private_use(text: &str) -> bool {
+    text.chars().any(|c| ('\u{e000}'..='\u{f8ff}').contains(&c))
+}
+
+/// GB18030 assigns nearly every byte pair, so decoding alone proves little:
+/// Western single-byte text and damaged UTF-8 often pass. Require at least
+/// half of the non-ASCII characters to be GB2312 symbols or its 3755 most
+/// frequent hanzi, which make up almost all of real Chinese text.
+///
+/// `bytes` must already have decoded as GB18030, except for a cut-off tail.
+fn mostly_common_chinese(bytes: &[u8]) -> bool {
+    let (mut common, mut total) = (0, 0);
+    let mut rest = bytes;
+    while let [lead, tail @ ..] = rest {
+        // 0x80 is a lone euro sign in Windows' variant of GBK.
+        if *lead <= 0x80 {
+            rest = tail;
+            continue;
+        }
+        let Some(&trail) = tail.first() else { break };
+        total += 1;
+        if matches!(lead, 0xa1..=0xa9 | 0xb0..=0xd7) && trail >= 0xa1 {
+            common += 1;
+        }
+        // A digit in second place marks a four-byte sequence.
+        let size = if trail.is_ascii_digit() { 4 } else { 2 };
+        rest = rest.get(size..).unwrap_or_default();
+    }
+    common > 0 && common * 2 >= total
 }

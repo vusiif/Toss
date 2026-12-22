@@ -1,5 +1,5 @@
 use super::*;
-use encoding_rs::UTF_8;
+use encoding_rs::{GB18030, UTF_8};
 use ratatui::crossterm::event::{KeyCode::*, KeyModifiers};
 use std::io::Write;
 use tempfile::NamedTempFile;
@@ -10,7 +10,6 @@ fn open(bytes: &[u8]) -> (NamedTempFile, Reader) {
     let reader = Reader::new(
         file.path(),
         Source::open(file.path()).unwrap(),
-        UTF_8,
         (60, 9),
         Source::open,
     )
@@ -131,6 +130,33 @@ fn reload_discards_old_index_search_and_pending_navigation() {
 }
 
 #[test]
+fn reload_uses_the_encoding_of_the_reopened_source() {
+    fn reopen(path: &Path) -> io::Result<Source> {
+        let mut source = Source::open(path)?;
+        source.encoding = GB18030;
+        Ok(source)
+    }
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all("日志\n".as_bytes()).unwrap();
+    let source = Source::open(file.path()).unwrap();
+    let mut app = Reader::new(file.path(), source, (60, 9), reopen).unwrap();
+    finish(&mut app);
+    assert_eq!(app.log.encoding(), UTF_8);
+    assert_eq!(app.window.rows, ["日志"]);
+    // GBK bytes for the two lines, longer than the UTF-8 original.
+    let (gbk, _, _) = GB18030.encode("中文日志\n第二行告警\n");
+    std::fs::write(file.path(), &gbk).unwrap();
+    assert!(app.check_file());
+    press(&mut app, Char('r'));
+    finish(&mut app);
+    assert_eq!(app.log.encoding(), GB18030);
+    assert_eq!(app.window.rows, ["中文日志", "第二行告警"]);
+    app.submit('/', "告警".into());
+    finish(&mut app);
+    assert_eq!(app.find.as_ref().unwrap().hits.results, [2]);
+}
+
+#[test]
 fn replacement_with_the_same_length_and_timestamp_invalidates_the_index() {
     use std::fs::{self, File};
     let dir = tempfile::tempdir().unwrap();
@@ -138,7 +164,7 @@ fn replacement_with_the_same_length_and_timestamp_invalidates_the_index() {
     fs::write(&path, "first\n").unwrap();
     let modified = path.metadata().unwrap().modified().unwrap();
     let source = Source::open(&path).unwrap();
-    let mut app = Reader::new(&path, source, UTF_8, (60, 9), Source::open).unwrap();
+    let mut app = Reader::new(&path, source, (60, 9), Source::open).unwrap();
     finish(&mut app);
     assert!(!app.check_file());
     fs::rename(&path, dir.path().join("old.log")).unwrap();
@@ -166,7 +192,7 @@ fn replacement_between_sampling_and_view_does_not_switch_the_source() {
     let source = Source::open(&path).unwrap();
     std::fs::rename(&path, dir.path().join("old")).unwrap();
     std::fs::write(&path, "two").unwrap();
-    assert!(Reader::new(&path, source, UTF_8, (60, 9), Source::open).is_err());
+    assert!(Reader::new(&path, source, (60, 9), Source::open).is_err());
 }
 
 #[test]

@@ -1,4 +1,5 @@
 //! Pin reads to a regular file and detect replacement without reading the new contents.
+use encoding_rs::{Encoding, UTF_8};
 use std::{
     fs::{File, Metadata, OpenOptions},
     io,
@@ -8,6 +9,8 @@ use std::{
 
 pub struct Source {
     pub file: File,
+    /// Used when the file has no BOM. UTF-8 until the caller knows better.
+    pub encoding: &'static Encoding,
     pub(super) stamp: Stamp,
 }
 
@@ -54,7 +57,11 @@ impl Source {
         let stamp = Stamp::new(&metadata, identity(&file)?);
         #[cfg(not(windows))]
         let stamp = Stamp::new(&metadata);
-        Ok(Self { file, stamp })
+        Ok(Self {
+            file,
+            encoding: UTF_8,
+            stamp,
+        })
     }
 }
 

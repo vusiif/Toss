@@ -271,9 +271,15 @@ either stream or supplying multiple text files leaves `view` unsupported
 (exit 3).
 
 The reader samples the first 64 KiB. It accepts nonblank UTF-8 text and
-BOM-marked UTF-16 LE/BE. Binary-looking samples are rejected. A later decoding
-error restores the terminal and reports an invalid input (exit 6). The reader
-treats LF and CRLF as line endings, expands tabs to four-column stops and
+BOM-marked UTF-16 LE/BE. An unmarked sample that is not valid UTF-8 opens as
+GB18030, which covers GBK and GB2312, if it decodes without errors and mostly
+contains common Chinese characters. The title bar shows the encoding in use.
+This is an inference: Japanese or Korean text in EUC encodings can be mistaken
+for Chinese, and very short text made up of rare characters can be refused. If
+the first 64 KiB are plain ASCII, the file is read as UTF-8 and GBK characters
+further on are a decoding error. Binary-looking samples are rejected. A later
+decoding error restores the terminal and reports an invalid input (exit 6). The
+reader treats LF and CRLF as line endings, expands tabs to four-column stops and
 displays control characters as inert text. Reading starts before indexing
 finishes.
 
@@ -296,7 +302,8 @@ pauses and prompts for a reload. Press `r` to check the new file and start over.
 In-place edits preserving both size and modification time can go undetected.
 A jump within a very long line may need to decode the line again from the start.
 
-The standalone development example also accepts an explicit GB18030 fallback.
+The standalone development example skips the sample checks and can be told to
+read a file without a BOM as GB18030.
 
 ```text
 cargo run --locked --release --example text_reader -- --gb18030 legacy.log

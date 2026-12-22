@@ -5,7 +5,6 @@ pub mod scan;
 mod source;
 mod window;
 
-use encoding_rs::Encoding;
 use model::Reader;
 use ratatui::{
     DefaultTerminal,
@@ -139,16 +138,9 @@ fn run(terminal: &mut DefaultTerminal, app: Reader) -> io::Result<()> {
 pub fn view(
     path: &Path,
     source: Source,
-    fallback: &'static Encoding,
     reopen: fn(&Path) -> io::Result<Source>,
 ) -> io::Result<()> {
-    let app = Reader::new(
-        path,
-        source,
-        fallback,
-        ratatui::crossterm::terminal::size()?,
-        reopen,
-    )?;
+    let app = Reader::new(path, source, ratatui::crossterm::terminal::size()?, reopen)?;
     let result = ratatui::try_init().and_then(|mut terminal| run(&mut terminal, app));
     result.and(ratatui::try_restore())
 }

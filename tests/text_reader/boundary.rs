@@ -1,11 +1,15 @@
 //! Exercise the shipping text policy and CLI boundaries.
 #[path = "../../src/backend/text_reader/sample.rs"]
 mod policy;
+use encoding_rs::{Encoding, GB18030, UTF_8, UTF_16LE};
 use policy::{LIMIT, eligible, sample};
 use std::path::Path;
 
 fn candidate(path: &Path) -> bool {
-    eligible(path) && std::fs::File::open(path).and_then(sample).unwrap_or(false)
+    eligible(path)
+        && std::fs::File::open(path)
+            .and_then(sample)
+            .is_ok_and(|encoding| encoding.is_some())
 }
 
 #[cfg(test)]
@@ -37,7 +41,6 @@ mod tests {
                 b"\xff\xfeX",
                 b"\xff\xfe\x00\xd8",
                 b"\xff\xfe\x00\x00\x41\x00\x00\x00",
-                b"\xc8\xd5\xd6\xbe",
                 b"\x89PNG\r\n\x1a\n",
                 b"MZ\x00\x00",
                 b"PK\x03\x04",
@@ -70,9 +73,9 @@ mod tests {
     fn a_split_codepoint_is_only_allowed_at_a_nonfinal_boundary() {
         let mut bytes = vec![b'a'; LIMIT - 1];
         bytes.push(0xe4);
-        assert!(!sample(&bytes[..]).unwrap());
+        assert!(sample(&bytes[..]).unwrap().is_none());
         bytes.extend([0xb8, 0xad]);
-        assert!(sample(&bytes[..]).unwrap());
+        assert_eq!(sample(&bytes[..]).unwrap(), Some(UTF_8));
         for prefix in [[0xff, 0xfe], [0xfe, 0xff]] {
             let mut bytes = prefix.to_vec();
             let le = prefix[0] == 0xff;
@@ -87,8 +90,81 @@ mod tests {
                     unit.to_be_bytes()
                 });
             }
-            assert!(sample(&bytes[..]).unwrap());
-            assert!(!sample(&bytes[..LIMIT]).unwrap());
+            assert!(sample(&bytes[..]).unwrap().is_some());
+            assert!(sample(&bytes[..LIMIT]).unwrap().is_none());
+        }
+        // Cut a two-byte and a four-byte GB18030 character after each byte.
+        for last in ["中", "𠀀"] {
+            let (last, _, _) = GB18030.encode(last);
+            for kept in 1..last.len() {
+                let mut bytes = b"\xc8\xd5\xd6\xbe".to_vec();
+                bytes.resize(LIMIT - kept, b'a');
+                bytes.extend(&last[..]);
+                assert_eq!(sample(&bytes[..]).unwrap(), Some(GB18030));
+                assert!(sample(&bytes[..LIMIT]).unwrap().is_none());
+            }
+        }
+    }
+
+    fn detect(bytes: &[u8]) -> Option<&'static Encoding> {
+        sample(bytes).unwrap()
+    }
+
+    #[test]
+    fn chinese_legacy_text_is_read_as_gb18030() {
+        for text in [
+            "日志",
+            "[设置]\r\n; 注释\r\nname=测试\r\n",
+            "1\r\n00:00:01,000 --> 00:00:02,000\r\n你好，世界。\r\n",
+            "@echo off\r\nrem 清理临时文件\r\necho 完成！\r\n",
+            "├─目录\n│  └─文件.txt\n",
+            "\x1b[31m错误\x1b[0m 磁盘已满\n",
+            // Traditional characters and a rare name, outside GB2312.
+            "這是一個測試，請確認檔案的內容是否正確。",
+            "朱镕基、𠀀字测试",
+        ] {
+            let (bytes, _, errors) = GB18030.encode(text);
+            assert!(!errors);
+            assert_eq!(detect(&bytes), Some(GB18030), "{text}");
+            assert_eq!(detect(text.as_bytes()), Some(UTF_8), "{text}");
+        }
+        assert_eq!(detect(b"\xff\xfea\0"), Some(UTF_16LE));
+        assert_eq!(detect(b"\x80 100 \xbc\xdb\xb8\xf1"), Some(GB18030));
+    }
+
+    #[test]
+    fn other_bytes_that_happen_to_decode_as_gb18030_are_rejected() {
+        use encoding_rs::{BIG5, SHIFT_JIS, WINDOWS_1251, WINDOWS_1252};
+        for (encoding, text) in [
+            (
+                WINDOWS_1252,
+                "na\u{ef}ve r\u{e9}sum\u{e9}s, caf\u{e9}s, \u{fc}ber",
+            ),
+            (WINDOWS_1251, "Ошибка: файл не найден, повторите попытку"),
+            (BIG5, "這是一個測試，請確認檔案的內容是否正確。"),
+            (SHIFT_JIS, "これはテストです。ファイルを確認してください。"),
+        ] {
+            let (bytes, _, errors) = encoding.encode(text);
+            assert!(!errors);
+            assert_eq!(detect(&bytes), None, "{}", encoding.name());
+        }
+        // One bad byte inside or after otherwise valid UTF-8.
+        let text = "日志文件已经损坏，请检查磁盘。";
+        for offset in 0..=text.len() {
+            for bad in [0x81, 0xb0, 0xe6, 0xff] {
+                let mut bytes = text.as_bytes().to_vec();
+                bytes.insert(offset, bad);
+                assert_eq!(detect(&bytes), None, "{bad:x} at {offset}");
+            }
+        }
+        // Malformed GB18030, controls, and a BOM that rules GB18030 out.
+        for bytes in [
+            b"\xc8\xd5\xd6".as_slice(),
+            b"\xc8\xd5\xff\xd6\xbe",
+            b"\xc8\xd5\0\xd6\xbe",
+            b"\xef\xbb\xbf\xc8\xd5\xd6\xbe",
+        ] {
+            assert_eq!(detect(bytes), None, "{bytes:?}");
         }
     }
 
@@ -97,9 +173,9 @@ mod tests {
         let mut bytes = vec![b'x'; LIMIT];
         bytes.extend([0, 255]);
         let mut input = &bytes[..];
-        assert!(sample(&mut input).unwrap());
+        assert_eq!(sample(&mut input).unwrap(), Some(UTF_8));
         assert_eq!(input, &[255]);
-        assert!(sample(b"%PDF-1.4\n".as_slice()).unwrap());
+        assert_eq!(sample(b"%PDF-1.4\n".as_slice()).unwrap(), Some(UTF_8));
     }
 
     fn run(args: &[&str], path: &Path) -> std::process::Output {

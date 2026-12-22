@@ -89,6 +89,16 @@ fn interactive_view_restores_the_terminal_on_quit() {
 }
 
 #[test]
+fn gbk_text_can_be_viewed_and_searched() {
+    // Two GBK lines, then a search for the ASCII word before quitting.
+    view(
+        b"ALPHA \xc8\xd5\xd6\xbe\n\xb4\xed\xce\xf3\n",
+        Some(b"/ALPHA\rq"),
+        0,
+    );
+}
+
+#[test]
 fn decode_error_before_first_frame_restores_the_terminal() {
     let mut data = b"\xef\xbb\xbfALPHA\n".to_vec();
     // The sample ends at BLOCK; the first viewport read starts after the BOM.

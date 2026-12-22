@@ -3,7 +3,6 @@ use super::{
     source::{Source, Stamp},
     window::Window,
 };
-use encoding_rs::Encoding;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::Line;
@@ -21,7 +20,6 @@ struct Find {
 
 pub struct Reader {
     path: PathBuf,
-    fallback: &'static Encoding,
     log: Log<File>,
     stamp: Stamp,
     reopen: fn(&Path) -> io::Result<Source>,
@@ -41,11 +39,10 @@ impl Reader {
     pub fn new(
         path: &Path,
         source: Source,
-        fallback: &'static Encoding,
         size: (u16, u16),
         reopen: fn(&Path) -> io::Result<Source>,
     ) -> io::Result<Self> {
-        let log = Log::open(source.file, fallback)?;
+        let log = Log::open(source.file, source.encoding)?;
         if !source.stamp.matches(path) {
             return Err(io::Error::other("file changed while opening"));
         }
@@ -53,7 +50,6 @@ impl Reader {
         let window = Window::new(&log, &index, 1, 0, size);
         Ok(Self {
             path: path.into(),
-            fallback,
             log,
             stamp: source.stamp,
             reopen,
@@ -268,7 +264,7 @@ impl Reader {
 
     fn reload(&mut self) {
         match (self.reopen)(&self.path)
-            .and_then(|source| Self::new(&self.path, source, self.fallback, self.size, self.reopen))
+            .and_then(|source| Self::new(&self.path, source, self.size, self.reopen))
         {
             Ok(reader) => *self = reader,
             Err(_) => self.message = "Reload failed - R retry".into(),
