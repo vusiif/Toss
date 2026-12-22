@@ -29,6 +29,22 @@ fn info_inspects_images_media_and_archives_without_opening_them() {
 }
 
 #[test]
+fn version_prints_the_package_version_on_stdout() {
+    for flag in ["--version", "-V"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_toss"))
+            .arg(flag)
+            .output()
+            .expect("toss runs");
+        assert!(result.status.success(), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&result.stdout).trim_end(),
+            concat!("toss ", env!("CARGO_PKG_VERSION"))
+        );
+    }
+}
+
+#[test]
 fn info_inspects_directory_without_creating_an_archive() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let result = inspect(&root.join("src"));

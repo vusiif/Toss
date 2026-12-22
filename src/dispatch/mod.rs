@@ -56,6 +56,10 @@ pub fn run(command: Command) -> Result<(), TossError> {
             log::out(&crate::cli::usage());
             Ok(())
         }
+        Command::Version => {
+            log::out(crate::cli::VERSION);
+            Ok(())
+        }
         Command::Automatic { paths } => {
             if run_automatic(&paths)? {
                 crate::platform::console::hold_owned_window_after_report();

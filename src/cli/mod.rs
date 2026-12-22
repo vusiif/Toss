@@ -102,6 +102,8 @@ impl Verb {
 pub enum Command {
     /// `toss --help`
     Help,
+    /// `toss --version`
+    Version,
     Spreadsheet {
         path: PathBuf,
         options: SheetOptions,
@@ -138,6 +140,17 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
 
     if args.is_empty() {
         return Err(TossError::invalid_arguments("no input given"));
+    }
+
+    // Only the leading argument: after a verb or a path it stays an error.
+    if args[0] == "--version" || args[0] == "-V" {
+        if args.len() > 1 {
+            return Err(TossError::invalid_arguments(format!(
+                "{} takes no other arguments",
+                args[0].to_string_lossy()
+            )));
+        }
+        return Ok(Command::Version);
     }
 
     if args.first().is_some_and(|arg| arg == "view") {
@@ -275,8 +288,9 @@ Verbs:
 
 const USAGE_TAIL: &str = "
 Options:
-  -h, --help  show this help
-  --          treat every following argument as a path
+  -h, --help     show this help
+  -V, --version  print the Toss version
+  --             treat every following argument as a path
 
 Extraction options (after extract; sizes are decimal bytes):
   --max-total-bytes N   total output cap (default 64 GiB)
@@ -300,6 +314,9 @@ Spreadsheet options (after view; options require exactly one table file):
 Not every verb has an implementation yet; Toss reports which ones are missing.
 ";
 
+/// One line for `--version`, on stdout.
+pub const VERSION: &str = concat!("toss ", env!("CARGO_PKG_VERSION"));
+
 /// The full help text. Written to stdout for `--help` (§25).
 pub fn usage() -> String {
     fmt::from_fn(|f| {
@@ -311,7 +328,7 @@ pub fn usage() -> String {
             writeln!(f, "\n  info --verify-signature <path> ...  check PE and MSI signatures offline (Windows only)")?;
         }
         if cfg!(feature = "text-reader") {
-            writeln!(f, "  view <file.log|file.txt>  read one text file in an interactive terminal")?;
+            writeln!(f, "  view <text-file>  read one log, JSON, Markdown, INI, source or other text file in an interactive terminal")?;
         }
         f.write_str(USAGE_TAIL)
     })
@@ -351,6 +368,24 @@ mod tests {
         for flag in ["-h", "--help"] {
             assert_eq!(parse_args(&[flag]).expect("help parses"), Command::Help);
         }
+    }
+
+    #[test]
+    fn version_is_only_a_leading_argument_on_its_own() {
+        for flag in ["-V", "--version"] {
+            assert_eq!(parse_args(&[flag]).unwrap(), Command::Version);
+            assert_eq!(automatic(&["--", flag]), vec![PathBuf::from(flag)]);
+            for args in [
+                [flag, "a.jpg"],
+                ["a.jpg", flag],
+                ["info", flag],
+                ["view", flag],
+            ] {
+                let err = parse_args(&args).unwrap_err();
+                assert_eq!(err.exit_code(), ExitCode::InvalidArguments);
+            }
+        }
+        assert!(usage().contains("-V, --version"));
     }
 
     #[test]

@@ -71,6 +71,9 @@ chmod +x toss-linux-x86_64
 Replace the example filenames with paths to your own files. Run the DOCX
 command in a terminal to read the document interactively. Press `q` to quit.
 
+Run `toss --version` (or `-V`) to print the version, for example when reporting a
+problem.
+
 ### Open or process a file
 
 Pass a file path to choose the action automatically. Extraction creates a new
@@ -254,10 +257,15 @@ up to 10,000 parts.
 
 ## Interactive text and log reading
 
-Run `toss view server.log` or `toss view notes.txt` with both standard input
+Run `toss view server.log` or `toss view config.json` with both standard input
 and standard output attached to a terminal. The `text-reader` feature ships in
-`full`. It accepts one regular, non-symlink file with a `.log` or `.txt` suffix
+`full`. It accepts one regular, non-symlink file with a known text suffix
 (case-insensitive) after the existing format checks leave the type unknown.
+Known suffixes cover logs and plain text, Markdown, JSON, XML, HTML, YAML, TOML,
+INI and similar configuration files, subtitles, patches, and common script and
+source files. The [full list](src/backend/text_reader/sample.rs) is in the
+source. Files are shown as plain text, without formatting or highlighting.
+CSV and TSV open in the table viewer.
 Opening the path directly or using `toss info` still prints metadata. Redirecting
 either stream or supplying multiple text files leaves `view` unsupported
 (exit 3).

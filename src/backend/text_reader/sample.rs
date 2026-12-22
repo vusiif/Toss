@@ -3,11 +3,30 @@ use encoding_rs::{DecoderResult, Encoding, UTF_8};
 use std::io::{self, Read};
 use std::path::Path;
 pub const LIMIT: usize = 64 * 1024;
+
+/// Suffixes worth sampling. The name only opens the door: classification must
+/// leave the file unknown and [`sample`] must still find text in it. CSV and
+/// TSV belong to the table viewer and stay out.
+#[rustfmt::skip]
+const EXTENSIONS: &[&str] = &[
+    // Plain text, logs and subtitles
+    "log", "txt", "text", "md", "markdown", "rst", "tex", "srt", "vtt",
+    // Data, markup and configuration
+    "json", "jsonl", "ndjson", "json5", "jsonc", "xml", "html", "htm", "css", "svg", "yaml", "yml",
+    "toml", "ini", "inf", "cfg", "conf", "config", "properties", "reg",
+    // Scripts, source and patches
+    "sh", "bash", "ps1", "psm1", "bat", "cmd", "sql", "py", "js", "ts", "rs", "go", "c", "h", "cpp",
+    "hpp", "cs", "java", "kt", "rb", "php", "lua", "diff", "patch",
+];
+
 pub fn eligible(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
         return false;
     };
-    if !ext.eq_ignore_ascii_case("log") && !ext.eq_ignore_ascii_case("txt") {
+    if !EXTENSIONS
+        .iter()
+        .any(|known| ext.eq_ignore_ascii_case(known))
+    {
         return false;
     }
     // Reject a symlink, directory or FIFO before opening it for the sample.

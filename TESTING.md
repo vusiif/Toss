@@ -1,5 +1,16 @@
 # Toss 验收记录
 
+## 2026-12-22 版本参数与更多文本后缀
+
+`toss --version` 和 `-V` 输出 `toss <版本>`，仅在作为唯一参数时有效。带其他参数、或放在动词后面时返回 2，`toss -- --version` 仍按路径处理。
+
+交互式 `view` 的后缀从 `.log`、`.txt` 扩展到 Markdown、JSON、XML、HTML、YAML、TOML、INI、字幕、补丁和常见脚本与源码，完整清单见 [sample.rs](src/backend/text_reader/sample.rs)。分类优先、64 KiB 采样、单文件、双端终端和拒绝符号链接的规则不变。自动模式和 `info` 仍显示元数据，重定向仍返回 3。无后缀文件、`.log.1` 和 GBK 文本仍不支持。
+
+- Windows x64、Rust 1.100.1。全特性测试 479 项通过、7 项忽略，最小构建 179 项通过、4 项忽略。全目标全特性严格 Clippy 和格式检查通过。
+- Windows 全特性发布版在独立隐藏控制台通过 16 个样本。13 个正常显示并退出，包括 UTF-16 的 `.reg` 和单行 2 MiB 的 JSON。3 个按预期返回 3，分别是使用 `.ts` 后缀的二进制数据、GBK 的 `.ini` 和 `.bin`。控制台模式和原屏幕均恢复。
+- Ubuntu 26.04 WSL、Rust 1.100.1，启用 `text-reader,content-detection`。定向测试 156 项通过、1 项忽略。原有 18 次伪终端调用和新增 9 个格式样本通过。原脚本以 `data.json` 作为拒绝样本，已改为 `data.bin`。
+- 发布版 EXE 为 25,570,816 字节，v0.1.3 发布附件为 25,567,744 字节。两者构建目录不同，差值 3 KiB 仅供参考。
+
 ## 2026-12-20 共享 KindProbe 文件探测入口
 
 普通文件分类和交互文本阅读共用 [classify_open](src/detection/mod.rs)，KindProbe 与文件头回退读取同一个已打开的文件。路径入口先检查普通文件，内容识别开启时也核对文件句柄的元数据。复合后缀继续按 KindProbe 的规则提示，Toss 仍沿用原有后缀分派。

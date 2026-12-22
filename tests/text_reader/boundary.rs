@@ -17,7 +17,7 @@ mod tests {
     #[test]
     fn text_needs_both_an_eligible_name_and_a_readable_sample() {
         let root = tempdir().unwrap();
-        for name in ["app.log", "notes.TXT", "a.b.LoG"] {
+        for name in ["app.log", "notes.TXT", "a.b.LoG", "data.JSON", "main.ts"] {
             let path = root.path().join(name);
             for text in [
                 "simple",
@@ -51,7 +51,8 @@ mod tests {
             "data.tsv",
             "x.csv",
             "README",
-            "x.json",
+            "x.json.bak",
+            ".json",
             "file.bin",
             "file.log.exe",
         ] {
@@ -138,6 +139,18 @@ mod tests {
             ("table.Csv", b"title,price\nbread,5\n", "spreadsheet"),
             ("notes.tsv", b"a\tb\n", "spreadsheet"),
             ("log.txt", b"plain text\n", "unknown"),
+            ("a.json", b"{\"a\": 1}\n", "unknown"),
+            ("a.xml", b"<?xml version=\"1.0\"?>\n<a/>\n", "unknown"),
+            ("a.html", b"<!DOCTYPE html>\n<p>a</p>\n", "unknown"),
+            (
+                "a.svg",
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n",
+                "unknown",
+            ),
+            ("a.md", b"# title\n", "unknown"),
+            ("a.ini", b"[a]\nb=1\n", "unknown"),
+            ("a.yaml", b"a: 1\n", "unknown"),
+            ("a.ps1", b"Get-Item .\n", "unknown"),
         ] {
             let p = root.path().join(name);
             fs::write(&p, data).unwrap();
@@ -148,7 +161,11 @@ mod tests {
                 report.contains(&format!("Detected type: {expected}")),
                 "{name}: {report}"
             );
-            assert_eq!(expected == "unknown" && candidate(&p), name == "log.txt");
+            assert_eq!(
+                expected == "unknown" && candidate(&p),
+                expected == "unknown" && name != "package.log",
+                "{name}"
+            );
         }
     }
 
