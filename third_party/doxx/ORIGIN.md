@@ -22,6 +22,14 @@ integration test and as a module of Toss's Rust 2024 Word tests. It checks
 both half-block colours and carries the CRC of its fixed PNG header locally
 so it needs no helpers from the parent test crate.
 
+## Terminal picture query (2026-12-22)
+
+`src/picker.rs` replaces `Picker::from_query_stdio`. When the terminal does not
+answer, the library leaves a thread waiting on stdin, which swallows the next
+key and then restores the terminal mode it had saved. The replacement waits
+with a deadline on the calling thread. Toss's terminal image viewer compiles
+the same file. Windows behaviour is unchanged.
+
 ## Direct maintenance (2026-10-27)
 
 - Media validation is independent of retention: product viewing keeps internal

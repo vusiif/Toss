@@ -11,6 +11,7 @@ pub mod export;
 pub mod image_budget;
 pub mod image_extractor;
 pub mod keymap;
+pub mod picker;
 pub mod state;
 pub mod terminal_image;
 pub mod ui;

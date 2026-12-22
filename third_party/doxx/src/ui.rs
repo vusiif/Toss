@@ -152,7 +152,7 @@ impl App {
         let mut app = Self::new(document, &opts);
         if options.images {
             app.lazy_images = true;
-            app.image_picker = Some(Self::new_image_picker());
+            app.image_picker = Some(crate::picker::detect());
         }
         app
     }
@@ -167,28 +167,8 @@ impl App {
         Self::new(document, &opts)
     }
 
-    #[expect(
-        deprecated,
-        reason = "Preserve environment-based protocols in the fixed-size fallback"
-    )]
-    fn new_image_picker() -> Picker {
-        // Try to initialize picker from terminal query on Unix, use font size on Windows
-        #[cfg(unix)]
-        let picker = if let Ok(p) = Picker::from_query_stdio() {
-            p
-        } else {
-            // Fallback to manual font size
-            Picker::from_fontsize((8, 16).into())
-        };
-
-        #[cfg(not(unix))]
-        let picker = Picker::from_fontsize((8, 16).into());
-
-        picker
-    }
-
     pub fn init_image_support(&mut self) {
-        let picker = Self::new_image_picker();
+        let picker = crate::picker::detect();
         // Process all images in the document stably keyed by element index
         for (idx, element) in self.document.elements.iter().enumerate() {
             if let DocumentElement::Image { image_path, .. } = element {

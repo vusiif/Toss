@@ -36,6 +36,9 @@ image = [
     "dep:softbuffer",
     "dep:ratatui",
     "dep:ratatui-image",
+    "dep:rustix",
+    "rustix/event",
+    "rustix/termios",
 ]
 # Enables Windows media playback on Media Foundation. Same shape and same
 # reasoning as `image` (MEDIA_PLAYBACK.md §5): a build without it never

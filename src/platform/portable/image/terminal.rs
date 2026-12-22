@@ -20,13 +20,16 @@ use ratatui::crossterm::terminal::{
 use ratatui::layout::{Constraint, Layout};
 use ratatui::widgets::Paragraph;
 use ratatui_image::StatefulImage;
-use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 
 use crate::core::error::TossError;
 use crate::platform::raster::Decoded;
 
 use super::view::{Effect, Key, View};
+
+/// Shared with the Word and EPUB reader, which this build may not include.
+#[path = "../../../../third_party/doxx/src/picker.rs"]
+mod picker;
 
 /// The keys the terminal viewer actually answers to.
 pub(super) const CONTROLS: [(&str, &str); 2] =
@@ -41,12 +44,7 @@ pub(super) fn available() -> bool {
 pub(super) fn run(mut view: View) -> Result<(), TossError> {
     let failed = |err: io::Error| TossError::other(format!("terminal image viewer: {err}"));
     // Ask before taking over the screen: the query needs a cooked terminal.
-    #[expect(
-        deprecated,
-        reason = "Preserve environment-based protocols when terminal probing fails"
-    )]
-    let picker =
-        Picker::from_query_stdio().unwrap_or_else(|_| Picker::from_fontsize((8, 16).into()));
+    let picker = picker::detect();
     enable_raw_mode().map_err(failed)?;
     let _raw_mode = DropGuard::new((), |()| {
         let _ = disable_raw_mode();

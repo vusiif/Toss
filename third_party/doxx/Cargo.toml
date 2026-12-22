@@ -30,6 +30,13 @@ ratatui-image = { version = "11.1", default-features = false, features = ["cross
 zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
 tempfile = "3"
 
+# Bounded terminal capability queries (src/picker.rs).
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["event", "termios"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1.1", features = ["pty"] }
+
 [target.'cfg(windows)'.dependencies]
 crossterm_winapi = "0.9"
 
