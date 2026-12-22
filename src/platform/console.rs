@@ -1,6 +1,6 @@
 //! Console ownership: reuse or allocate a console for a terminal-driven file
 //! viewer, and keep a console Toss alone owns open long enough to read a
-//! failure.
+//! failure or metadata report.
 
 #[cfg(any(feature = "image", feature = "media"))]
 pub(crate) mod status;
@@ -38,21 +38,33 @@ pub fn ensure() {
 ))]
 pub fn ensure() {}
 
-/// After a failure, wait for Enter if the console window belongs to Toss alone.
-///
+/// Wait for Enter if the console window belongs to Toss alone and shows the error.
+#[cfg(windows)]
+pub fn hold_owned_window_on_failure() {
+    hold_owned_window(false);
+}
+#[cfg(not(windows))]
+pub fn hold_owned_window_on_failure() {}
+
+/// Wait for Enter if the console window belongs to Toss alone and shows the report.
+#[cfg(windows)]
+pub fn hold_owned_window_after_report() {
+    hold_owned_window(true);
+}
+#[cfg(not(windows))]
+pub fn hold_owned_window_after_report() {}
+
 /// Explorer double-click and drag-and-drop start Toss in a console window of
-/// its own, which Windows closes the moment the process exits, taking the
-/// `Error:` line with it. Waiting happens only when every condition holds:
+/// its own, which Windows closes the moment the process exits. Waiting happens
+/// only when every condition holds:
 ///
 /// - Toss is the only process attached to the console, so no shell or script
 ///   is waiting on it (a terminal session always attaches the shell too);
 /// - stdin is that console, so a keypress can actually end the wait;
-/// - stderr is that console, so the message being kept is on screen.
-///
-/// Anything else — a terminal, redirected streams, the internal converter
-/// worker, a script — returns immediately with output and exit code untouched.
+/// - stderr is that console, so the prompt is on screen;
+/// - for a report, stdout is also that console.
 #[cfg(windows)]
-pub fn hold_owned_window_on_failure() {
+fn hold_owned_window(report_on_stdout: bool) {
     use std::io::{BufRead, Write};
 
     type Handle = *mut std::ffi::c_void;
@@ -64,6 +76,7 @@ pub fn hold_owned_window_on_failure() {
         fn FlushConsoleInputBuffer(handle: Handle) -> i32;
     }
     const STD_INPUT: u32 = -10i32 as u32;
+    const STD_OUTPUT: u32 = -11i32 as u32;
     const STD_ERROR: u32 = -12i32 as u32;
 
     // SAFETY: Standard handles are owned by this process; `mode` and `list`
@@ -72,7 +85,10 @@ pub fn hold_owned_window_on_failure() {
         let input = GetStdHandle(STD_INPUT);
         let error = GetStdHandle(STD_ERROR);
         let mut mode = 0u32;
-        if GetConsoleMode(input, &mut mode) == 0 || GetConsoleMode(error, &mut mode) == 0 {
+        if GetConsoleMode(input, &mut mode) == 0
+            || GetConsoleMode(error, &mut mode) == 0
+            || (report_on_stdout && GetConsoleMode(GetStdHandle(STD_OUTPUT), &mut mode) == 0)
+        {
             return;
         }
         let mut list = [0u32; 2];
@@ -86,13 +102,11 @@ pub fn hold_owned_window_on_failure() {
     unsafe {
         FlushConsoleInputBuffer(input);
     }
+    let _ = std::io::stdout().flush();
     eprint!("\nPress Enter to close this window.");
     let _ = std::io::stderr().flush();
     let _ = std::io::stdin().lock().read_line(&mut String::new());
 }
-#[cfg(not(windows))]
-pub fn hold_owned_window_on_failure() {}
-
 #[cfg(test)]
 mod tests {
     /// Under the test harness the console, if any, is shared with cargo and
@@ -100,5 +114,6 @@ mod tests {
     #[test]
     fn does_not_wait_when_console_is_shared_or_absent() {
         super::hold_owned_window_on_failure();
+        super::hold_owned_window_after_report();
     }
 }

@@ -11,7 +11,7 @@
 //! says which default action could not be performed, so nothing is claimed
 //! that did not happen (§5, §24).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::cli::{Command, Verb};
 use crate::core::error::TossError;
@@ -56,7 +56,12 @@ pub fn run(command: Command) -> Result<(), TossError> {
             log::out(&crate::cli::usage());
             Ok(())
         }
-        Command::Automatic { paths } => run_automatic(&paths),
+        Command::Automatic { paths } => {
+            if run_automatic(&paths)? {
+                crate::platform::console::hold_owned_window_after_report();
+            }
+            Ok(())
+        }
         Command::Explicit { verb, args } => {
             let inputs = resolve_inputs(&args)?;
             #[cfg(feature = "text-reader")]
@@ -80,21 +85,28 @@ pub fn run(command: Command) -> Result<(), TossError> {
     }
 }
 
-fn run_automatic(paths: &[PathBuf]) -> Result<(), TossError> {
+/// Return whether an unknown input produced a metadata report.
+fn run_automatic(paths: &[PathBuf]) -> Result<bool, TossError> {
     if paths.is_empty() {
         return Err(TossError::invalid_arguments("no input given"));
     }
+    let mut reported_unknown = false;
+    let mut open = |path: &Path| -> Result<(), TossError> {
+        let input = input::resolve(path)?;
+        let kind = detection::classify(&input);
+        route(None, &input, || kind)?;
+        reported_unknown |= kind == Kind::Unknown;
+        Ok(())
+    };
     // Single-file errors and output remain the original, specific contract.
     if paths.len() == 1 {
-        let input = input::resolve(&paths[0])?;
-        return route(None, &input, || detection::classify(&input));
+        open(&paths[0])?;
+        return Ok(reported_unknown);
     }
     let (mut succeeded, mut failed, mut skipped) = (0, 0, 0);
     let mut first = None;
     for path in paths {
-        let result = input::resolve(path)
-            .and_then(|input| route(None, &input, || detection::classify(&input)));
-        match result {
+        match open(path) {
             Ok(()) => {
                 succeeded += 1;
                 log::diagnostic(format_args!("OK: {}", path.display()));
@@ -127,7 +139,7 @@ fn run_automatic(paths: &[PathBuf]) -> Result<(), TossError> {
         log::diagnostic(format_args!(
             "Batch complete: {succeeded} succeeded, 0 failed, 0 skipped"
         ));
-        Ok(())
+        Ok(reported_unknown)
     }
 }
 
