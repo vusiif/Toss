@@ -43,7 +43,11 @@ fn load_with_retention(
     // This is an input/stream budget, not a bound on total process RSS.
     word_cfb::validate(path, &bytes)?;
     let source = rwml::Document::open(&bytes).map_err(|e| match e {
-        rwml::Error::UnsupportedVersion(_) | rwml::Error::Encrypted { .. } => {
+        rwml::Error::Encrypted { .. } => TossError::Encrypted {
+            path: path.to_path_buf(),
+            context: "encrypted legacy DOC; password entry is not supported".into(),
+        },
+        rwml::Error::UnsupportedVersion(_) => {
             TossError::other(format!("cannot read this legacy DOC: {e}"))
         }
         _ => corrupt(path, format!("invalid legacy DOC: {e}")),

@@ -47,10 +47,10 @@ fn legacy_doc_rejects_corrupt_encrypted_and_missing_streams() {
         .unwrap()
         .into_inner()
         .into_inner();
-    for (name, bytes) in [
-        ("garbage.doc", b"not a Word document".to_vec()),
-        ("streams.doc", empty_cfb),
-        ("encrypted.doc", legacy_doc("SECRET\r", false, true)),
+    for (name, bytes, code) in [
+        ("garbage.doc", b"not a Word document".to_vec(), 6),
+        ("streams.doc", empty_cfb, 6),
+        ("encrypted.doc", legacy_doc("SECRET\r", false, true), 3),
     ] {
         let path = temp.join(name);
         std::fs::write(&path, bytes).unwrap();
@@ -58,7 +58,7 @@ fn legacy_doc_rejects_corrupt_encrypted_and_missing_streams() {
             .arg(&path)
             .output()
             .unwrap();
-        assert!(!out.status.success());
+        assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
         assert!(out.stdout.is_empty());
         assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
     }

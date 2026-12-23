@@ -106,16 +106,20 @@ fn translate_doxx_error(err: doxx::document::DocumentError, path: &Path) -> Toss
     use doxx::document::package::PackageError;
 
     if let Some(pkg_err) = err.downcast_ref::<PackageError>() {
+        let encrypted = || TossError::Encrypted {
+            path: path.to_path_buf(),
+            context: "encrypted DOCX; password entry is not supported".to_string(),
+        };
         return match pkg_err {
+            // Word encrypts the whole package into a compound file, not a ZIP.
+            PackageError::ZipError(_) if crate::backend::word_cfb::is_encrypted_package(path) => {
+                encrypted()
+            }
             PackageError::ZipError(msg) => TossError::CorruptInput {
                 path: path.to_path_buf(),
                 context: msg.clone(),
             },
-            PackageError::EncryptedPackage => TossError::CorruptInput {
-                path: path.to_path_buf(),
-                context: "encrypted or password-protected DOCX packages are not supported"
-                    .to_string(),
-            },
+            PackageError::EncryptedPackage => encrypted(),
             PackageError::PathTraversal(entry) => TossError::CorruptInput {
                 path: path.to_path_buf(),
                 context: format!("security violation: path traversal entry '{entry}'"),

@@ -9,6 +9,7 @@ use doxx::document::DocumentMetadata;
 use doxx::{Document, DocumentElement};
 use serde::Deserialize;
 use zip::ZipArchive;
+use zip::result::ZipError;
 
 use crate::core::error::TossError;
 
@@ -96,10 +97,30 @@ pub fn load(path: &Path, image_dir: Option<&Path>) -> Result<Document, TossError
         )));
     }
     let file = crate::core::input::open_file(path).map_err(|err| TossError::from_io(path, err))?;
-    read_book(path, file, metadata.len(), image_dir).map_err(|context| TossError::CorruptInput {
-        path: path.to_path_buf(),
-        context,
+    read_book(path, file, metadata.len(), image_dir).map_err(|err| {
+        let path = path.to_path_buf();
+        match err {
+            BookError::Encrypted(context) => TossError::Encrypted { path, context },
+            BookError::Invalid(context) => TossError::CorruptInput { path, context },
+        }
     })
+}
+
+enum BookError {
+    Encrypted(String),
+    Invalid(String),
+}
+
+impl From<String> for BookError {
+    fn from(context: String) -> Self {
+        Self::Invalid(context)
+    }
+}
+
+impl From<&str> for BookError {
+    fn from(context: &str) -> Self {
+        Self::Invalid(context.into())
+    }
 }
 
 fn read_book(
@@ -107,7 +128,7 @@ fn read_book(
     mut file: File,
     length: u64,
     image_dir: Option<&Path>,
-) -> Result<Document, String> {
+) -> Result<Document, BookError> {
     check_directory(&mut file, length)?;
     let mut zip = ZipArchive::new(file).map_err(|err| format!("invalid EPUB archive: {err}"))?;
     if zip.len() > ENTRY_COUNT {
@@ -120,7 +141,9 @@ fn read_book(
         .file_names()
         .any(|name| matches!(name, "META-INF/encryption.xml" | "META-INF/rights.xml"))
     {
-        return Err("encrypted, obfuscated or DRM-protected EPUBs are not supported".into());
+        return Err(BookError::Encrypted(
+            "encrypted, obfuscated or DRM-protected EPUBs are not supported".into(),
+        ));
     }
     let container: Container = parse_xml(&mut zip, "META-INF/container.xml")?;
     let root = container
@@ -275,20 +298,26 @@ fn check_directory(file: &mut File, length: u64) -> Result<(), String> {
 fn parse_xml<T: serde::de::DeserializeOwned>(
     zip: &mut ZipArchive<File>,
     name: &str,
-) -> Result<T, String> {
+) -> Result<T, BookError> {
     let data = read_part(zip, name, INDEX_BYTES)?;
     quick_xml::de::from_reader(data.as_slice())
-        .map_err(|err| format!("invalid EPUB metadata {name}: {err}"))
+        .map_err(|err| format!("invalid EPUB metadata {name}: {err}").into())
 }
 
-fn read_part(zip: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let entry = zip
-        .by_name(name)
-        .map_err(|err| format!("EPUB entry {name}: {err}"))?;
+fn read_part(zip: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<Vec<u8>, BookError> {
+    let entry = zip.by_name(name).map_err(|err| {
+        let context = format!("EPUB entry {name}: {err}");
+        match err {
+            ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => {
+                BookError::Encrypted(context)
+            }
+            _ => BookError::Invalid(context),
+        }
+    })?;
     if !entry.is_file() || entry.encrypted() || entry.size() > limit {
-        return Err(format!(
-            "EPUB entry {name} is not a readable file within its size budget"
-        ));
+        return Err(
+            format!("EPUB entry {name} is not a readable file within its size budget").into(),
+        );
     }
     let mut bytes = Vec::new();
     entry
@@ -296,9 +325,7 @@ fn read_part(zip: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<Vec<u
         .read_to_end(&mut bytes)
         .map_err(|err| format!("cannot read EPUB entry {name}: {err}"))?;
     if bytes.len() as u64 > limit {
-        return Err(format!(
-            "EPUB entry {name} exceeds its expanded size budget"
-        ));
+        return Err(format!("EPUB entry {name} exceeds its expanded size budget").into());
     }
     Ok(bytes)
 }

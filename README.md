@@ -242,6 +242,11 @@ even if later files succeed. Existing output is never overwritten. Single-file
 behaviour and explicit commands such as `view`, `info` and `extract` retain their
 existing stop-on-error behaviour.
 
+Toss does not ask for passwords. Encrypted archives, PDF, Word and Excel files,
+and encrypted or DRM-protected EPUBs, all exit with code 3 (unsupported). In
+automatic mode with multiple paths they count as skipped. Code 6 is for damaged
+input.
+
 ## Split and rejoin files
 
 `split` takes the part size in decimal bytes and creates a new output directory

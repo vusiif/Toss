@@ -80,6 +80,35 @@ fn corrupt_and_oversized_first_pages_fail_before_the_window_exists() {
 
 #[cfg(feature = "pdf")]
 #[test]
+fn a_password_protected_pdf_is_unsupported() {
+    let scratch = Scratch::new("encrypted");
+    let plain = fixtures::document(&[fixtures::Page {
+        width: 200,
+        height: 200,
+        options: "",
+        content: "",
+    }]);
+    // The trailer follows the xref table, so its offsets stay valid. No user
+    // password matches the made-up /U value, including the empty one.
+    let hex = "5a".repeat(32);
+    let root = "/Root 1 0 R";
+    let bytes = String::from_utf8(plain).unwrap().replace(
+        root,
+        &format!(
+            "{root} /ID [<00112233> <00112233>] /Encrypt << /Filter /Standard \
+             /V 1 /R 2 /Length 40 /P -4 /O <{hex}> /U <{hex}> >>"
+        ),
+    );
+    let path = scratch.0.join("locked.pdf");
+    std::fs::write(&path, bytes).unwrap();
+    let output = headless().arg(&path).output().unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("encrypted PDF"));
+}
+
+#[cfg(feature = "pdf")]
+#[test]
 fn input_size_limit_is_checked_before_loading_the_file() {
     let scratch = Scratch::new("input-limit");
     let path = scratch.0.join("large.pdf");

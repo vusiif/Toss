@@ -67,9 +67,10 @@ impl Document {
             return Err(TossError::other("PDF exceeds the 128 MiB input limit"));
         }
         let pdf = Pdf::new(bytes).map_err(|err| match err {
-            LoadPdfError::Decryption(_) => TossError::other(
-                "password-protected PDF could not be opened; password entry is not supported",
-            ),
+            LoadPdfError::Decryption(_) => TossError::Encrypted {
+                path: path.to_path_buf(),
+                context: "encrypted PDF; password entry is not supported".into(),
+            },
             LoadPdfError::Invalid => TossError::CorruptInput {
                 path: path.to_path_buf(),
                 context: "invalid PDF".into(),

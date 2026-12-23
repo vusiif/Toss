@@ -25,6 +25,21 @@ pub enum TossError {
         path: PathBuf,
         context: String,
     },
+    /// The input is encrypted or DRM-protected. Toss never asks for a password,
+    /// so every format reports this as unsupported (code 3), not as damage.
+    #[cfg_attr(
+        not(any(
+            feature = "epub",
+            feature = "pdf",
+            feature = "spreadsheet",
+            feature = "word"
+        )),
+        allow(dead_code)
+    )]
+    Encrypted {
+        path: PathBuf,
+        context: String,
+    },
     OutputConflict(PathBuf),
     Io(io::Error),
     /// Anything with a message that has no dedicated exit code of its own.
@@ -79,7 +94,9 @@ impl TossError {
             Self::InvalidArguments(_) => ExitCode::InvalidArguments,
             Self::InputNotFound(_) => ExitCode::NotFound,
             Self::PermissionDenied(_) => ExitCode::PermissionDenied,
-            Self::UnsupportedFormat(_) | Self::NotImplemented(_) => ExitCode::UnsupportedFormat,
+            Self::UnsupportedFormat(_) | Self::NotImplemented(_) | Self::Encrypted { .. } => {
+                ExitCode::UnsupportedFormat
+            }
             Self::CorruptInput { .. } => ExitCode::CorruptInput,
             Self::OutputConflict(_) | Self::Io(_) | Self::Other(_) => ExitCode::Failure,
             Self::Batch { first, .. } => first.exit_code(),
@@ -103,6 +120,13 @@ impl fmt::Display for TossError {
                 write!(
                     f,
                     "input is corrupted or incomplete: {} ({context})",
+                    path.display()
+                )
+            }
+            Self::Encrypted { path, context } => {
+                write!(
+                    f,
+                    "cannot open protected file: {} ({context})",
                     path.display()
                 )
             }
@@ -175,6 +199,13 @@ mod tests {
                     context: "damaged header".to_owned(),
                 },
                 ExitCode::CorruptInput,
+            ),
+            (
+                TossError::Encrypted {
+                    path: path.clone(),
+                    context: "password required".to_owned(),
+                },
+                ExitCode::UnsupportedFormat,
             ),
             (TossError::OutputConflict(path), ExitCode::Failure),
             (

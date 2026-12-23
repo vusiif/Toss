@@ -45,6 +45,12 @@ pub fn view_with_options(path: &Path, xlsx: bool, options: SheetOptions) -> Resu
         }
         .map_err(|error| {
             use std::io::{Error, ErrorKind};
+            if toss_sheet::workbook::is_encrypted(&error) {
+                return TossError::Encrypted {
+                    path: path.to_path_buf(),
+                    context: "encrypted workbook; password entry is not supported".into(),
+                };
+            }
             match error.downcast_ref::<Error>().map(Error::kind) {
                 Some(ErrorKind::NotFound) => TossError::InputNotFound(path.to_path_buf()),
                 Some(ErrorKind::PermissionDenied) => {

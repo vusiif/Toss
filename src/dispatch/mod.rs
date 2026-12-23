@@ -118,7 +118,9 @@ fn run_automatic(paths: &[PathBuf]) -> Result<bool, TossError> {
             Err(error) => {
                 if matches!(
                     &error,
-                    TossError::UnsupportedFormat(_) | TossError::NotImplemented(_)
+                    TossError::UnsupportedFormat(_)
+                        | TossError::NotImplemented(_)
+                        | TossError::Encrypted { .. }
                 ) {
                     skipped += 1;
                     log::diagnostic(format_args!("Skipped: {}: {error}", path.display()));

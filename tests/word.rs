@@ -4,6 +4,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[cfg(feature = "word")]
+#[path = "support/encrypted.rs"]
+mod encrypted;
+
 /// A scratch directory that cleans itself up.
 struct Scratch(PathBuf);
 
@@ -198,6 +202,35 @@ fn info_inspects_uppercase_docx() {
         "expected document detection for .DOCX: {}",
         stdout
     );
+}
+
+#[cfg(feature = "word")]
+#[test]
+fn encrypted_word_files_are_unsupported_and_skipped_in_a_batch() {
+    let scratch = Scratch::new("encrypted");
+    let plain = scratch.path().join("plain.docx");
+    create_test_docx(&plain, "<w:p><w:r><w:t>SECRET</w:t></w:r></w:p>");
+    let mut members = std::fs::read(&plain).unwrap();
+    encrypted::mark_zip_members(&mut members);
+    for (name, bytes) in [
+        ("office.docx", encrypted::office_package()),
+        ("office.doc", encrypted::office_package()),
+        ("members.docx", members),
+    ] {
+        let path = scratch.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let out = toss(&[path.as_os_str()]);
+        assert_eq!(out.status.code(), Some(3), "{name}: {out:?}");
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("cannot open protected file"));
+
+        let out = toss(&[path.as_os_str(), plain.as_os_str()]);
+        assert_eq!(out.status.code(), Some(3), "{name}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("1 succeeded, 0 failed, 1 skipped"),
+            "{name}: {out:?}"
+        );
+    }
 }
 
 #[test]

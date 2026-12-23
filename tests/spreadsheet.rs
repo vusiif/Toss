@@ -1,6 +1,10 @@
 //! The normal Toss entry must read tables without an experimental probe flag.
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(all(feature = "spreadsheet", feature = "word"))]
+#[path = "support/encrypted.rs"]
+mod encrypted;
+
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("third_party/toss-sheet/tests/fixtures")
@@ -60,6 +64,24 @@ fn xlsx_and_tsv_use_table_handler_instead_of_zip_or_info() {
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(text.contains(value), "{text}");
         assert!(!text.contains("Size:"));
+    }
+}
+#[cfg(all(feature = "spreadsheet", feature = "word"))]
+#[test]
+fn encrypted_workbooks_are_unsupported_instead_of_corrupt() {
+    let root = tempfile::tempdir().unwrap();
+    let mut members = std::fs::read(fixture("basic.xlsx")).unwrap();
+    encrypted::mark_zip_members(&mut members);
+    for (name, bytes) in [
+        ("office.xlsx", encrypted::office_package()),
+        ("members.xlsx", members),
+    ] {
+        let path = root.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let out = run(&[path.as_os_str()]);
+        assert_eq!(out.status.code(), Some(3), "{name}: {out:?}");
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("encrypted workbook"));
     }
 }
 #[cfg(feature = "spreadsheet")]

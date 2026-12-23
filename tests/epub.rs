@@ -114,19 +114,20 @@ fn auto_and_view_read_epub_2_and_3_in_spine_order() {
 #[test]
 fn refuses_encryption_and_out_of_container_paths() {
     let root = scratch();
-    for (index, package, encrypted, diagnostic) in [
-        (0, "OPS/package.opf", true, "DRM-protected"),
+    for (index, package, encrypted, code, diagnostic) in [
+        (0, "OPS/package.opf", true, 3, "DRM-protected"),
         (
             1,
             "%2e%2e/OPS/package.opf",
             false,
+            6,
             "invalid EPUB package path",
         ),
     ] {
         let path = root.path().join(format!("bad-{index}.epub"));
         book(&path, "3.0", package, "Text", encrypted);
         let result = run(&path, false);
-        assert_eq!(result.status.code(), Some(6), "{result:?}");
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
         assert!(result.stdout.is_empty());
         assert!(String::from_utf8_lossy(&result.stderr).contains(diagnostic));
     }

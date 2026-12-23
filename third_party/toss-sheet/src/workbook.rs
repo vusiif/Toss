@@ -19,6 +19,17 @@ pub struct Workbook {
     number_catalog: Option<crate::number_format::Catalog>,
     number_styles: crate::number_format::StyleIndices,
 }
+/// Whether opening failed because the workbook, or a ZIP member in it, is encrypted.
+pub fn is_encrypted(error: &anyhow::Error) -> bool {
+    use zip::result::ZipError;
+    matches!(
+        error.downcast_ref::<calamine::XlsxError>(),
+        Some(calamine::XlsxError::Password)
+    ) || matches!(
+        error.downcast_ref::<ZipError>(),
+        Some(ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED))
+    )
+}
 impl Workbook {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_options(path, false, None)
