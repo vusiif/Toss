@@ -512,8 +512,8 @@ MSYS2 bash/make tools used by `build_support/ffmpeg/windows.rs`. First builds ma
 Cargo dependencies must be downloaded before using `--offline`.
 
 Features include `archive`, `image`, `media`, `inspect`, `hash`, `file-parts`,
-`content-detection`, `word`, `pdf`, `word-pdf`, `spreadsheet` and `epub`. The
-`full` feature enables all of them.
+`content-detection`, `text-reader`, `word`, `pdf`, `word-pdf`, `spreadsheet` and
+`epub`. The `full` feature enables all of them.
 
 ## Development and verification
 
@@ -535,7 +535,8 @@ reading adapts **doxx 0.1.4** (MIT, Brandon Greenwell), using docx-rs, and uses
 **rwml 0.1.4** for binary DOC. PDF rendering uses **Hayro 0.9.0**. Word-to-PDF
 preview uses WorDF and its **docxide-pdf 0.19.0** backend. The internal
 **toss-sheet** viewer selectively adapts xleak 0.2.6 and uses the vendored
-Calamine 0.39.0. Exact dependency versions are in `Cargo.lock`.
+Calamine 0.39.0. File type detection uses **KindProbe 0.2.1**, and WebP images
+use **image-webp 0.2.5**. Exact dependency versions are in `Cargo.lock`.
 
 The local **xml-rs 0.8.29** adaptation adds a default-off
 `toss-omit-namespace-maps` feature, enabled only for the audited Word reader.

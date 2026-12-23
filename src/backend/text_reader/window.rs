@@ -39,7 +39,12 @@ impl Window {
         self.complete == self.height || self.stream.done()
     }
 
-    pub fn step(&mut self, log: &mut Log<File>, buffer: &mut [u8]) -> io::Result<()> {
+    pub fn step(
+        &mut self,
+        log: &mut Log<File>,
+        index: &Index,
+        buffer: &mut [u8],
+    ) -> io::Result<()> {
         let text = self.stream.step(log, buffer)?;
         for part in text.split_inclusive('\n') {
             let newline = part.ends_with('\n');
@@ -56,8 +61,7 @@ impl Window {
                 if ch == '\n' || ch == '\r' {
                     continue;
                 }
-                // The byte budget also bounds runs of zero-width marks.
-                if self.column >= right || row.len() >= self.width * 8 {
+                if full(row, self.column, right, self.width) {
                     break;
                 }
                 let next = self.column.saturating_add(width(ch, self.column));
@@ -81,6 +85,33 @@ impl Window {
                 }
             }
         }
+        self.leave_full_row(log, index);
         Ok(())
     }
+
+    /// Once a row shows all it can, the rest of its line is only read to find
+    /// the next one. Skip that when no row follows or the index knows where it
+    /// starts, or every scroll would decode a huge line to its end again.
+    fn leave_full_row(&mut self, log: &Log<File>, index: &Index) {
+        let right = self.left.saturating_add(self.width);
+        let Some(row) = self.rows.get(self.complete) else {
+            return;
+        };
+        if !full(row, self.column, right, self.width) {
+            return;
+        }
+        let next = self.top + self.complete as u64;
+        if self.complete + 1 == self.height || (index.done() && next >= index.lines) {
+            self.complete = self.height;
+        } else if let Some(offset) = index.line_start(next) {
+            self.stream = log.stream_at(offset);
+            self.column = 0;
+            self.complete += 1;
+        }
+    }
+}
+
+/// The byte budget also bounds runs of zero-width marks.
+fn full(row: &str, column: usize, right: usize, width: usize) -> bool {
+    column >= right || row.len() >= width * 8
 }

@@ -30,7 +30,7 @@ for lib in "${needed[@]}"; do
   fi
 done
 
-newest=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -n1)
+newest=$(objdump -T "$bin" | { grep -o 'GLIBC_[0-9][0-9.]*' || true; } | sed 's/GLIBC_//' | sort -Vu | tail -n1)
 echo "  newest glibc symbol: ${newest:-none} (floor $floor)"
 if [[ -n $newest ]] && [[ $(printf '%s\n%s\n' "$floor" "$newest" | sort -V | tail -n1) != "$floor" ]]; then
   echo "::error::$bin needs GLIBC_$newest, newer than the supported $floor" >&2

@@ -278,6 +278,10 @@ fn from_shim(path: &Path, step: &str, code: c_int) -> TossError {
             path: path.to_path_buf(),
             context: format!("{step}: the media data is damaged or incomplete"),
         },
+        -5 => TossError::other(format!(
+            "{}: the picture exceeds the limit (16384 pixels per side, 36 Mi pixels)",
+            path.display()
+        )),
         code => TossError::other(format!(
             "media decoder failed to {step} {} (code {code})",
             path.display()
@@ -313,6 +317,20 @@ mod tests {
             }
         }
         (pictures, frames, size)
+    }
+
+    #[test]
+    fn an_oversized_picture_is_refused_before_decoding() {
+        // The width and height in the AVI stream format header, after the
+        // chunk name, its length and the header's own size field.
+        let mut bytes = std::fs::read(corpus("tone.avi")).unwrap();
+        let header = bytes.windows(4).position(|name| name == b"strf").unwrap() + 12;
+        bytes[header..header + 4].copy_from_slice(&16_000_u32.to_le_bytes());
+        bytes[header + 4..header + 8].copy_from_slice(&16_000_u32.to_le_bytes());
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), bytes).unwrap();
+        let error = Decoder::open(file.path()).err().expect("over the limit");
+        assert!(error.to_string().contains("exceeds the limit"), "{error}");
     }
 
     #[test]

@@ -3,13 +3,17 @@ use std::path::Path;
 use super::super::types::ArchiveError;
 use crate::platform::archive_fs::{ArchiveDir, MemberKind, MemberMetadata};
 
+/// Far beyond any real tree. The walk recurses, so without a limit a tree
+/// nested thousands deep would overflow the stack.
+const MAX_DEPTH: usize = 256;
+
 pub(super) fn walk_tree(
     root: &ArchiveDir,
     source: &Path,
     mut member: impl FnMut(&Path, &MemberMetadata) -> Result<(), ArchiveError>,
 ) -> Result<(u64, u64), ArchiveError> {
     let mut counts = (0, 0);
-    visit(root, source, Path::new(""), &mut counts, &mut member)?;
+    visit(root, source, Path::new(""), 0, &mut counts, &mut member)?;
     Ok(counts)
 }
 
@@ -17,6 +21,7 @@ fn visit(
     directory: &ArchiveDir,
     source: &Path,
     prefix: &Path,
+    depth: usize,
     counts: &mut (u64, u64),
     member: &mut impl FnMut(&Path, &MemberMetadata) -> Result<(), ArchiveError>,
 ) -> Result<(), ArchiveError> {
@@ -35,11 +40,17 @@ fn visit(
             .map_err(|err| io_failure(&path, &err))?;
         match metadata.kind {
             MemberKind::Directory => {
+                if depth == MAX_DEPTH {
+                    return Err(ArchiveError::BackendFailure(format!(
+                        "folders are nested more than {MAX_DEPTH} levels deep in {}",
+                        source.display()
+                    )));
+                }
                 let child = directory
                     .child(&name, false)
                     .map_err(|err| directory_failure(&path, &err))?;
                 member(&relative, &metadata)?;
-                visit(&child, source, &relative, counts, member)?;
+                visit(&child, source, &relative, depth + 1, counts, member)?;
             }
             MemberKind::File => member(&relative, &metadata)?,
             MemberKind::Other => {
@@ -81,4 +92,24 @@ pub(super) fn io_failure(path: &Path, err: &std::io::Error) -> ArchiveError {
     }
 
     ArchiveError::BackendFailure(format!("{}: {err}", path.display()))
+}
+
+#[cfg(test)]
+#[test]
+fn a_tree_nested_too_deeply_is_refused_before_the_stack_runs_out() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = ArchiveDir::open(scratch.path()).unwrap();
+    let mut directory = root.clone();
+    for _ in 0..MAX_DEPTH {
+        directory = directory.child("d".as_ref(), true).unwrap();
+    }
+    assert_eq!(
+        walk_tree(&root, scratch.path(), |_, _| Ok(())).unwrap(),
+        (MAX_DEPTH as u64, 0)
+    );
+    // One level more.
+    drop(directory.child("d".as_ref(), true).unwrap());
+    drop(directory);
+    let error = walk_tree(&root, scratch.path(), |_, _| Ok(())).unwrap_err();
+    assert!(error.to_string().contains("nested"), "{error}");
 }

@@ -21,7 +21,7 @@ strip = "debuginfo"
 [features]
 default = []
 
-archive = ["dep:tempfile", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys", "dep:flate2"]
+archive = ["dep:tempfile", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys", "dep:flate2", "dep:libc"]
 # Enables the image viewer. On Windows that is WIC + GDI through the
 # `windows` dependency; everywhere else it is the portable viewer — bundled
 # codecs and a winit/softbuffer window — whose dependencies are gated to
@@ -68,16 +68,16 @@ inspect = [
     "windows-sys/Win32_Security_Cryptography_Catalog",
     "windows-sys/Win32_System_LibraryLoader",
 ]
-hash = ["dep:sha2"]
+hash = ["dep:sha2", "dep:libc"]
 file-parts = ["hash", "dep:libc", "dep:rustix", "dep:serde", "dep:serde_json", "dep:tempfile"]
 content-detection = ["dep:kindprobe"]
 text-reader = ["dep:encoding_rs", "dep:ratatui", "dep:unicode-width", "dep:rustix", "dep:windows-sys"]
 spreadsheet = ["dep:toss-sheet", "quick-xml?/encoding"]
 # Enables Word document viewing via vendored doxx (WORD_VIEWER.md §3, §4.C).
-word = ["dep:doxx", "dep:rwml", "dep:cfb"]
-epub = ["dep:doxx", "dep:percent-encoding", "dep:quick-xml", "dep:serde", "dep:tempfile", "dep:zip"]
+word = ["dep:doxx", "dep:rwml", "dep:cfb", "dep:libc"]
+epub = ["dep:doxx", "dep:libc", "dep:percent-encoding", "dep:quick-xml", "dep:serde", "dep:tempfile", "dep:zip"]
 # PDF pages share the native raster viewer; no external PDF application needed.
-pdf = ["dep:hayro", "image"]
+pdf = ["dep:hayro", "dep:libc", "image"]
 # Full-document DOC/DOCX conversion, sharing the existing PDF window.
 word-pdf = ["word", "pdf", "dep:wordf", "dep:zip"]
 

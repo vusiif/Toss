@@ -121,7 +121,9 @@ mod unix {
         let deadline = Instant::now() + timeout;
         let mut answer = Answer::default();
         let mut parser = Parser::new();
-        let mut bytes = [0; 64];
+        // One byte at a time: whatever follows the closing report was typed by
+        // the user and must stay in the terminal for the viewer.
+        let mut bytes = [0; 1];
         while wait(input, deadline)? {
             let read = match rustix::io::read(input, &mut bytes) {
                 Ok(0) => break,
@@ -214,7 +216,7 @@ mod tests {
         impl Write for Reply<'_> {
             fn write(&mut self, query: &[u8]) -> std::io::Result<usize> {
                 self.0
-                    .write_all(b"\x1b_Gi=31;OK\x1b\\\x1b[?62;4c\x1b[6;16;8t\x1b[0nq")?;
+                    .write_all(b"\x1b_Gi=31;OK\x1b\\\x1b[?62;4c\x1b[6;16;8t\x1b[0nq\n")?;
                 Ok(query.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -232,5 +234,10 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(answer.protocol(), Some(ProtocolType::Kitty));
         assert_eq!(answer.cell, Some((8, 16)));
+
+        // The key typed right behind the last reply is still there.
+        let mut key = [0; 8];
+        let read = rustix::io::read(&program, &mut key).unwrap();
+        assert_eq!(&key[..read], b"q\n");
     }
 }

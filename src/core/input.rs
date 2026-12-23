@@ -31,6 +31,36 @@ pub fn metadata(path: &Path) -> Result<fs::Metadata, TossError> {
     fs::metadata(path).map_err(|err| TossError::from_io(path, err))
 }
 
+/// Open a regular file for reading, following links.
+///
+/// Callers check the path first so they can phrase the refusal, but the path
+/// can be replaced before it is opened. Opening a FIFO would then wait for a
+/// writer forever, so never block here, and check what was really opened.
+#[cfg(any(
+    feature = "archive",
+    feature = "epub",
+    feature = "hash",
+    feature = "pdf",
+    feature = "word"
+))]
+pub fn open_file(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("not a regular file: {}", path.display()),
+        ));
+    }
+    Ok(file)
+}
+
 /// Resolve `path`, reporting an unusable input as an error.
 ///
 /// The original path is kept verbatim: no normalisation, no extension
@@ -91,6 +121,21 @@ mod tests {
         let err = resolve(Path::new("")).expect_err("an empty path is not an input");
 
         assert_eq!(err.exit_code(), ExitCode::InvalidArguments);
+    }
+
+    #[cfg(all(target_os = "linux", feature = "hash"))]
+    #[test]
+    fn opening_a_fifo_without_a_writer_fails_instead_of_waiting() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(super::open_file(&path).map(drop)));
+        let opened = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the open must not block");
+        assert_eq!(opened.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
     }
 
     #[test]

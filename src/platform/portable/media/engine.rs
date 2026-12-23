@@ -132,7 +132,8 @@ impl State {
                 delay,
                 stamp,
             } => match stamp {
-                Some(stamp) => (written_end - delay)
+                Some(stamp) => written_end
+                    .saturating_sub(delay)
                     .saturating_add(elapsed(stamp))
                     .min(written_end),
                 None => written_end,
@@ -547,7 +548,9 @@ fn decode_loop(shared: &Shared, mut decoder: Decoder) {
             } => {
                 let mut buffer = {
                     let mut state = shared.lock();
-                    if state.generation != generation || pts + duration <= state.skip_until {
+                    if state.generation != generation
+                        || pts.saturating_add(duration) <= state.skip_until
+                    {
                         continue;
                     }
                     state.spare.pop().unwrap_or_default()
@@ -559,7 +562,7 @@ fn decode_loop(shared: &Shared, mut decoder: Decoder) {
                     state.recycle(buffer);
                     continue;
                 }
-                state.video_end = pts + duration;
+                state.video_end = pts.saturating_add(duration);
                 state.video.push_back(Frame {
                     pts,
                     width,
@@ -576,7 +579,7 @@ fn decode_loop(shared: &Shared, mut decoder: Decoder) {
                 let mut state = shared.lock();
                 if state.generation != generation
                     || state.audio_dead
-                    || pts + duration <= state.skip_until
+                    || pts.saturating_add(duration) <= state.skip_until
                 {
                     continue;
                 }
@@ -690,7 +693,7 @@ fn sound_loop(shared: &Shared, mut output: impl PlaybackDevice) {
 
         let mut result = Ok(());
         if let Some(end) = expected_end
-            && sound.pts > end + GAP
+            && sound.pts > end.saturating_add(GAP)
         {
             let frames = ((sound.pts - end).min(AUDIO_LIMIT) * i64::from(RATE) / SECOND) as usize;
             scratch.clear();
@@ -706,7 +709,7 @@ fn sound_loop(shared: &Shared, mut output: impl PlaybackDevice) {
             };
         }
 
-        let end = sound.pts + sound.duration;
+        let end = sound.pts.saturating_add(sound.duration);
         expected_end = Some(end);
         let mut state = shared.lock();
         match result {

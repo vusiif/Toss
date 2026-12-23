@@ -31,6 +31,7 @@
  *   -2  nothing in the file this build plays -> TossError::UnsupportedFormat
  *   -3  bytes recognised but damaged         -> TossError::CorruptInput
  *   -4  internal failure                     -> TossError::other
+ *   -5  picture over the size limit          -> TossError::other
  */
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -53,6 +54,13 @@
 #define TOSS_MEDIA_E_NOTHING (-2)
 #define TOSS_MEDIA_E_DATA (-3)
 #define TOSS_MEDIA_E_INTERNAL (-4)
+#define TOSS_MEDIA_E_LIMIT (-5)
+
+/* The largest coded picture this player decodes, the same as the Windows
+ * HEVC shim: 16384 per side, 36 Mi pixels (8K fits). A few bytes of header
+ * can otherwise ask for gigabytes of reference frames. */
+#define TOSS_MEDIA_MAX_SIDE 16384
+#define TOSS_MEDIA_MAX_PIXELS (36 * 1024 * 1024)
 
 #define TOSS_MEDIA_RATE 48000
 #define TOSS_MEDIA_CHANNELS 2
@@ -169,8 +177,54 @@ static long long presentation_start(const TossMedia *h)
     return h->fmt->start_time == AV_NOPTS_VALUE ? 0 : h->fmt->start_time;
 }
 
+static int over_limit(int width, int height)
+{
+    return width > TOSS_MEDIA_MAX_SIDE || height > TOSS_MEDIA_MAX_SIDE ||
+           (width > 0 && height > 0 && width > TOSS_MEDIA_MAX_PIXELS / height);
+}
+
+/* Stream discovery opens decoders of its own, so they need the pixel limit
+ * before the first packet is read. Cover art over the limit only fails to
+ * decode: it must not stop the music. */
+static int probe_streams(AVFormatContext *fmt)
+{
+    const unsigned count = fmt->nb_streams;
+    AVDictionary **options = NULL;
+    if (count > 0) {
+        options = (AVDictionary **)calloc(count, sizeof(*options));
+        if (!options) {
+            return TOSS_MEDIA_E_INTERNAL;
+        }
+    }
+    int result = 0;
+    for (unsigned i = 0; i < count; i++) {
+        const AVStream *st = fmt->streams[i];
+        if (st->codecpar->codec_type != AVMEDIA_TYPE_VIDEO) {
+            continue;
+        }
+        if (!(st->disposition & AV_DISPOSITION_ATTACHED_PIC) &&
+            over_limit(st->codecpar->width, st->codecpar->height)) {
+            result = TOSS_MEDIA_E_LIMIT;
+            goto done;
+        }
+        if (av_dict_set_int(&options[i], "max_pixels", TOSS_MEDIA_MAX_PIXELS, 0) < 0) {
+            result = TOSS_MEDIA_E_INTERNAL;
+            goto done;
+        }
+    }
+    if (avformat_find_stream_info(fmt, options) < 0) {
+        result = tls_error_logs > 0 ? TOSS_MEDIA_E_DATA : TOSS_MEDIA_E_RECOGNIZE;
+    }
+done:
+    for (unsigned i = 0; i < count; i++) {
+        av_dict_free(&options[i]);
+    }
+    free(options);
+    return result;
+}
+
 /* Open the decoder for stream `index` into `out`. Returns 1 when it is
- * open, 0 when this build has no decoder for it, <0 on an internal error. */
+ * open, 0 when this build has no decoder for it, <0 for an error class. */
 static int open_stream(TossMedia *h, int index, TossStream *out, int threads)
 {
     const AVStream *st = h->fmt->streams[index];
@@ -185,6 +239,13 @@ static int open_stream(TossMedia *h, int index, TossStream *out, int threads)
     if (avcodec_parameters_to_context(ctx, st->codecpar) < 0) {
         avcodec_free_context(&ctx);
         return 0;
+    }
+    if (ctx->codec_type == AVMEDIA_TYPE_VIDEO) {
+        if (over_limit(ctx->width, ctx->height)) {
+            avcodec_free_context(&ctx);
+            return TOSS_MEDIA_E_LIMIT;
+        }
+        ctx->max_pixels = TOSS_MEDIA_MAX_PIXELS;
     }
     ctx->pkt_timebase = st->time_base;
     /* 0 lets FFmpeg pick from the machine: software 4K needs every core. */
@@ -219,8 +280,9 @@ TossMedia *toss_media_open(const char *utf8_path, int *err_out)
         *err_out = tls_error_logs > 0 ? TOSS_MEDIA_E_DATA : TOSS_MEDIA_E_RECOGNIZE;
         goto fail;
     }
-    if (avformat_find_stream_info(h->fmt, NULL) < 0) {
-        *err_out = tls_error_logs > 0 ? TOSS_MEDIA_E_DATA : TOSS_MEDIA_E_RECOGNIZE;
+    int probed = probe_streams(h->fmt);
+    if (probed < 0) {
+        *err_out = probed;
         goto fail;
     }
 
@@ -385,6 +447,10 @@ static int publish_video(TossMedia *h, TossMediaChunk *out)
         dst_w > 16384 || dst_h > 16384) {
         return TOSS_MEDIA_E_DATA;
     }
+    /* A stream can change size after it was opened. */
+    if (over_limit(h->frame->width, h->frame->height)) {
+        return TOSS_MEDIA_E_LIMIT;
+    }
 
     if (!h->sws || h->src_w != h->frame->width || h->src_h != h->frame->height ||
         h->src_fmt != h->frame->format || h->dst_w != dst_w || h->dst_h != dst_h) {
@@ -486,8 +552,10 @@ static int publish_audio(TossMedia *h, TossMediaChunk *out)
      * minus whatever the resampler was still holding from earlier frames. */
     long long held = swr_get_delay(h->swr, 10000000);
     uint8_t *planes[1] = { h->sound };
-    int produced = swr_convert(h->swr, planes, capacity, (const uint8_t **)frame->extended_data,
-                               frame->nb_samples);
+    /* With no room for output there may be no buffer yet: pass none, and the
+     * resampler keeps the input for later. */
+    int produced = swr_convert(h->swr, capacity > 0 ? planes : NULL, capacity,
+                               (const uint8_t **)frame->extended_data, frame->nb_samples);
     if (produced < 0) {
         return TOSS_MEDIA_E_INTERNAL;
     }
@@ -523,7 +591,7 @@ static int publish_tail(TossMedia *h, TossMediaChunk *out)
     if (produced <= 0) {
         return 0;
     }
-    long long end = h->audio.last_pts + h->audio.last_dur;
+    long long end = av_sat_add64(h->audio.last_pts, h->audio.last_dur);
     sound_chunk(out, h->sound, produced, end > held ? end - held : 0);
     return 1;
 }

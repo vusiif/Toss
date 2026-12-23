@@ -198,6 +198,10 @@ impl PlaybackDevice for Output {
     /// them all. An underrun is recovered from silently — a gap in sound is
     /// a moment, not a reason to stop the film.
     fn write(&mut self, samples: &[u8]) -> Result<(), String> {
+        // A device that recovers every time yet never takes a sample would
+        // otherwise hold this thread, and the exit that waits for it, forever.
+        const MAX_RECOVERIES: u32 = 100;
+        let mut recoveries = 0;
         let mut rest = &samples[..samples.len() - samples.len() % FRAME_BYTES];
         while !rest.is_empty() {
             let frames = (rest.len() / FRAME_BYTES) as c_ulong;
@@ -211,6 +215,10 @@ impl PlaybackDevice for Output {
                 if code < 0 {
                     return Err(format!("sound output failed ({})", self.api.describe(code)));
                 }
+                recoveries += 1;
+                if recoveries > MAX_RECOVERIES {
+                    return Err("sound output stalled".to_owned());
+                }
                 continue;
             }
             let taken = (written as usize).min(frames as usize) * FRAME_BYTES;
@@ -220,6 +228,7 @@ impl PlaybackDevice for Output {
                 return Err("sound output stalled".to_owned());
             }
             rest = &rest[taken..];
+            recoveries = 0;
         }
         Ok(())
     }

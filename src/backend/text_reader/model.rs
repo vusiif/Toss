@@ -92,7 +92,8 @@ impl Reader {
             return Ok(());
         }
         if !self.window.done() {
-            self.window.step(&mut self.log, &mut self.buffer)?;
+            self.window
+                .step(&mut self.log, &self.index, &mut self.buffer)?;
         }
         if self.paused {
             return Ok(());

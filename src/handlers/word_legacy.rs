@@ -1,6 +1,5 @@
 //! Legacy Word 97–2003 adapter. No Office automation or helper executable.
 
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -35,7 +34,7 @@ fn load_with_retention(
     image_options: ImageOptions,
     retain_images: bool,
 ) -> Result<Document, TossError> {
-    let file = File::open(path).map_err(|e| TossError::from_io(path, e))?;
+    let file = crate::core::input::open_file(path).map_err(|e| TossError::from_io(path, e))?;
     let mut bytes = Vec::new();
     file.take(word_cfb::MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)

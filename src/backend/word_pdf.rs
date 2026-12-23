@@ -20,7 +20,7 @@ pub fn worker(path: &Path) -> Result<(), TossError> {
             "PDF preview requires a regular file",
         ));
     }
-    let file = std::fs::File::open(path).map_err(|e| TossError::from_io(path, e))?;
+    let file = crate::core::input::open_file(path).map_err(|e| TossError::from_io(path, e))?;
     let metadata = file.metadata().map_err(|e| TossError::from_io(path, e))?;
     if !metadata.is_file() {
         return Err(TossError::invalid_arguments(

@@ -96,6 +96,33 @@ fn long_line_and_combining_marks_stay_bounded() {
 }
 
 #[test]
+fn scrolling_beside_a_huge_line_does_not_read_it_again() {
+    let huge = "x".repeat(BLOCK * 48);
+    for (text, rows) in [
+        (huge.clone(), vec![0]),
+        (
+            format!("{huge}\nnext line\n{huge}\nlast line"),
+            vec![0, 1, 2, 3],
+        ),
+    ] {
+        let (_file, mut app) = open(text.as_bytes());
+        finish(&mut app);
+        let shown = app.window.rows.clone();
+        assert_eq!(shown.len(), rows.len());
+        for code in [Right, Left] {
+            press(&mut app, code);
+            let mut steps = 0;
+            while app.busy() {
+                app.step().unwrap();
+                steps += 1;
+            }
+            assert!(steps <= rows.len(), "{steps} blocks for one key press");
+        }
+        assert_eq!(app.window.rows, shown);
+    }
+}
+
+#[test]
 fn terminal_sequences_and_bidi_controls_cannot_escape_a_row() {
     let (_file, mut app) = open("a\tb\u{1b}]0;title\u{7}\u{9b}\u{202e}\r\nnext".as_bytes());
     finish(&mut app);

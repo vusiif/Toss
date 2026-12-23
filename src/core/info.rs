@@ -130,7 +130,7 @@ fn format_utc(seconds: i64) -> impl Display {
     let seconds_of_day = seconds.rem_euclid(86_400);
 
     let z = days + 719_468;
-    let era = z / 146_097;
+    let era = z.div_euclid(146_097);
     let day_of_era = z - era * 146_097;
     let year_of_era =
         (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146_096) / 365;
@@ -245,6 +245,10 @@ mod tests {
     #[test]
     fn timestamps_before_the_epoch_are_still_readable() {
         assert_eq!(format_utc(-1).to_string(), "1969-12-31 23:59:59 UTC");
+        assert_eq!(
+            format_utc(-719_469 * 86_400).to_string(),
+            "0000-02-29 00:00:00 UTC"
+        );
         assert_eq!(format_utc(-86_400).to_string(), "1969-12-31 00:00:00 UTC");
     }
 

@@ -121,7 +121,7 @@ impl Reader {
         path: &Path,
         total_bytes: u64,
     ) -> Result<Option<compressed::Stream>, ArchiveError> {
-        let file = std::fs::File::open(path).map_err(|err| self.io_failure(path, err))?;
+        let file = crate::core::input::open_file(path).map_err(|err| self.io_failure(path, err))?;
         compressed::Stream::detect(BufReader::new(file), total_bytes)
     }
 
@@ -518,10 +518,8 @@ impl Reader {
                         file.write_all(data)
                             .map_err(|err| reader.io_failure(&destination, err))
                     })?;
-                if info.size != Some(written) && reader.describe().format == ArchiveFormat::Tar {
-                    return Err(ArchiveError::CorruptArchive(
-                        "TAR member size mismatch".into(),
-                    ));
+                if info.size.is_some_and(|expected| expected != written) {
+                    return Err(ArchiveError::CorruptArchive("member size mismatch".into()));
                 }
                 result.bytes_written += written;
             } else {

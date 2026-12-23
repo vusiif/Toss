@@ -71,7 +71,7 @@ impl ArchiveDir {
         Ok(DirectoryNames {
             file: &self.0.file,
             _cursor: cursor,
-            buffer: DirectoryBuffer([0; 16 * 1024]),
+            buffer: Box::new(DirectoryBuffer([0; 16 * 1024])),
             position: 0,
             filled: 0,
             restart: true,
@@ -184,7 +184,9 @@ struct DirectoryBuffer([u8; 16 * 1024]);
 struct DirectoryNames<'a> {
     file: &'a File,
     _cursor: MutexGuard<'a, ()>,
-    buffer: DirectoryBuffer,
+    // On the heap: the packing walk recurses, and a buffer per level on the
+    // stack overflowed the 1 MiB main thread below a few dozen folders.
+    buffer: Box<DirectoryBuffer>,
     position: usize,
     filled: usize,
     restart: bool,

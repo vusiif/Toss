@@ -18,7 +18,7 @@ pub fn print(path: &Path) -> Result<(), TossError> {
         )));
     }
 
-    let file = fs::File::open(path).map_err(|err| TossError::from_io(path, err))?;
+    let file = crate::core::input::open_file(path).map_err(|err| TossError::from_io(path, err))?;
     let (_, line) =
         crate::core::sha256::copy(file, io::sink(), &mut vec![0; 64 * 1024]).map_err(|err| {
             match err {

@@ -179,6 +179,16 @@ impl Index {
         self.next_byte = offset.saturating_add(1024 * 1024);
     }
 
+    /// Where a zero-based line starts, if that is recorded exactly. A line
+    /// that follows a very long one always is.
+    pub fn line_start(&self, row: u64) -> Option<u64> {
+        if row >= self.lines {
+            return None;
+        }
+        let (offset, skip) = self.locate(row);
+        (skip == 0).then_some(offset)
+    }
+
     pub fn locate(&self, row: u64) -> (u64, u64) {
         let block = row / self.stride;
         let n = self.far.partition_point(|&(r, _)| r <= row);

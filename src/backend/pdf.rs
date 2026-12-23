@@ -4,7 +4,6 @@
 //! or execution time. A fresh render cache per page avoids retained font/scene
 //! caches growing with every visited page.
 
-use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -39,7 +38,8 @@ pub struct PageImage {
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Document {
     pub fn open(path: &Path) -> Result<Self, TossError> {
-        let file = File::open(path).map_err(|err| TossError::from_io(path, err))?;
+        let file =
+            crate::core::input::open_file(path).map_err(|err| TossError::from_io(path, err))?;
         if file
             .metadata()
             .map_err(|err| TossError::from_io(path, err))?

@@ -95,7 +95,7 @@ pub fn load(path: &Path, image_dir: Option<&Path>) -> Result<Document, TossError
             path.display()
         )));
     }
-    let file = File::open(path).map_err(|err| TossError::from_io(path, err))?;
+    let file = crate::core::input::open_file(path).map_err(|err| TossError::from_io(path, err))?;
     read_book(path, file, metadata.len(), image_dir).map_err(|context| TossError::CorruptInput {
         path: path.to_path_buf(),
         context,

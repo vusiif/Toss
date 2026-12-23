@@ -36,7 +36,7 @@ impl TuiState {
                 line.push('\t');
             }
             let field = Self::cell_text(value, CellValue::to_raw_string);
-            if field.contains(['\t', '\n', '"']) {
+            if field.contains(['\t', '\n', '\r', '"']) {
                 line.push('"');
                 line.push_str(&field.replace('"', "\"\""));
                 line.push('"');
