@@ -45,8 +45,16 @@ const LIBARCHIVE_OPTIONS: &[&str] = &[
     "-DENABLE_WIN32_XMLLITE=OFF",
     "-DENABLE_OPENSSL=OFF",
     "-DENABLE_MBEDTLS=OFF",
-    "-DENABLE_Nettle=OFF",
+    "-DENABLE_NETTLE=OFF",
     "-DENABLE_CNG=OFF",
+    // ZIP decryption goes through Nettle's interface, with the headers in
+    // `build_support/nettle` and the code in Rust. Nettle itself is not used,
+    // hence the results of its detection are given instead of looked up.
+    "-DHAVE_LIBNETTLE=1",
+    "-DHAVE_NETTLE_AES_H=1",
+    "-DHAVE_NETTLE_HMAC_H=1",
+    "-DHAVE_NETTLE_PBKDF2_H=1",
+    "-DHAVE_NETTLE_VERSION_H=1",
     "-DENABLE_ACL=OFF",
     "-DENABLE_XATTR=OFF",
     "-DENABLE_ICONV=OFF",
@@ -364,6 +372,15 @@ fn build_libarchive(cmake: &str, manifest: &Path, out: &Path, zlib: &Path, lzma:
     // contains them, which is exactly how the first attempt failed on a
     // clean configure.
     let native_include = out.join("native").join("include");
+    let nettle = native_include.join("nettle");
+    fs::create_dir_all(&nettle).expect("cannot create the native include directory");
+    for header in ["aes.h", "hmac.h", "pbkdf2.h", "version.h"] {
+        fs::copy(
+            manifest.join("build_support").join("nettle").join(header),
+            nettle.join(header),
+        )
+        .unwrap_or_else(|err| panic!("cannot copy nettle/{header}: {err}"));
+    }
     // Link to the vendored static codecs, whose paths depend on OUT_DIR.
     let codecs = [
         flag("ZLIB_INCLUDE_DIR", &native_include),

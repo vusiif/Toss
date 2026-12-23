@@ -27,6 +27,8 @@ pub mod file_parts;
 pub mod hash;
 pub mod image;
 pub mod media;
+#[cfg(any(feature = "archive", feature = "pdf"))]
+mod password;
 pub mod pdf;
 pub mod spreadsheet;
 #[cfg(feature = "text-reader")]
@@ -97,6 +99,12 @@ pub(crate) fn translate(err: ArchiveError, path: &Path) -> TossError {
             TossError::other(format!("archive extraction limit exceeded: {context}"))
         }
         ArchiveError::UnsupportedFormat => TossError::UnsupportedFormat(path.to_path_buf()),
+        ArchiveError::Encrypted(context) => TossError::Encrypted {
+            path: path.to_path_buf(),
+            context: context.to_owned(),
+        },
+        ArchiveError::PasswordRequired => TossError::PasswordRequired(path.to_path_buf()),
+        ArchiveError::WrongPassword => TossError::WrongPassword(path.to_path_buf()),
         ArchiveError::SparseTarMember => TossError::not_implemented(format!(
             "extracting sparse TAR members in {}",
             path.display()

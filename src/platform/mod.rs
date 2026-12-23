@@ -27,5 +27,8 @@ pub mod archive_fs;
 
 pub mod console;
 
+#[cfg(any(feature = "archive", feature = "pdf"))]
+pub mod password;
+
 #[cfg(feature = "inspect")]
 pub(crate) mod signature;

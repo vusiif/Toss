@@ -204,8 +204,9 @@ either kind of encryption.
 Use `toss test backup.tar.xz` to stream the contents without writing files.
 Toss reports the entry count only after reading the archive and checking
 the sizes and checksums available to the decoder. The default limits are
-100,000 entries, 32 GiB per member and 64 GiB in total. Encrypted entries and
-sparse TAR members are unsupported. Plain TAR has header checksums only,
+100,000 entries, 32 GiB per member and 64 GiB in total. Encrypted ZIP members
+need their password (see below). Encrypted 7z and RAR members and sparse TAR
+members are unsupported. Plain TAR has header checksums only,
 so same-length changes to file data can go undetected. A successful test
 does not establish that paths are safe to extract or that the files are
 authentic. Use `toss -- test` for a path literally named `test`.
@@ -242,10 +243,37 @@ even if later files succeed. Existing output is never overwritten. Single-file
 behaviour and explicit commands such as `view`, `info` and `extract` retain their
 existing stop-on-error behaviour.
 
-Toss does not ask for passwords. Encrypted archives, PDF, Word and Excel files,
-and encrypted or DRM-protected EPUBs, all exit with code 3 (unsupported). In
-automatic mode with multiple paths they count as skipped. Code 6 is for damaged
-input.
+### Passwords
+
+Toss opens password-protected ZIP archives (WinZip AES and the older ZIP
+encryption) and PDF files. When it runs in a terminal with a single file, it
+asks for the password without showing it and allows three tries. Dropping one
+file on `toss.exe` works the same way.
+
+Toss does not ask when it is given several files, or when standard input,
+output or error is redirected. Scripts can pass the password on the first line
+of standard input, for one file at a time:
+
+```powershell
+Get-Content password.txt | toss extract --password-stdin backup.zip
+```
+
+`extract`, `test` and `view` accept `--password-stdin`; `view` only for PDF.
+Toss never takes a password as an argument, because other programs can read
+arguments and shells keep them in their history.
+
+- `list` needs no password, because ZIP does not hide member names.
+- The older ZIP encryption is weak, and checks a password against a single
+  byte. Occasionally a wrong password is therefore reported as damaged data.
+- For PDF files with RC4 or AES-128 encryption, Toss accepts the password for
+  opening the file but not the separate owner password.
+- A PDF password with characters outside ASCII may be refused in those older
+  PDF files.
+
+A missing or wrong password exits with code 3 (unsupported). So do encrypted
+7z, RAR, Word and Excel files and encrypted or DRM-protected EPUBs, which Toss
+cannot open even with a password. In automatic mode with multiple paths they
+count as skipped. Code 6 is for damaged input.
 
 ## Split and rejoin files
 
@@ -398,7 +426,7 @@ navigation stops at the first and last pages.
 
 PDF pages use a fixed 144 dpi raster. Window zoom enlarges that raster, rather
 than rendering new detail at every zoom level. Complex pages can take time to
-render. Password entry for encrypted PDF files is not supported.
+render. Toss asks for the password of a protected PDF.
 
 ## Media controls
 

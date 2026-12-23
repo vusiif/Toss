@@ -27,6 +27,8 @@ pub use types::{
     CreateRequest, CreateResult, ExtractRequest, ExtractResult,
 };
 
+use crate::core::password::Password;
+
 /// What an archive backend can do, expressed as operations.
 ///
 /// Object-safe by construction, so a router can hold `Box<dyn ArchiveBackend>` (§8).
@@ -42,7 +44,11 @@ pub trait ArchiveBackend {
     fn list(&self, input: &ArchiveInput) -> Result<Vec<ArchiveEntry>, ArchiveError>;
 
     /// Read all payloads without extracting. Return the member count on success.
-    fn verify(&self, input: &ArchiveInput) -> Result<u64, ArchiveError>;
+    fn verify(
+        &self,
+        input: &ArchiveInput,
+        password: Option<&Password>,
+    ) -> Result<u64, ArchiveError>;
 
     /// Return None only if the full output budget fits and the backend
     /// will check declarations while extracting. Query space lazily so
@@ -50,6 +56,7 @@ pub trait ArchiveBackend {
     fn preflight(
         &self,
         _input: &ArchiveInput,
+        _password: Option<&Password>,
         _limits: budget::ExtractionLimits,
         _limits_fit: &dyn Fn() -> bool,
     ) -> Result<Option<budget::ArchiveSummary>, ArchiveError> {
@@ -165,6 +172,9 @@ impl std::fmt::Display for ArchiveError {
             }
             Self::SparseTarMember => f.write_str("sparse TAR extraction is unsupported"),
             Self::UnsupportedFormat => write!(f, "not a readable archive"),
+            Self::Encrypted(context) => f.write_str(context),
+            Self::PasswordRequired => f.write_str("a password is needed"),
+            Self::WrongPassword => f.write_str("wrong password"),
             Self::CorruptArchive(context) => {
                 write!(f, "archive is corrupted or incomplete: {context}")
             }
@@ -207,7 +217,11 @@ mod tests {
             Err(ArchiveError::UnsupportedFormat)
         }
 
-        fn verify(&self, _input: &ArchiveInput) -> Result<u64, ArchiveError> {
+        fn verify(
+            &self,
+            _input: &ArchiveInput,
+            _password: Option<&Password>,
+        ) -> Result<u64, ArchiveError> {
             Err(ArchiveError::UnsupportedFormat)
         }
 

@@ -1,5 +1,6 @@
 //! The PDF window capability, with a portable refusal when unavailable.
 
+#[cfg(feature = "pdf")]
 use crate::core::error::TossError;
 
 /// Fit the page uniformly inside the available client area. Window decorations
@@ -25,27 +26,21 @@ pub(crate) fn initial_client_size(
     )
 }
 
-use std::path::Path;
-
 #[cfg(all(windows, feature = "pdf"))]
-pub fn view(path: &Path) -> Result<(), TossError> {
-    let document = crate::backend::pdf::Document::open(path)?;
+pub fn view(document: crate::backend::pdf::Document) -> Result<(), TossError> {
     super::windows::image::view_pdf(document)
 }
 
 #[cfg(all(not(windows), feature = "pdf"))]
-pub fn view(path: &Path) -> Result<(), TossError> {
-    let document = crate::backend::pdf::Document::open(path)?;
+pub fn view(document: crate::backend::pdf::Document) -> Result<(), TossError> {
     super::portable::image::view_pdf(document)
 }
 
-#[cfg(not(feature = "pdf"))]
-pub fn view(_path: &Path) -> Result<(), TossError> {
-    Err(TossError::not_implemented("PDF viewing on this build"))
-}
-
 #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
-pub fn view_bytes(bytes: std::sync::Arc<Vec<u8>>, source: &Path) -> Result<(), TossError> {
+pub fn view_bytes(
+    bytes: std::sync::Arc<Vec<u8>>,
+    source: &std::path::Path,
+) -> Result<(), TossError> {
     let document = crate::backend::pdf::Document::from_bytes(bytes, source)?;
     #[cfg(windows)]
     {

@@ -1,5 +1,5 @@
 //! Table-specific options live behind the existing view verb.
-use super::{Command, Verb, is_option};
+use super::{Command, PASSWORD_STDIN, Verb, is_option, password_stdin_command};
 use crate::core::error::TossError;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -24,6 +24,7 @@ pub(super) fn parse_view(args: &[OsString]) -> Result<Command, TossError> {
     let mut paths = Vec::new();
     let mut options = SheetOptions::default();
     let mut configured = false;
+    let mut password_stdin = false;
     let mut ended = false;
     let mut i = 0;
     while i < args.len() {
@@ -126,6 +127,12 @@ pub(super) fn parse_view(args: &[OsString]) -> Result<Command, TossError> {
                 }
                 configured = true;
             }
+            PASSWORD_STDIN => {
+                if password_stdin {
+                    return Err(TossError::invalid_arguments("duplicate --password-stdin"));
+                }
+                password_stdin = true;
+            }
             _ if is_option(arg) => {
                 return Err(TossError::invalid_arguments(format!(
                     "unknown option: {}",
@@ -140,6 +147,14 @@ pub(super) fn parse_view(args: &[OsString]) -> Result<Command, TossError> {
         return Err(TossError::invalid_arguments(
             "`view` needs at least one input",
         ));
+    }
+    if password_stdin {
+        if configured {
+            return Err(TossError::invalid_arguments(
+                "--password-stdin cannot be combined with spreadsheet options",
+            ));
+        }
+        return password_stdin_command(Verb::View, paths);
     }
     if configured {
         if paths.len() != 1 {

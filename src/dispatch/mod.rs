@@ -18,6 +18,7 @@ use crate::core::error::TossError;
 use crate::core::info;
 use crate::core::input::{self, Input};
 use crate::core::log;
+use crate::core::password::PasswordSource;
 use crate::detection::{self, Kind};
 
 /// Run a parsed command to completion.
@@ -38,10 +39,25 @@ pub fn run(command: Command) -> Result<(), TossError> {
             )
         }
         Command::Extract { paths, options } => {
+            let passwords = if options.password_stdin {
+                PasswordSource::Stdin
+            } else {
+                may_ask(&paths)
+            };
             for input in resolve_inputs(&paths)? {
-                crate::handlers::archive::extract_with_options(input.path(), options)?;
+                crate::handlers::archive::extract_with_options(input.path(), options, passwords)?;
             }
             Ok(())
+        }
+        Command::PasswordStdin { verb, path } => {
+            let input = input::resolve(&path)?;
+            let kind = detection::classify(&input);
+            if verb == Verb::View && kind != Kind::Pdf {
+                return Err(TossError::invalid_arguments(
+                    "`view --password-stdin` requires a PDF file",
+                ));
+            }
+            route(Some(verb), &input, || kind, PasswordSource::Stdin)
         }
         Command::Split {
             source,
@@ -79,13 +95,28 @@ pub fn run(command: Command) -> Result<(), TossError> {
                     return crate::handlers::text::view(path, source);
                 }
                 // A supported format keeps its regular viewer, even under a .log name.
-                return route(Some(verb), &inputs[0], || kind);
+                return route(Some(verb), &inputs[0], || kind, may_ask(&args));
             }
             for input in &inputs {
-                route(Some(verb), input, || detection::classify(input))?;
+                route(
+                    Some(verb),
+                    input,
+                    || detection::classify(input),
+                    may_ask(&args),
+                )?;
             }
             Ok(())
         }
+    }
+}
+
+/// Prompts are for a single file. Several files run through on their own, and
+/// each protected one is reported.
+fn may_ask(paths: &[PathBuf]) -> PasswordSource {
+    if paths.len() == 1 {
+        PasswordSource::Terminal
+    } else {
+        PasswordSource::Never
     }
 }
 
@@ -98,7 +129,7 @@ fn run_automatic(paths: &[PathBuf]) -> Result<bool, TossError> {
     let mut open = |path: &Path| -> Result<(), TossError> {
         let input = input::resolve(path)?;
         let kind = detection::classify(&input);
-        route(None, &input, || kind)?;
+        route(None, &input, || kind, may_ask(paths))?;
         reported_unknown |= kind == Kind::Unknown;
         Ok(())
     };
@@ -121,6 +152,7 @@ fn run_automatic(paths: &[PathBuf]) -> Result<bool, TossError> {
                     TossError::UnsupportedFormat(_)
                         | TossError::NotImplemented(_)
                         | TossError::Encrypted { .. }
+                        | TossError::PasswordRequired(_)
                 ) {
                     skipped += 1;
                     log::diagnostic(format_args!("Skipped: {}: {error}", path.display()));
@@ -178,13 +210,14 @@ fn route(
     verb: Option<Verb>,
     input: &Input,
     classify: impl FnOnce() -> Kind,
+    passwords: PasswordSource,
 ) -> Result<(), TossError> {
     match verb {
         // `toss extract archive.7z` — the verb states the action outright
         // (§4.2), so it goes straight to the handler that performs it.
-        Some(Verb::Extract) => crate::handlers::archive::extract(input.path()),
+        Some(Verb::Extract) => crate::handlers::archive::extract(input.path(), passwords),
         Some(Verb::List) => crate::handlers::archive::list(input.path()),
-        Some(Verb::Test) => crate::handlers::archive::verify(input.path()),
+        Some(Verb::Test) => crate::handlers::archive::verify(input.path(), passwords),
 
         // `toss pack folder/` — same, and the handler is the one that says
         // whether the input is something a directory packer can use (§4.2).
@@ -210,7 +243,7 @@ fn route(
                 crate::handlers::word::view(input.path(), kind == Kind::LegacyDocument)
             }
             Kind::Epub => crate::handlers::epub::view(input.path()),
-            Kind::Pdf => crate::handlers::pdf::view(input.path()),
+            Kind::Pdf => crate::handlers::pdf::view(input.path(), passwords),
             kind @ (Kind::Spreadsheet | Kind::Workbook) => {
                 crate::handlers::spreadsheet::view(input.path(), kind == Kind::Workbook)
             }
@@ -243,14 +276,14 @@ fn route(
         None => match classify() {
             // `toss archive.7z` — the classifier already decided what this
             // is (§6), and dispatch exists to hand that decision onward (§9).
-            Kind::Archive => crate::handlers::archive::extract(input.path()),
+            Kind::Archive => crate::handlers::archive::extract(input.path(), passwords),
             #[cfg(feature = "content-detection")]
             Kind::CorruptArchive if cfg!(feature = "archive") => Err(TossError::CorruptInput {
                 path: input.path().to_path_buf(),
                 context: "the ZIP structure is truncated or corrupt".to_owned(),
             }),
             #[cfg(feature = "content-detection")]
-            Kind::CorruptArchive => crate::handlers::archive::extract(input.path()),
+            Kind::CorruptArchive => crate::handlers::archive::extract(input.path(), passwords),
 
             // `toss folder/` — §18.2's default action for a directory.
             Kind::Directory => crate::handlers::directory::compress(input.path()),
@@ -270,7 +303,7 @@ fn route(
                 crate::handlers::word::view(input.path(), kind == Kind::LegacyDocument)
             }
             Kind::Epub => crate::handlers::epub::view(input.path()),
-            Kind::Pdf => crate::handlers::pdf::view(input.path()),
+            Kind::Pdf => crate::handlers::pdf::view(input.path(), passwords),
             kind @ (Kind::Spreadsheet | Kind::Workbook) => {
                 crate::handlers::spreadsheet::view(input.path(), kind == Kind::Workbook)
             }
@@ -301,6 +334,7 @@ mod tests {
     use crate::core::error::TossError;
     use crate::core::exit_code::ExitCode;
     use crate::core::input::Input;
+    use crate::core::password::PasswordSource;
     use crate::detection::Kind;
 
     fn manifest(relative: &str) -> PathBuf {
@@ -487,8 +521,13 @@ mod tests {
         // message) depends on what MF makes of the bytes — while the point
         // here is the arm, not the backend. The image arm is covered the
         // same way below, for the same reason plus a window.
-        let err = route(None, &Input::Directory(manifest("src")), || Kind::Media)
-            .expect_err("a folder is not a media file");
+        let err = route(
+            None,
+            &Input::Directory(manifest("src")),
+            || Kind::Media,
+            PasswordSource::Never,
+        )
+        .expect_err("a folder is not a media file");
 
         assert_eq!(err.exit_code(), ExitCode::InvalidArguments);
         assert!(
@@ -504,8 +543,13 @@ mod tests {
         // logic runs (§6.1) — so pairing them here is deliberate: it drives
         // the same arm and lands on the handler's refusal rather than on a
         // window, on every platform and in both feature configurations.
-        let err = route(None, &Input::Directory(manifest("src")), || Kind::Image)
-            .expect_err("a folder is not a picture");
+        let err = route(
+            None,
+            &Input::Directory(manifest("src")),
+            || Kind::Image,
+            PasswordSource::Never,
+        )
+        .expect_err("a folder is not a picture");
 
         assert_eq!(err.exit_code(), ExitCode::InvalidArguments);
         assert!(

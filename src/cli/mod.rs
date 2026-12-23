@@ -112,6 +112,8 @@ pub enum Command {
         paths: Vec<PathBuf>,
         options: ExtractOptions,
     },
+    /// `toss test|view --password-stdin <path>`
+    PasswordStdin { verb: Verb, path: PathBuf },
     Split {
         source: PathBuf,
         part_bytes: u64,
@@ -132,6 +134,7 @@ pub struct ExtractOptions {
     pub limits: crate::backend::archive::budget::ExtractionLimits,
     pub accept_space_risk: bool,
     pub reserve_bytes: u64,
+    pub password_stdin: bool,
 }
 
 /// Read a command line. `args` must already exclude the program name.
@@ -163,6 +166,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
 
     let allow_verb = args[0] != "--";
     let mut verify_signature = false;
+    let mut password_stdin = false;
     let mut positionals: Vec<OsString> = Vec::new();
     let mut options_ended = false;
 
@@ -189,6 +193,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
                     return Err(TossError::invalid_arguments("duplicate --verify-signature"));
                 }
                 verify_signature = true;
+                continue;
+            }
+            if arg == PASSWORD_STDIN && positionals.first().is_some_and(|v| v == "test") {
+                if password_stdin {
+                    return Err(TossError::invalid_arguments("duplicate --password-stdin"));
+                }
+                password_stdin = true;
                 continue;
             }
             return Err(TossError::invalid_arguments(format!(
@@ -255,8 +266,26 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
             verb.as_str()
         )));
     }
+    if password_stdin {
+        return password_stdin_command(verb, inputs);
+    }
 
     Ok(Command::Explicit { verb, args: inputs })
+}
+
+const PASSWORD_STDIN: &str = "--password-stdin";
+
+/// One line of input can only serve one file, so more is a mistake.
+fn password_stdin_command(verb: Verb, mut paths: Vec<PathBuf>) -> Result<Command, TossError> {
+    if paths.len() != 1 {
+        return Err(TossError::invalid_arguments(
+            "--password-stdin requires exactly one input file",
+        ));
+    }
+    Ok(Command::PasswordStdin {
+        verb,
+        path: paths.remove(0),
+    })
 }
 
 /// An argument that starts with `-` but is not simply `-`.
@@ -298,6 +327,10 @@ Extraction options (after extract; sizes are decimal bytes):
   --max-entries N       member cap including directories/skips (default 100000)
   --reserve-bytes N     additional free-space reserve (trial default 0)
   --accept-space-risk  accept uncertain/insufficient space estimates; caps remain
+
+Passwords (encrypted ZIP and PDF; Toss asks when it runs in a terminal):
+  --password-stdin     after extract, test or view: read the password from the
+                       first line of standard input; takes exactly one file
 
 File parts:
   split <input> <part-bytes> <output-directory>  split into checksummed parts
@@ -584,6 +617,10 @@ fn parse_extract(args: &[OsString]) -> Result<Command, TossError> {
             options.accept_space_risk = true;
             continue;
         }
+        if name == PASSWORD_STDIN {
+            options.password_stdin = true;
+            continue;
+        }
         let destination = match name {
             "--max-total-bytes" => &mut options.limits.total_bytes,
             "--max-file-bytes" => &mut options.limits.file_bytes,
@@ -611,6 +648,11 @@ fn parse_extract(args: &[OsString]) -> Result<Command, TossError> {
     if paths.is_empty() {
         return Err(TossError::invalid_arguments(
             "`extract` needs at least one input",
+        ));
+    }
+    if options.password_stdin && paths.len() != 1 {
+        return Err(TossError::invalid_arguments(
+            "--password-stdin requires exactly one input file",
         ));
     }
     if configured {

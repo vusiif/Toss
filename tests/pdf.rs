@@ -80,7 +80,7 @@ fn corrupt_and_oversized_first_pages_fail_before_the_window_exists() {
 
 #[cfg(feature = "pdf")]
 #[test]
-fn a_password_protected_pdf_is_unsupported() {
+fn a_pdf_no_password_can_open_is_reported_as_needing_one() {
     let scratch = Scratch::new("encrypted");
     let plain = fixtures::document(&[fixtures::Page {
         width: 200,
@@ -104,7 +104,7 @@ fn a_password_protected_pdf_is_unsupported() {
     let output = headless().arg(&path).output().unwrap();
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("encrypted PDF"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("password required"));
 }
 
 #[cfg(feature = "pdf")]

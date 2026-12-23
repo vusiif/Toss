@@ -118,6 +118,7 @@ pub struct ExtractRequest {
     pub input: ArchiveInput,
     pub output_root: PathBuf,
     pub limits: super::budget::ExtractionLimits,
+    pub password: Option<crate::core::password::Password>,
 }
 
 /// What an extraction did.
@@ -181,15 +182,16 @@ pub struct ArchiveCapabilities {
 /// These carry Toss's meaning, not libarchive's integer codes; whatever
 /// diagnostic text a backend produced is retained as context rather than
 /// leaked as the user-facing message.
-///
-/// Only the variants Phase 4 produces are present. Password handling (§19),
-/// resource limits (§18) and similar arrive with the phases that need them
-/// — §23 asks for no speculative variants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArchiveError {
     BudgetExceeded(String),
     /// The input is not an archive Toss can read.
     UnsupportedFormat,
+    /// The archive uses encryption Toss cannot read even with a password.
+    Encrypted(&'static str),
+    /// A member is encrypted and no password was given.
+    PasswordRequired,
+    WrongPassword,
     /// The member can be listed, but expanding its holes is unsupported.
     SparseTarMember,
     /// The archive is damaged, with the backend's own words kept for context.

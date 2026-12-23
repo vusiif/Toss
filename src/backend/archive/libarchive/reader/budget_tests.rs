@@ -10,7 +10,7 @@ fn verification_enforces_member_and_payload_limits() {
         total_bytes: 6,
         file_bytes: 6,
     };
-    assert_eq!(Reader::verify(&path, limits).unwrap(), 1);
+    assert_eq!(Reader::verify(&path, None, limits).unwrap(), 1);
     for smaller in [
         ExtractionLimits {
             entries: 0,
@@ -26,7 +26,7 @@ fn verification_enforces_member_and_payload_limits() {
         },
     ] {
         assert!(matches!(
-            Reader::verify(&path, smaller),
+            Reader::verify(&path, None, smaller),
             Err(ArchiveError::BudgetExceeded(_))
         ));
     }
@@ -38,11 +38,11 @@ fn compressed_tar_can_use_the_limit_estimate_or_scan_for_an_exact_size() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/archive/valid/simple.tar.xz");
     let limits = ExtractionLimits::default();
     assert!(
-        Reader::preflight(&path, limits, &|| true)
+        Reader::preflight(&path, None, limits, &|| true)
             .unwrap()
             .is_none()
     );
-    let measured = Reader::preflight(&path, limits, &|| false)
+    let measured = Reader::preflight(&path, None, limits, &|| false)
         .unwrap()
         .unwrap();
     assert_eq!(measured.declared_bytes, 6);
@@ -77,20 +77,21 @@ fn compressed_tar_validates_the_trailer_even_when_preflight_stops_early() {
         assert_eq!(probe.compression, compression);
         let limits = ExtractionLimits::default();
         assert!(
-            Reader::preflight(&path, limits, &|| true)
+            Reader::preflight(&path, None, limits, &|| true)
                 .unwrap()
                 .is_none()
         );
         assert!(matches!(
-            Reader::preflight(&path, limits, &|| false),
+            Reader::preflight(&path, None, limits, &|| false),
             Err(ArchiveError::CorruptArchive(_))
         ));
         let summary =
-            Reader::summary_with_timeout(&path, limits, std::time::Duration::ZERO, &|| false)
+            Reader::summary_with_timeout(&path, None, limits, std::time::Duration::ZERO, &|| false)
                 .unwrap()
                 .unwrap();
         assert!(summary.incomplete);
         let result = Reader::extract(&ExtractRequest {
+            password: None,
             input: ArchiveInput::single(path),
             output_root: output,
             limits,
@@ -108,6 +109,7 @@ fn partial_preflight_never_reports_a_complete_space_estimate() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/archive/valid/simple.zip");
     let summary = Reader::summary_with_timeout(
         &path,
+        None,
         ExtractionLimits::default(),
         std::time::Duration::ZERO,
         &|| false,
@@ -117,7 +119,7 @@ fn partial_preflight_never_reports_a_complete_space_estimate() {
     assert!(summary.incomplete);
     assert_eq!(summary.entries, 1);
     assert_eq!(space_required(summary, 4096, 0), None);
-    let complete = Reader::preflight(&path, ExtractionLimits::default(), &|| {
+    let complete = Reader::preflight(&path, None, ExtractionLimits::default(), &|| {
         panic!("ZIP needs no early query")
     })
     .unwrap()
@@ -135,7 +137,7 @@ fn preflight_counts_links_without_charging_their_payload_as_file_bytes() {
         file_bytes: 5,
         total_bytes: 5,
     };
-    let summary = Reader::preflight(&path, limits, &|| false)
+    let summary = Reader::preflight(&path, None, limits, &|| false)
         .unwrap()
         .unwrap();
     assert_eq!(summary.entries, 2);
@@ -146,6 +148,7 @@ fn preflight_counts_links_without_charging_their_payload_as_file_bytes() {
     assert!(matches!(
         Reader::preflight(
             &path,
+            None,
             ExtractionLimits {
                 entries: 1,
                 ..limits
@@ -181,7 +184,7 @@ fn every_registered_format_checks_declared_and_actual_bytes_independently() {
         };
         // Exercise the streaming guard directly so an earlier header
         // rejection cannot conceal a missing check before the write.
-        let mut reader = Reader::from_path(&path, limits.total_bytes).unwrap();
+        let mut reader = Reader::from_path(&path, None, limits.total_bytes).unwrap();
         let mut budget = ExtractionBudget::new(limits);
         let mut buffer = [0; 4096];
         let mut sent = 0;
@@ -206,6 +209,7 @@ fn every_registered_format_checks_declared_and_actual_bytes_independently() {
         assert!(sent <= 1, "over-budget block reached the sink: {name}");
 
         let result = Reader::extract(&ExtractRequest {
+            password: None,
             input: ArchiveInput::single(path),
             output_root: directory.path().to_owned(),
             limits,

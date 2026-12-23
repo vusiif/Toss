@@ -21,6 +21,7 @@ use std::rc::Rc;
 
 use crate::backend::archive::budget::ExtractionLimits;
 use crate::backend::archive::types::{ArchiveError, ArchiveFormat};
+use crate::core::password::Password;
 
 use super::raw;
 
@@ -38,21 +39,32 @@ thread_local! {
 pub struct Reader {
     inner: NonNull<raw::Archive>,
     compressed: Option<Rc<RefCell<compressed::Stream>>>,
+    has_password: bool,
+    /// Whether the member at the current position is encrypted.
+    member_encrypted: bool,
 }
 
 impl Reader {
     pub fn preflight(
         path: &Path,
+        password: Option<&Password>,
         limits: super::super::budget::ExtractionLimits,
         limits_fit: &dyn Fn() -> bool,
     ) -> Result<Option<super::super::budget::ArchiveSummary>, ArchiveError> {
-        Self::summary_with_timeout(path, limits, std::time::Duration::from_secs(60), limits_fit)
+        Self::summary_with_timeout(
+            path,
+            password,
+            limits,
+            std::time::Duration::from_secs(60),
+            limits_fit,
+        )
     }
 
     // Bound the optional estimation pass at member boundaries. A native
     // header read or skip can itself take longer than this interval.
     fn summary_with_timeout(
         path: &Path,
+        password: Option<&Password>,
         limits: super::super::budget::ExtractionLimits,
         timeout: std::time::Duration,
         limits_fit: &dyn Fn() -> bool,
@@ -65,7 +77,9 @@ impl Reader {
         if stream.is_some() && limits_fit() {
             return Ok(None);
         }
+        reader.use_password(password)?;
         reader.open_source(path, stream)?;
+        let mut password_checked = false;
         let mut summary = super::super::budget::ArchiveSummary::default();
         while let Some(entry) = reader.next_header("preflight")? {
             let (_, regular) = entry_kind(entry);
@@ -73,6 +87,12 @@ impl Reader {
             let size = if regular { entry_size(entry) } else { None };
             summary.add(regular, size, limits)?;
             reader.check_extractable(entry)?;
+            // Decoding the start of one member exposes a wrong password
+            // before anything is staged or the user is asked about space.
+            if regular && reader.member_encrypted && !password_checked {
+                password_checked = true;
+                reader.read_chunk("preflight", &mut [0])?;
+            }
             if started.elapsed() >= timeout {
                 summary.incomplete = true;
                 return Ok(Some(summary));
@@ -106,14 +126,48 @@ impl Reader {
         Ok(Self {
             inner,
             compressed: None,
+            has_password: false,
+            member_encrypted: false,
         })
     }
 
-    fn from_path(path: &Path, total_bytes: u64) -> Result<Self, ArchiveError> {
+    fn from_path(
+        path: &Path,
+        password: Option<&Password>,
+        total_bytes: u64,
+    ) -> Result<Self, ArchiveError> {
         let mut reader = Self::new()?;
+        reader.use_password(password)?;
         let stream = reader.detect_stream(path, total_bytes)?;
         reader.open_source(path, stream)?;
         Ok(reader)
+    }
+
+    /// Offer libarchive a password for encrypted members.
+    fn use_password(&mut self, password: Option<&Password>) -> Result<(), ArchiveError> {
+        let Some(password) = password else {
+            return Ok(());
+        };
+        // Neither an empty password nor one with a NUL can be expressed in the
+        // C interface, and no ordinary ZIP writer produces either.
+        let mut text = password.as_str().as_bytes().to_vec();
+        if text.is_empty() || text.contains(&0) {
+            crate::core::password::wipe(&mut text);
+            return Err(ArchiveError::WrongPassword);
+        }
+        text.push(0);
+        // SAFETY: the reader is live and `text` is NUL-terminated for the
+        // duration of the call, which copies it.
+        let code =
+            unsafe { raw::archive_read_add_passphrase(self.inner.as_ptr(), text.as_ptr().cast()) };
+        crate::core::password::wipe(&mut text);
+        if code != raw::ARCHIVE_OK {
+            return Err(ArchiveError::BackendFailure(
+                "cannot register the password".into(),
+            ));
+        }
+        self.has_password = true;
+        Ok(())
     }
 
     fn detect_stream(
@@ -248,6 +302,7 @@ impl Reader {
         operation: &str,
     ) -> Result<Option<*mut raw::ArchiveEntry>, ArchiveError> {
         let mut entry = std::ptr::null_mut();
+        self.member_encrypted = false;
         // SAFETY: the reader owns the header until the next read or drop.
         let code = unsafe { raw::archive_read_next_header(self.inner.as_ptr(), &mut entry) };
         // TAR may treat failed read-ahead for a second zero block as EOF.
@@ -261,7 +316,7 @@ impl Reader {
             // SAFETY: the vendored archive_read_next_header returns the reader's
             // live entry even on failure. It is cleared before each header read.
             if !entry.is_null() && unsafe { raw::archive_entry_is_metadata_encrypted(entry) } != 0 {
-                return Err(ArchiveError::UnsupportedFormat);
+                return Err(self.unsupported_encryption());
             }
             return Err(self.read_failure(code, operation));
         }
@@ -282,6 +337,8 @@ impl Reader {
         if entry.is_null() {
             return Err(self.read_failure(code, operation));
         }
+        // SAFETY: the entry was just checked and belongs to the live reader.
+        self.member_encrypted = unsafe { raw::archive_entry_is_encrypted(entry) } != 0;
         Ok(Some(entry))
     }
 
@@ -295,11 +352,24 @@ impl Reader {
         {
             return Err(ArchiveError::SparseTarMember);
         }
-        // SAFETY: the current header belongs to the live reader.
-        if unsafe { raw::archive_entry_is_encrypted(entry) } != 0 {
-            return Err(ArchiveError::UnsupportedFormat);
+        if self.member_encrypted {
+            if self.describe().format != ArchiveFormat::Zip {
+                return Err(self.unsupported_encryption());
+            }
+            if !self.has_password {
+                return Err(ArchiveError::PasswordRequired);
+            }
         }
         Ok(())
+    }
+
+    /// libarchive decrypts ZIP members only.
+    fn unsupported_encryption(&self) -> ArchiveError {
+        ArchiveError::Encrypted(match self.describe().format {
+            ArchiveFormat::SevenZip => "encrypted 7z archives are not supported",
+            ArchiveFormat::Rar => "encrypted RAR archives are not supported",
+            _ => "this archive uses an unsupported kind of encryption",
+        })
     }
 
     /// Identify `path`: which container it is, and what sits on top of it (§41).
@@ -311,7 +381,7 @@ impl Reader {
     pub fn probe(
         path: &std::path::Path,
     ) -> Result<crate::backend::archive::types::ArchiveProbe, ArchiveError> {
-        let mut reader = Self::from_path(path, ExtractionLimits::default().total_bytes)?;
+        let mut reader = Self::from_path(path, None, ExtractionLimits::default().total_bytes)?;
 
         reader.next_header("probe")?;
 
@@ -325,7 +395,7 @@ impl Reader {
     pub fn list(
         path: &std::path::Path,
     ) -> Result<Vec<crate::backend::archive::types::ArchiveEntry>, ArchiveError> {
-        let mut reader = Self::from_path(path, ExtractionLimits::default().total_bytes)?;
+        let mut reader = Self::from_path(path, None, ExtractionLimits::default().total_bytes)?;
 
         let mut entries = Vec::new();
         let mut listing = super::super::budget::ListingBudget::default();
@@ -341,10 +411,14 @@ impl Reader {
 
     /// Walk the same decoder as extraction without resolving any member path.
     /// Drain even non-regular entries, since a PAX hard link can carry data.
-    pub fn verify(path: &Path, limits: ExtractionLimits) -> Result<u64, ArchiveError> {
+    pub fn verify(
+        path: &Path,
+        password: Option<&Password>,
+        limits: ExtractionLimits,
+    ) -> Result<u64, ArchiveError> {
         use super::super::budget::{ArchiveSummary, ExtractionBudget};
 
-        let mut reader = Self::from_path(path, limits.total_bytes)?;
+        let mut reader = Self::from_path(path, password, limits.total_bytes)?;
         let mut summary = ArchiveSummary::default();
         let mut budget = ExtractionBudget::new(limits);
         let mut buffer = vec![0_u8; 64 * 1024];
@@ -414,11 +488,29 @@ impl Reader {
             return err;
         }
         let detail = self.error_string().unwrap_or_default();
-        ArchiveError::CorruptArchive(if detail.is_empty() {
+        // Fixed English text, as in `open_failure`.
+        if self.member_encrypted {
+            if detail == "Incorrect passphrase" {
+                return ArchiveError::WrongPassword;
+            }
+            if detail == "Encrypted file is unsupported"
+                || detail.starts_with("Unsupported encryption format")
+                || detail.starts_with("Unknown encryption")
+            {
+                return self.unsupported_encryption();
+            }
+        }
+        let mut context = if detail.is_empty() {
             format!("{what} failed with status {code}")
         } else {
             format!("{what}: {detail}")
-        })
+        };
+        // The older ZIP encryption checks a password against a single byte,
+        // so a wrong one can get this far and look like damage.
+        if self.member_encrypted {
+            context.push_str("; the password may be wrong");
+        }
+        ArchiveError::CorruptArchive(context)
     }
 
     /// Classify a failure from opening, where the two interesting answers —
@@ -455,7 +547,11 @@ impl Reader {
     pub fn extract(
         request: &crate::backend::archive::types::ExtractRequest,
     ) -> Result<crate::backend::archive::types::ExtractResult, ArchiveError> {
-        let mut reader = Self::from_path(request.input.primary(), request.limits.total_bytes)?;
+        let mut reader = Self::from_path(
+            request.input.primary(),
+            request.password.as_ref(),
+            request.limits.total_bytes,
+        )?;
         let root = &request.output_root;
         let directory = crate::platform::archive_fs::ArchiveDir::open(root)
             .map_err(|err| super::directory_walk::directory_failure(root, &err))?;
@@ -555,33 +651,38 @@ impl Reader {
         let mut written = 0_u64;
 
         loop {
-            // SAFETY: `self.inner` is live, and `buffer` is valid for
-            // `buffer.len()` bytes and outlives the call.
-            let read = unsafe {
-                raw::archive_read_data(
-                    self.inner.as_ptr(),
-                    buffer.as_mut_ptr().cast(),
-                    buffer.len(),
-                )
-            };
-
-            if read < 0 {
-                // On failure libarchive returns one of its small ARCHIVE_*
-                // codes here rather than a byte count, so narrowing to c_int
-                // cannot lose anything.
-                return Err(self.read_failure(read as std::os::raw::c_int, operation));
-            }
-            if read == 0 {
+            let count = self.read_chunk(operation, buffer)?;
+            if count == 0 {
                 break;
             }
 
-            let count = read as usize;
             budget.output(count as u64)?;
             consume(&buffer[..count])?;
-            written += read as u64;
+            written += count as u64;
         }
 
         Ok(written)
+    }
+
+    /// Decode the next part of the current member. Zero means its end.
+    fn read_chunk(&self, operation: &str, buffer: &mut [u8]) -> Result<usize, ArchiveError> {
+        // SAFETY: `self.inner` is live, and `buffer` is valid for
+        // `buffer.len()` bytes and outlives the call.
+        let read = unsafe {
+            raw::archive_read_data(
+                self.inner.as_ptr(),
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+            )
+        };
+
+        if read < 0 {
+            // On failure libarchive returns one of its small ARCHIVE_*
+            // codes here rather than a byte count, so narrowing to c_int
+            // cannot lose anything.
+            return Err(self.read_failure(read as std::os::raw::c_int, operation));
+        }
+        Ok(read as usize)
     }
 
     /// Turn an `std::io::Error` into something Toss can report (§23).

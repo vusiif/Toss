@@ -10,5 +10,6 @@ pub mod exit_code;
 pub mod info;
 pub mod input;
 pub mod log;
+pub mod password;
 #[cfg(feature = "hash")]
 pub mod sha256;

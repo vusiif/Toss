@@ -200,6 +200,7 @@ impl Drop for Scratch {
 
 fn request(archive: &str, output_root: &Path) -> ExtractRequest {
     ExtractRequest {
+        password: None,
         input: ArchiveInput::single(corpus(archive)),
         output_root: output_root.to_path_buf(),
         limits: Default::default(),
@@ -280,6 +281,7 @@ fn nested_members_without_directory_headers_share_the_prepared_parent() {
     std::fs::write(&archive, stored_zip(&names)).unwrap();
     std::fs::create_dir(&output_root).unwrap();
     let result = Reader::extract(&ExtractRequest {
+        password: None,
         input: ArchiveInput::single(archive),
         output_root: output_root.clone(),
         limits: Default::default(),
@@ -380,6 +382,7 @@ fn a_member_that_climbs_out_of_the_output_root_never_reaches_the_filesystem() {
     std::fs::write(&archive_path, &hostile).expect("temp archive written");
 
     let request = ExtractRequest {
+        password: None,
         input: ArchiveInput::single(archive_path),
         output_root: scratch.path().join("root"),
         limits: Default::default(),
@@ -432,6 +435,7 @@ fn extract_into(case: &Path, archive: &Path) -> Result<ExtractResult, ArchiveErr
     std::fs::create_dir_all(&output_root).expect("output root");
 
     Reader::extract(&ExtractRequest {
+        password: None,
         input: ArchiveInput::single(archive.to_path_buf()),
         output_root,
         limits: Default::default(),

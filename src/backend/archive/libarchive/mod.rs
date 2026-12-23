@@ -6,6 +6,7 @@
 //! [`super::ArchiveBackend`] promises. Nothing above this module sees a
 //! `*mut Archive` or an `ARCHIVE_OK` (§4).
 
+mod crypto;
 mod directory_walk;
 pub mod raw;
 pub mod reader;
@@ -19,6 +20,7 @@ use super::types::{
     ArchiveCapabilities, ArchiveEntry, ArchiveError, ArchiveFormat, ArchiveInput, ArchiveProbe,
     CreateRequest, CreateResult, ExtractRequest, ExtractResult,
 };
+use crate::core::password::Password;
 use reader::Reader;
 #[cfg(not(target_pointer_width = "64"))]
 use writer::Writer;
@@ -55,17 +57,26 @@ impl ArchiveBackend for LibarchiveBackend {
         Reader::list(input.primary())
     }
 
-    fn verify(&self, input: &ArchiveInput) -> Result<u64, ArchiveError> {
-        Reader::verify(input.primary(), super::budget::ExtractionLimits::default())
+    fn verify(
+        &self,
+        input: &ArchiveInput,
+        password: Option<&Password>,
+    ) -> Result<u64, ArchiveError> {
+        Reader::verify(
+            input.primary(),
+            password,
+            super::budget::ExtractionLimits::default(),
+        )
     }
 
     fn preflight(
         &self,
         input: &ArchiveInput,
+        password: Option<&Password>,
         limits: super::budget::ExtractionLimits,
         limits_fit: &dyn Fn() -> bool,
     ) -> Result<Option<super::budget::ArchiveSummary>, ArchiveError> {
-        Reader::preflight(input.primary(), limits, limits_fit)
+        Reader::preflight(input.primary(), password, limits, limits_fit)
     }
 
     fn extract(&self, request: &ExtractRequest) -> Result<ExtractResult, ArchiveError> {

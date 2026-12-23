@@ -21,7 +21,7 @@ strip = "debuginfo"
 [features]
 default = []
 
-archive = ["dep:tempfile", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys", "dep:flate2", "dep:libc"]
+archive = ["dep:tempfile", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys", "dep:flate2", "dep:libc", "dep:aes", "dep:hmac", "dep:pbkdf2", "dep:sha1"]
 # Enables the image viewer. On Windows that is WIC + GDI through the
 # `windows` dependency; everywhere else it is the portable viewer — bundled
 # codecs and a winit/softbuffer window — whose dependencies are gated to
@@ -124,6 +124,11 @@ quick-xml = { version = "=0.42.0", features = ["serialize"], optional = true }
 unicode-width = { version = "0.2", optional = true }
 # WebP on every platform: WIC only reads it where a Store extension is installed.
 image-webp = { version = "0.2.5", optional = true }
+# WinZip AES for encrypted ZIP members, called by libarchive on every platform.
+aes = { version = "0.9", default-features = false, optional = true }
+sha1 = { version = "0.11", default-features = false, optional = true }
+hmac = { version = "0.13", default-features = false, optional = true }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"], optional = true }
 
 # Target-gated rather than a plain dependency: `windows` does not compile on
 # non-Windows targets, so a `[dependencies]` entry here would break the Linux

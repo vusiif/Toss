@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::core::error::TossError;
+use crate::core::password::Password;
 use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::{LoadPdfError, Pdf};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
@@ -37,7 +38,7 @@ pub struct PageImage {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Document {
-    pub fn open(path: &Path) -> Result<Self, TossError> {
+    pub fn open(path: &Path, password: Option<&Password>) -> Result<Self, TossError> {
         let file =
             crate::core::input::open_file(path).map_err(|err| TossError::from_io(path, err))?;
         if file
@@ -55,21 +56,37 @@ impl Document {
         if bytes.len() as u64 > MAX_INPUT_BYTES {
             return Err(TossError::other("PDF exceeds the 128 MiB input limit"));
         }
-        Self::from_bytes(bytes, path)
+        Self::load(bytes.into(), path, password)
     }
 
+    #[cfg(any(test, feature = "word-pdf"))]
     pub(crate) fn from_bytes(
         bytes: impl Into<Arc<Vec<u8>>>,
         path: &Path,
     ) -> Result<Self, TossError> {
-        let bytes = bytes.into();
+        Self::load(bytes.into(), path, None)
+    }
+
+    fn load(
+        bytes: Arc<Vec<u8>>,
+        path: &Path,
+        password: Option<&Password>,
+    ) -> Result<Self, TossError> {
         if bytes.len() as u64 > MAX_INPUT_BYTES {
             return Err(TossError::other("PDF exceeds the 128 MiB input limit"));
         }
-        let pdf = Pdf::new(bytes).map_err(|err| match err {
+        // Many PDFs are encrypted with an empty password. Those open as is.
+        let text = password.map_or("", Password::as_str);
+        let pdf = Pdf::new_with_password(bytes, text).map_err(|err| match err {
+            LoadPdfError::Decryption(DecryptionError::PasswordProtected) if password.is_some() => {
+                TossError::WrongPassword(path.to_path_buf())
+            }
+            LoadPdfError::Decryption(DecryptionError::PasswordProtected) => {
+                TossError::PasswordRequired(path.to_path_buf())
+            }
             LoadPdfError::Decryption(_) => TossError::Encrypted {
                 path: path.to_path_buf(),
-                context: "encrypted PDF; password entry is not supported".into(),
+                context: "this PDF uses an unsupported kind of encryption".into(),
             },
             LoadPdfError::Invalid => TossError::CorruptInput {
                 path: path.to_path_buf(),
@@ -226,6 +243,36 @@ pub(crate) mod tests {
         assert_eq!(&second.pixels[..4], &[255, 0, 0, 255]);
         assert_eq!(document.render(0).unwrap().pixels, first.pixels);
         assert!(document.render(2).is_err());
+    }
+
+    #[test]
+    fn protected_documents_open_only_with_their_password() {
+        let password = |text: &str| Password::from_utf8(text.as_bytes().to_vec()).unwrap();
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/pdf");
+        for (name, accepted) in [
+            ("rc4-128.pdf", &["toss"][..]),
+            ("aes-256.pdf", &["pässwörd 密码", "owner"]),
+        ] {
+            let path = corpus.join(name);
+            for text in accepted {
+                let page = Document::open(&path, Some(&password(text)))
+                    .unwrap_or_else(|err| panic!("{name}: {err}"))
+                    .render(0)
+                    .unwrap();
+                assert_eq!((page.width, page.height), (80, 40));
+                assert_eq!(&page.pixels[..4], &[0, 0, 255, 255], "{name}");
+            }
+            assert!(matches!(
+                Document::open(&path, None),
+                Err(TossError::PasswordRequired(_))
+            ));
+            for wrong in ["", "nope"] {
+                assert!(matches!(
+                    Document::open(&path, Some(&password(wrong))),
+                    Err(TossError::WrongPassword(_))
+                ));
+            }
+        }
     }
 
     #[test]

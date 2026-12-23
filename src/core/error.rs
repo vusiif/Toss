@@ -25,10 +25,11 @@ pub enum TossError {
         path: PathBuf,
         context: String,
     },
-    /// The input is encrypted or DRM-protected. Toss never asks for a password,
-    /// so every format reports this as unsupported (code 3), not as damage.
+    /// The input is encrypted or DRM-protected in a way Toss cannot open even
+    /// with a password. Reported as unsupported (code 3), not as damage.
     #[cfg_attr(
         not(any(
+            feature = "archive",
             feature = "epub",
             feature = "pdf",
             feature = "spreadsheet",
@@ -40,6 +41,12 @@ pub enum TossError {
         path: PathBuf,
         context: String,
     },
+    /// The input opens with a password, and none was given (code 3).
+    #[cfg_attr(not(any(feature = "archive", feature = "pdf")), allow(dead_code))]
+    PasswordRequired(PathBuf),
+    /// The password given does not open the input (code 3).
+    #[cfg_attr(not(any(feature = "archive", feature = "pdf")), allow(dead_code))]
+    WrongPassword(PathBuf),
     OutputConflict(PathBuf),
     Io(io::Error),
     /// Anything with a message that has no dedicated exit code of its own.
@@ -94,9 +101,11 @@ impl TossError {
             Self::InvalidArguments(_) => ExitCode::InvalidArguments,
             Self::InputNotFound(_) => ExitCode::NotFound,
             Self::PermissionDenied(_) => ExitCode::PermissionDenied,
-            Self::UnsupportedFormat(_) | Self::NotImplemented(_) | Self::Encrypted { .. } => {
-                ExitCode::UnsupportedFormat
-            }
+            Self::UnsupportedFormat(_)
+            | Self::NotImplemented(_)
+            | Self::Encrypted { .. }
+            | Self::PasswordRequired(_)
+            | Self::WrongPassword(_) => ExitCode::UnsupportedFormat,
             Self::CorruptInput { .. } => ExitCode::CorruptInput,
             Self::OutputConflict(_) | Self::Io(_) | Self::Other(_) => ExitCode::Failure,
             Self::Batch { first, .. } => first.exit_code(),
@@ -130,6 +139,12 @@ impl fmt::Display for TossError {
                     path.display()
                 )
             }
+            Self::PasswordRequired(path) => write!(
+                f,
+                "password required: {} (open it alone in a terminal, or use --password-stdin)",
+                path.display()
+            ),
+            Self::WrongPassword(path) => write!(f, "wrong password: {}", path.display()),
             Self::OutputConflict(path) => write!(f, "output already exists: {}", path.display()),
             Self::Io(err) => write!(f, "{err}"),
             // The caller writes a whole sentence; adding a prefix here would
@@ -205,6 +220,14 @@ mod tests {
                     path: path.clone(),
                     context: "password required".to_owned(),
                 },
+                ExitCode::UnsupportedFormat,
+            ),
+            (
+                TossError::PasswordRequired(path.clone()),
+                ExitCode::UnsupportedFormat,
+            ),
+            (
+                TossError::WrongPassword(path.clone()),
                 ExitCode::UnsupportedFormat,
             ),
             (TossError::OutputConflict(path), ExitCode::Failure),

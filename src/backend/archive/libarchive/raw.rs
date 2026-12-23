@@ -72,6 +72,8 @@ unsafe extern "C" {
     pub fn archive_read_support_format_zip(archive: *mut Archive) -> c_int;
     pub fn archive_read_support_format_7zip(archive: *mut Archive) -> c_int;
     pub fn archive_read_support_format_tar(archive: *mut Archive) -> c_int;
+    /// Copies the passphrase. Refuses an empty one.
+    pub fn archive_read_add_passphrase(archive: *mut Archive, passphrase: *const c_char) -> c_int;
     #[cfg(windows)]
     pub fn archive_read_set_format_option(
         archive: *mut Archive,

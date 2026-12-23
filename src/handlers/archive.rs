@@ -12,6 +12,7 @@ use crate::backend::archive::{self, ArchiveFormat, ArchiveInput, ExtractRequest}
 use crate::core::error::TossError;
 #[cfg(feature = "archive")]
 use crate::core::log;
+use crate::core::password::PasswordSource;
 
 /// List from the archive headers alone. Quote untrusted paths so a member
 /// cannot inject a second row or send terminal control sequences.
@@ -60,10 +61,10 @@ pub fn list(path: &Path) -> Result<(), TossError> {
 }
 
 /// Report success only after the final member and compression trailer.
-pub fn verify(path: &Path) -> Result<(), TossError> {
+pub fn verify(path: &Path, passwords: PasswordSource) -> Result<(), TossError> {
     #[cfg(not(feature = "archive"))]
     {
-        let _ = path;
+        let _ = (path, passwords);
         Err(TossError::not_implemented("archive verification"))
     }
     #[cfg(feature = "archive")]
@@ -79,115 +80,126 @@ pub fn verify(path: &Path) -> Result<(), TossError> {
         let backend = router
             .select(ArchiveFormat::Unknown, false)
             .ok_or_else(|| TossError::not_implemented("archive verification"))?;
-        let count = backend
-            .verify(&ArchiveInput::single(path))
-            .map_err(|err| match err {
-                archive::ArchiveError::BudgetExceeded(context) => {
-                    TossError::other(format!("archive verification limit exceeded: {context}"))
-                }
-                archive::ArchiveError::SparseTarMember => {
-                    TossError::not_implemented("verifying sparse TAR members")
-                }
-                other => super::translate(other, path),
-            })?;
+        let count = super::password::with_password(passwords, |password| {
+            backend
+                .verify(&ArchiveInput::single(path), password)
+                .map_err(|err| match err {
+                    archive::ArchiveError::BudgetExceeded(context) => {
+                        TossError::other(format!("archive verification limit exceeded: {context}"))
+                    }
+                    archive::ArchiveError::SparseTarMember => {
+                        TossError::not_implemented("verifying sparse TAR members")
+                    }
+                    other => super::translate(other, path),
+                })
+        })?;
         writeln!(std::io::stdout().lock(), "Tested {path:?}: {count} entries")
             .map_err(TossError::Io)
     }
 }
 
 /// Extract `archive` beside itself: `foo.7z` becomes `foo/` (§21).
-pub fn extract(archive: &Path) -> Result<(), TossError> {
-    extract_with_options(archive, crate::cli::ExtractOptions::default())
+pub fn extract(archive: &Path, passwords: PasswordSource) -> Result<(), TossError> {
+    extract_with_options(archive, crate::cli::ExtractOptions::default(), passwords)
 }
 
 pub fn extract_with_options(
     archive: &Path,
     options: crate::cli::ExtractOptions,
+    passwords: PasswordSource,
 ) -> Result<(), TossError> {
     #[cfg(not(feature = "archive"))]
     {
-        let _ = (archive, options);
+        let _ = (archive, options, passwords);
         Err(TossError::not_implemented("archive extraction"))
     }
     #[cfg(feature = "archive")]
+    super::password::with_password(passwords, |password| {
+        extract_once(archive, options, password)
+    })
+}
+
+#[cfg(feature = "archive")]
+fn extract_once(
+    archive: &Path,
+    options: crate::cli::ExtractOptions,
+    password: Option<&crate::core::password::Password>,
+) -> Result<(), TossError> {
+    if !crate::core::input::metadata(archive)?.is_file() {
+        return Err(TossError::invalid_arguments(
+            "extract requires an archive file",
+        ));
+    }
+    let destination = output_root(archive);
+    let parent = super::canonical_parent(&destination)?;
+    let destination = parent.join(
+        destination
+            .file_name()
+            .ok_or_else(|| TossError::invalid_arguments("archive has no output name"))?,
+    );
+    super::check_output_absent(&destination)?;
+    let router = crate::backend::archive::router();
+    let backend = router
+        .select(ArchiveFormat::Unknown, false)
+        .ok_or_else(|| TossError::not_implemented("archive extraction"))?;
+    let input = ArchiveInput::single(archive.to_path_buf());
+    let limits_fit = || {
+        crate::platform::archive_fs::disk_space(&parent).is_ok_and(|disk| {
+            options
+                .limits
+                .fits_space(disk.available, disk.allocation_unit, options.reserve_bytes)
+        })
+    };
+    if let Some(summary) = backend
+        .preflight(&input, password, options.limits, &limits_fit)
+        .map_err(|err| super::translate(err, archive))?
     {
-        if !crate::core::input::metadata(archive)?.is_file() {
-            return Err(TossError::invalid_arguments(
-                "extract requires an archive file",
+        check_space(&parent, summary, options)?;
+    }
+    // Same-volume staging: no second full copy at commit. TempDir owns only
+    // this newly created unique directory; never clean the final target.
+    let stage = tempfile::Builder::new()
+        .prefix(".toss-extract-")
+        .tempdir_in(&parent)
+        .map_err(|err| TossError::from_io(&parent, err))?;
+    let request = ExtractRequest {
+        input,
+        output_root: stage.path().to_path_buf(),
+        limits: options.limits,
+        password: password.cloned(),
+    };
+    let result = backend
+        .extract(&request)
+        .map_err(|err| super::translate(err, archive))
+        .and_then(|result| {
+            super::publish_no_replace(stage.path(), &destination)?;
+            Ok(result)
+        });
+    match result {
+        Ok(result) => {
+            let _ = stage.keep();
+            log::out(&format!(
+                "Extracted {} entries to {}",
+                result.entries,
+                destination.display()
             ));
-        }
-        let destination = output_root(archive);
-        let parent = super::canonical_parent(&destination)?;
-        let destination = parent.join(
-            destination
-                .file_name()
-                .ok_or_else(|| TossError::invalid_arguments("archive has no output name"))?,
-        );
-        super::check_output_absent(&destination)?;
-        let router = archive::router();
-        let backend = router
-            .select(ArchiveFormat::Unknown, false)
-            .ok_or_else(|| TossError::not_implemented("archive extraction"))?;
-        let input = ArchiveInput::single(archive.to_path_buf());
-        let limits_fit = || {
-            crate::platform::archive_fs::disk_space(&parent).is_ok_and(|disk| {
-                options.limits.fits_space(
-                    disk.available,
-                    disk.allocation_unit,
-                    options.reserve_bytes,
-                )
-            })
-        };
-        if let Some(summary) = backend
-            .preflight(&input, options.limits, &limits_fit)
-            .map_err(|err| super::translate(err, archive))?
-        {
-            check_space(&parent, summary, options)?;
-        }
-        // Same-volume staging: no second full copy at commit. TempDir owns only
-        // this newly created unique directory; never clean the final target.
-        let stage = tempfile::Builder::new()
-            .prefix(".toss-extract-")
-            .tempdir_in(&parent)
-            .map_err(|err| TossError::from_io(&parent, err))?;
-        let request = ExtractRequest {
-            input,
-            output_root: stage.path().to_path_buf(),
-            limits: options.limits,
-        };
-        let result = backend
-            .extract(&request)
-            .map_err(|err| super::translate(err, archive))
-            .and_then(|result| {
-                super::publish_no_replace(stage.path(), &destination)?;
-                Ok(result)
-            });
-        match result {
-            Ok(result) => {
-                let _ = stage.keep();
+            if result.skipped > 0 {
                 log::out(&format!(
-                    "Extracted {} entries to {}",
-                    result.entries,
-                    destination.display()
+                    "Skipped {} entries: links, devices and special files are not restored",
+                    result.skipped
                 ));
-                if result.skipped > 0 {
-                    log::out(&format!(
-                        "Skipped {} entries: links, devices and special files are not restored",
-                        result.skipped
-                    ));
-                }
-                Ok(())
             }
-            Err(err) => {
-                let residual = stage.path().to_path_buf();
-                if let Err(cleanup) = stage.close() {
-                    return Err(TossError::other(format!(
-                        "{err}; could not remove this operation's temporary output {}: {cleanup}",
-                        residual.display()
-                    )));
-                }
-                Err(err)
+            Ok(())
+        }
+        Err(err) => {
+            let residual = stage.path().to_path_buf();
+            if let Err(cleanup) = stage.close() {
+                return Err(TossError::other(format!(
+                    "{err}; could not remove this operation's temporary output {}: {cleanup}",
+                    residual.display()
+                )));
             }
+            Err(err)
         }
     }
 }
