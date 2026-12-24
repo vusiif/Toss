@@ -1,7 +1,7 @@
 //! Opening password-protected files from the command line.
 //!
-//! The samples come from two independent sources: `7zip-*.zip` and all 7z files
-//! were written by 7-Zip, the others by `tests/corpus/generate_encrypted.py`.
+//! `7zip-*.zip` and all 7z files were written by 7-Zip and the RAR files by RAR
+//! and WinRAR. The others come from `tests/corpus/generate_encrypted.py`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -322,6 +322,197 @@ mod archive {
         fn a_password_that_is_not_needed_is_ignored() {
             let (_scratch, path) = sample("archive/valid/simple.7z");
             assert_code(&toss(&["test", "--password-stdin"], &[&path], "any\n"), 0);
+        }
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    mod rar {
+        use super::*;
+
+        /// The samples with their passwords, and whether names are hidden.
+        const SAMPLES: [(&str, &str, bool); 6] = [
+            ("solid", PASSWORD, false),
+            ("names", PASSWORD, true),
+            ("mixed", PASSWORD, false),
+            ("rar3", "password", false),
+            ("rar4-names", "password", true),
+            ("rar4-mixed", "known-pass", false),
+        ];
+
+        fn open(name: &str) -> (tempfile::TempDir, PathBuf) {
+            sample(&format!("archive/encrypted/{name}.rar"))
+        }
+
+        #[test]
+        fn the_right_password_restores_every_member() {
+            let large: String = (0..12000)
+                .map(|n| format!("line {n:06} of the large member\n"))
+                .collect();
+            let files: &[(&str, &[u8])] = &[
+                ("folder/large.txt", large.as_bytes()),
+                ("folder/名字.txt", "内容\n".as_bytes()),
+                ("small.txt", b"small\n"),
+                ("empty.txt", b""),
+            ];
+            let mixed: &[(&str, &[u8])] = &[
+                ("plain.txt", b"not encrypted\n"),
+                ("stored.txt", b"stored\n"),
+                ("folder/large.txt", large.as_bytes()),
+            ];
+            // Compared with what UnRAR extracts.
+            let rar3: &[(&str, &[u8])] = &[("hello.txt", b"Hello, RAR 3.x fixture world.\n")];
+            let rar4_names: &[(&str, &[u8])] = &[("hello.txt", b"Hello, RAR 3.x fixture world.\n")];
+            let rar4_mixed: &[(&str, &[u8])] = &[
+                ("1File.txt", b"1File"),
+                ("2中文.txt", b"known encrypted unicode payload\n"),
+                ("3Sec.txt", b"known encrypted ascii payload\n"),
+            ];
+            for ((name, password, _), members) in SAMPLES
+                .into_iter()
+                .zip([files, files, mixed, rar3, rar4_names, rar4_mixed])
+            {
+                let (scratch, path) = open(name);
+                for verb in ["list", "test", "extract"] {
+                    let output = toss(&[verb, "--password-stdin"], &[&path], password);
+                    assert_code(&output, 0);
+                    let written = usize::from(verb == "extract");
+                    assert_eq!(count(&scratch), 1 + written, "{name}: {verb}");
+                }
+                let root = path.with_extension("");
+                for (member, content) in members {
+                    let restored = std::fs::read(root.join(member)).unwrap();
+                    assert!(restored == *content, "{name}: {member} differs");
+                }
+                if members.len() == files.len() {
+                    assert!(root.join("empty-folder").is_dir());
+                }
+            }
+        }
+
+        #[test]
+        fn a_missing_or_wrong_password_is_unsupported_and_leaves_nothing() {
+            for (name, _, hidden) in SAMPLES {
+                let (scratch, path) = open(name);
+                for verb in ["list", "test", "extract"] {
+                    let code = if verb == "list" && !hidden { 0 } else { 3 };
+                    let output = toss(&[verb], &[&path], "");
+                    assert_code(&output, code);
+                    if code != 0 {
+                        assert!(stderr(&output).contains("password required"), "{name}");
+                    }
+                    let output = toss(&[verb, "--password-stdin"], &[&path], "nope\n");
+                    assert_code(&output, code);
+                    if code != 0 {
+                        assert!(stderr(&output).contains("wrong password"), "{name}");
+                    }
+                }
+                assert_code(&toss(&[], &[&path], ""), 3);
+                assert_eq!(count(&scratch), 1, "{name}: something was left behind");
+            }
+        }
+
+        #[test]
+        fn names_are_listed_the_same_way_with_and_without_a_password() {
+            for (name, _, hidden) in SAMPLES {
+                if !hidden {
+                    let (_scratch, path) = open(name);
+                    let without = toss(&["list"], &[&path], "");
+                    let with = toss(&["list", "--password-stdin"], &[&path], "any\n");
+                    assert_eq!(without.stdout, with.stdout, "{name}");
+                }
+            }
+        }
+
+        #[test]
+        fn damaged_contents_are_damage_when_the_format_can_check_the_password() {
+            // Only RAR 5 stores something to check the password with.
+            for (name, password, code) in [
+                ("solid", PASSWORD, 6),
+                ("names", PASSWORD, 6),
+                ("mixed", PASSWORD, 6),
+                ("rar3", "password", 3),
+                ("rar4-names", "password", 6),
+            ] {
+                let (scratch, path) = open(name);
+                let mut bytes = std::fs::read(&path).unwrap();
+                let at = match name {
+                    "rar3" => bytes.len() - 20,
+                    "rar4-names" => bytes.len() - 50,
+                    _ => bytes.len() / 2,
+                };
+                bytes[at] ^= 1;
+                std::fs::write(&path, bytes).unwrap();
+                for verb in ["test", "extract"] {
+                    let output = toss(&[verb, "--password-stdin"], &[&path], password);
+                    assert_eq!(
+                        output.status.code(),
+                        Some(code),
+                        "{name}: {}",
+                        stderr(&output)
+                    );
+                }
+                assert_eq!(count(&scratch), 1, "{name}: something was left behind");
+            }
+        }
+
+        #[test]
+        fn output_limits_apply_to_decrypted_data() {
+            for name in ["solid", "names", "mixed"] {
+                for limit in [
+                    ["--max-total-bytes", "100000"],
+                    ["--max-file-bytes", "100000"],
+                    ["--max-entries", "2"],
+                ] {
+                    let (scratch, path) = open(name);
+                    let args = ["extract", "--password-stdin", limit[0], limit[1]];
+                    let output = toss(&args, &[&path], PASSWORD);
+                    assert_code(&output, 1);
+                    assert!(stderr(&output).contains("limit"), "{}", stderr(&output));
+                    assert_eq!(count(&scratch), 1);
+                }
+            }
+        }
+
+        #[test]
+        fn archives_cut_short_are_damaged() {
+            for name in ["solid", "names", "mixed"] {
+                for keep in [2, 5, 9] {
+                    let (scratch, path) = open(name);
+                    let mut bytes = std::fs::read(&path).unwrap();
+                    bytes.truncate(bytes.len() * keep / 10);
+                    std::fs::write(&path, bytes).unwrap();
+                    for verb in ["list", "test", "extract"] {
+                        let output = toss(&[verb, "--password-stdin"], &[&path], PASSWORD);
+                        let code = output.status.code();
+                        // Listing may have shown all names before the cut.
+                        assert!(
+                            code == Some(6) || verb == "list" && code == Some(0),
+                            "{name} {keep} {verb}: {}",
+                            stderr(&output)
+                        );
+                    }
+                    assert_eq!(count(&scratch), 1);
+                }
+            }
+        }
+
+        #[test]
+        fn one_volume_of_several_is_refused() {
+            let (scratch, path) = open("split");
+            for verb in ["test", "extract"] {
+                let output = toss(&[verb, "--password-stdin"], &[&path], PASSWORD);
+                assert_code(&output, 6);
+                assert!(stderr(&output).contains("volumes"), "{}", stderr(&output));
+            }
+            assert_eq!(count(&scratch), 1);
+        }
+
+        #[test]
+        fn a_password_that_is_not_needed_is_ignored() {
+            for name in ["simple-rar4", "simple-rar5"] {
+                let (_scratch, path) = sample(&format!("archive/valid/{name}.rar"));
+                assert_code(&toss(&["test", "--password-stdin"], &[&path], "any\n"), 0);
+            }
         }
     }
 }

@@ -15,7 +15,7 @@ function Get-VendoredLicenseFiles {
         $lib = $Matches[1]
         $leaf = $Matches[2]
         if (-not $roots.ContainsKey($lib)) { $roots[$lib] = [System.Collections.Generic.List[string]]::new() }
-        if ($leaf -match '^(LICENSE|COPYING)[^/]*$') { $roots[$lib].Add($leaf) }
+        if ($leaf -match '^(LICENSE|COPYING|NOTICE)[^/]*$') { $roots[$lib].Add($leaf) }
     }
     foreach ($lib in ($roots.Keys | Sort-Object)) {
         $files = $roots[$lib]
@@ -32,7 +32,7 @@ function Get-VendoredLicenseFiles {
                 if ($files -cnotcontains $required) { throw "Missing required license third_party/$lib/$required" }
             }
         }
-        if ($files.Count -eq 0) { throw "third_party/$lib has no root license file (COPYING* or LICENSE*)" }
+        if (-not ($files -match '^(LICENSE|COPYING)')) { throw "third_party/$lib has no root license file (COPYING* or LICENSE*)" }
         foreach ($name in ($files | Sort-Object)) { "third_party/$lib/$name" }
     }
 }

@@ -256,7 +256,7 @@ fn link_name(library: &Path) -> String {
 /// Presence is decided by actually running it rather than by guessing at
 /// file names: the first attempt checked only for `cmake.exe` and therefore
 /// declared CMake missing on Linux, where the binary is plain `cmake`.
-fn find_cmake() -> String {
+pub(super) fn find_cmake() -> String {
     if let Some(path) = env::var_os("CMAKE") {
         return path.to_string_lossy().into_owned();
     }
@@ -405,7 +405,7 @@ fn build_libarchive(cmake: &str, manifest: &Path, out: &Path, zlib: &Path, lzma:
     )
 }
 
-fn configure(cmake: &str, source: &Path, build: &Path, options: &[&str]) {
+pub(super) fn configure(cmake: &str, source: &Path, build: &Path, options: &[&str]) {
     let mut command = Command::new(cmake);
     command.arg("-S").arg(source).arg("-B").arg(build);
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
@@ -440,7 +440,7 @@ fn configure(cmake: &str, source: &Path, build: &Path, options: &[&str]) {
 /// Native libraries are always built in Release, including for Rust tests.
 /// Match Cargo's selected CRT so a static Rust EXE never imports a dynamic
 /// C heap through libarchive, zlib or liblzma.
-fn msvc_runtime() -> &'static str {
+pub(super) fn msvc_runtime() -> &'static str {
     if crate::static_crt() {
         "MultiThreaded"
     } else {
@@ -448,7 +448,7 @@ fn msvc_runtime() -> &'static str {
     }
 }
 
-fn target(cmake: &str, build: &Path, name: &str) {
+pub(super) fn target(cmake: &str, build: &Path, name: &str) {
     let mut command = Command::new(cmake);
     command
         .arg("--build")
@@ -519,7 +519,7 @@ fn locate_in(native: &Path, names: &[&str]) -> PathBuf {
 /// Visual Studio writes `<build>/Release/foo.lib` while Ninja and Makefiles
 /// write `<build>/foo.lib`, and hard-coding either would break the other CI
 /// leg. Callers may pass nested paths for targets that live in a subdirectory.
-fn locate(build: &Path, candidates: &[&str]) -> PathBuf {
+pub(super) fn locate(build: &Path, candidates: &[&str]) -> PathBuf {
     for candidate in candidates {
         for directory in [
             build.join("Release"),

@@ -332,7 +332,7 @@ Extraction options (after extract; sizes are decimal bytes):
   --reserve-bytes N     additional free-space reserve (trial default 0)
   --accept-space-risk  accept uncertain/insufficient space estimates; caps remain
 
-Passwords (encrypted ZIP, 7z and PDF; Toss asks when it runs in a terminal):
+Passwords (encrypted ZIP, 7z, RAR and PDF; Toss asks when it runs in a terminal):
   --password-stdin     after extract, list, test or view: read the password
                        from the first line of standard input, for one file
 

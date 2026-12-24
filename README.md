@@ -196,15 +196,15 @@ member names per archive. A successful listing does not certify individual
 files or extraction paths. To open a path literally named `list`, use
 `toss -- list`.
 
-For 7z archives with encrypted contents, `list` shows member names without a
-password unless the names are encrypted too (see [Passwords](#passwords)).
+For 7z and RAR archives with encrypted contents, `list` shows member names
+without a password unless the names are encrypted too (see [Passwords](#passwords)).
 
 Use `toss test backup.tar.xz` to stream the contents without writing files.
 Toss reports the entry count only after reading the archive and checking
 the sizes and checksums available to the decoder. The default limits are
-100,000 entries, 32 GiB per member and 64 GiB in total. Encrypted ZIP and 7z
-members need their password (see below). Encrypted RAR members and sparse TAR
-members are unsupported. Plain TAR has header checksums only,
+100,000 entries, 32 GiB per member and 64 GiB in total. Encrypted ZIP, 7z
+and RAR members need their password (see below). Sparse TAR members are
+unsupported. Plain TAR has header checksums only,
 so same-length changes to file data can go undetected. A successful test
 does not establish that paths are safe to extract or that the files are
 authentic. Use `toss -- test` for a path literally named `test`.
@@ -244,7 +244,7 @@ existing stop-on-error behaviour.
 ### Passwords
 
 Toss opens password-protected ZIP archives (WinZip AES and the older ZIP
-encryption), 7z archives and PDF files. When it runs in a terminal with a
+encryption), 7z and RAR archives and PDF files. When it runs in a terminal with a
 single file, it asks for the password without showing it and allows three
 tries. Dropping one file on `toss.exe` works the same way.
 
@@ -261,14 +261,17 @@ PDF.
 Toss never takes a password as an argument, because other programs can read
 arguments and shells keep them in their history.
 
-- `list` needs a password only for 7z archives with encrypted names. ZIP does
+- `list` needs a password only for 7z and RAR archives with encrypted names. ZIP does
   not hide member names.
-- 7z has no separate password check. Until a first file or the encrypted names
+- 7z and RAR 4 or older have no separate password check. Until a first file or the encrypted names
   have been read correctly, Toss reports damaged data as a wrong password.
 - Encrypted 7z archives can use LZMA, LZMA2, PPMd or no compression, with the
   usual filters. Toss does not support other methods such as BZip2, nor
   encrypted self-extracting archives. Reading one takes at most 1 GiB of memory
   for each dictionary.
+- Encrypted RAR archives of versions 1.5 to 7 can be read, with dictionaries
+  up to 1 GiB. Toss does not join archives split into volumes and does not read
+  encrypted self-extracting archives.
 - The older ZIP encryption is weak, and checks a password against a single
   byte. Occasionally a wrong password is therefore reported as damaged data.
 - For PDF files with RC4 or AES-128 encryption, Toss accepts the password for
@@ -277,7 +280,7 @@ arguments and shells keep them in their history.
   PDF files.
 
 A missing or wrong password exits with code 3 (unsupported). So do encrypted
-RAR, Word and Excel files and encrypted or DRM-protected EPUBs, which Toss
+Word and Excel files and encrypted or DRM-protected EPUBs, which Toss
 cannot open even with a password. In automatic mode with multiple paths they
 count as skipped. Code 6 is for damaged input.
 
@@ -548,6 +551,8 @@ The Windows executable is `target\release\toss.exe`. The repository configures
 static CRT linking for the Windows MSVC target. Native builds require the MSVC
 C/C++ build tools and CMake; the HEVC fallback additionally needs NASM and the
 MSYS2 bash/make tools used by `build_support/ffmpeg/windows.rs`. First builds may take several minutes.
+Linux builds need CMake and a C++23 compiler with its static library
+(GCC 13 or newer; `libstdc++.a`).
 Cargo dependencies must be downloaded before using `--offline`.
 
 Features include `archive`, `image`, `media`, `inspect`, `hash`, `file-parts`,

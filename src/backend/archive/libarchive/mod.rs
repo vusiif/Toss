@@ -9,12 +9,18 @@
 mod crypto;
 mod directory_walk;
 #[cfg(target_pointer_width = "64")]
+mod encrypted;
+#[cfg(target_pointer_width = "64")]
 mod encrypted_7z;
+#[cfg(target_pointer_width = "64")]
+mod encrypted_rar;
 mod output;
 pub mod raw;
 pub mod reader;
 #[cfg(target_pointer_width = "64")]
 mod single_write;
+#[cfg(target_pointer_width = "64")]
+mod source;
 #[cfg(any(test, not(target_pointer_width = "64")))]
 pub mod writer;
 
@@ -25,7 +31,9 @@ use super::types::{
 };
 use crate::core::password::Password;
 #[cfg(target_pointer_width = "64")]
-use encrypted_7z::Encrypted7z;
+use encrypted::Encrypted;
+#[cfg(target_pointer_width = "64")]
+use encrypted_rar::EncryptedRar;
 use reader::Reader;
 #[cfg(not(target_pointer_width = "64"))]
 use writer::Writer;
@@ -65,7 +73,7 @@ impl ArchiveBackend for LibarchiveBackend {
     ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
         #[cfg(target_pointer_width = "64")]
         if password.is_some()
-            && let Some(archive) = Encrypted7z::open(input.primary(), password)?
+            && let Some(archive) = Encrypted::open(input.primary(), password)?
         {
             return archive.list();
         }
@@ -85,7 +93,7 @@ impl ArchiveBackend for LibarchiveBackend {
         let limits = super::budget::ExtractionLimits::default();
         #[cfg(target_pointer_width = "64")]
         if password.is_some()
-            && let Some(archive) = Encrypted7z::open(input.primary(), password)?
+            && let Some(archive) = Encrypted::open(input.primary(), password)?
         {
             return archive.verify(limits);
         }
@@ -106,7 +114,7 @@ impl ArchiveBackend for LibarchiveBackend {
     ) -> Result<Option<super::budget::ArchiveSummary>, ArchiveError> {
         #[cfg(target_pointer_width = "64")]
         if password.is_some()
-            && let Some(archive) = Encrypted7z::open(input.primary(), password)?
+            && let Some(archive) = Encrypted::open(input.primary(), password)?
         {
             return archive.preflight(limits).map(Some);
         }
@@ -122,7 +130,7 @@ impl ArchiveBackend for LibarchiveBackend {
         #[cfg(target_pointer_width = "64")]
         if request.password.is_some()
             && let Some(archive) =
-                Encrypted7z::open(request.input.primary(), request.password.as_ref())?
+                Encrypted::open(request.input.primary(), request.password.as_ref())?
         {
             return archive.extract(request);
         }
@@ -160,16 +168,22 @@ impl ArchiveBackend for LibarchiveBackend {
 
 /// libarchive accepts at most four coders in a block and reports more as
 /// damage. Encryption adds one for each stream, so archives of programs packed
-/// with BCJ2 would never get as far as asking for their password.
+/// with BCJ2 would never get as far as asking for their password. The same goes
+/// for RAR archives of versions that libarchive does not know.
 #[cfg(target_pointer_width = "64")]
 fn misread<T>(
     outcome: &Result<T, ArchiveError>,
     input: &ArchiveInput,
     password: Option<&Password>,
-) -> Result<Option<Encrypted7z>, ArchiveError> {
+) -> Result<Option<Encrypted>, ArchiveError> {
     match outcome {
         Err(ArchiveError::CorruptArchive(_)) if password.is_none() => {
-            Encrypted7z::open(input.primary(), None)
+            Encrypted::open(input.primary(), None)
+        }
+        // Encrypted, yet not opened by the decoder that got the password.
+        Err(ArchiveError::Encrypted(_) | ArchiveError::PasswordRequired) if password.is_some() => {
+            EncryptedRar::open_or_explain(input.primary(), password)?;
+            Ok(None)
         }
         _ => Ok(None),
     }

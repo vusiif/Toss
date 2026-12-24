@@ -364,14 +364,16 @@ impl Reader {
     }
 
     /// libarchive decrypts ZIP members only. With a password, ordinary
-    /// encrypted 7z archives go to `encrypted_7z` and never get here.
+    /// encrypted 7z and RAR archives go to `encrypted` and never get here.
     fn unsupported_encryption(&self) -> ArchiveError {
         ArchiveError::Encrypted(match self.describe().format {
-            ArchiveFormat::SevenZip if cfg!(target_pointer_width = "64") && !self.has_password => {
+            ArchiveFormat::SevenZip | ArchiveFormat::Rar
+                if cfg!(target_pointer_width = "64") && !self.has_password =>
+            {
                 return ArchiveError::PasswordRequired;
             }
             ArchiveFormat::SevenZip => "this kind of encrypted 7z archive is not supported",
-            ArchiveFormat::Rar => "encrypted RAR archives are not supported",
+            ArchiveFormat::Rar => "this kind of encrypted RAR archive is not supported",
             _ => "this archive uses an unsupported kind of encryption",
         })
     }

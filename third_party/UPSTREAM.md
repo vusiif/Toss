@@ -12,6 +12,7 @@ The specifically approved Rust adaptations below are explicit exceptions.
 | [libarchive](https://www.libarchive.org/) | **3.8.11** | BSD-2-Clause-form primary notice (per-file exceptions listed in its COPYING) | archive reader and writer behind `ArchiveBackend` |
 | [zlib](https://zlib.net/) | **1.4** | zlib license (permissive) | Deflate, so ZIP entries can be read |
 | [xz / liblzma](https://tukaani.org/xz/) | **5.8.4** | **0BSD** for liblzma | LZMA / LZMA2, so 7z entries can be read and written |
+| [unrarun](https://github.com/vusiif/unrarun) | **0.2.1** | **GPL-3.0-or-later** | RAR 1.5 to 7 decoder for encrypted archives, which libarchive cannot decrypt |
 | [FFmpeg](https://ffmpeg.org/) | **9.1** | **LGPL-2.1-or-later** (GPL components *not* enabled, see below) | software HEVC decode + BGRA conversion behind the `media` feature |
 | [xml-rs](https://github.com/kornelski/xml-rs) | **0.8.29** | **MIT** | Existing Word XML reader; default-off namespace snapshot optimization (xml-rs/ORIGIN.md) |
 | [calamine](https://github.com/tafia/calamine) | **0.39.0** | **MIT** | XLSX reader with worksheet path and cell line break fixes ([origin](calamine/ORIGIN.md)) |
@@ -38,7 +39,13 @@ tools, which Toss does not build.
 | FFmpeg | `https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz` | `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433` | 93,638,336 B / 11,025 files |
 | doxx | `https://crates.io/api/v1/crates/doxx/0.1.4/download` | `5eb8c750f34bb9a8756fea542618521e8cf0138681f50e9073abbd1a24f4ea6b` | See `third_party/doxx/ORIGIN.md` |
 
-Each tree is committed whole — the release tarball contents, not a pruned
+unrarun has no release tarball. The copy holds 78 files of commit
+`b24a8024287a5a494b897c46f42dc26813455f00`, byte for byte: `CMakeLists.txt`,
+`LICENSE`, `NOTICE`, `include/` and `src/` without `src/cli/`. Its tests and the
+reference projects in its own `third_party/` are left out. `build_support/rar`
+builds it with `shim.cpp`, the interface Toss uses. Fixes belong upstream.
+
+Every other tree is committed whole — the release tarball contents, not a pruned
 subset. Pruning would save space and buy a build that only fails in ways
 nobody can diff against upstream. Verbatim is the cheaper risk.
 
