@@ -214,7 +214,7 @@ undocumented_unsafe_blocks = "warn"
 
 [target.'cfg(target_pointer_width = "64")'.dependencies]
 # Keep the existing writer on 32-bit targets. sevenz-rust2 uses usize for stream sizes.
-sevenz-rust2 = { version = "=0.27.0", default-features = false, features = ["compress"], optional = true }
+sevenz-rust2 = { version = "=0.27.0", default-features = false, features = ["aes256", "compress", "ppmd"], optional = true }
 
 # Audited Word reader: retain QName validation, omit unused namespace snapshots.
 [patch.crates-io]

@@ -112,7 +112,7 @@ pub enum Command {
         paths: Vec<PathBuf>,
         options: ExtractOptions,
     },
-    /// `toss test|view --password-stdin <path>`
+    /// `toss list|test|view --password-stdin <path>`
     PasswordStdin { verb: Verb, path: PathBuf },
     Split {
         source: PathBuf,
@@ -195,7 +195,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
                 verify_signature = true;
                 continue;
             }
-            if arg == PASSWORD_STDIN && positionals.first().is_some_and(|v| v == "test") {
+            if arg == PASSWORD_STDIN
+                && positionals
+                    .first()
+                    .is_some_and(|v| v == "list" || v == "test")
+            {
                 if password_stdin {
                     return Err(TossError::invalid_arguments("duplicate --password-stdin"));
                 }
@@ -328,9 +332,9 @@ Extraction options (after extract; sizes are decimal bytes):
   --reserve-bytes N     additional free-space reserve (trial default 0)
   --accept-space-risk  accept uncertain/insufficient space estimates; caps remain
 
-Passwords (encrypted ZIP and PDF; Toss asks when it runs in a terminal):
-  --password-stdin     after extract, test or view: read the password from the
-                       first line of standard input; takes exactly one file
+Passwords (encrypted ZIP, 7z and PDF; Toss asks when it runs in a terminal):
+  --password-stdin     after extract, list, test or view: read the password
+                       from the first line of standard input, for one file
 
 File parts:
   split <input> <part-bytes> <output-directory>  split into checksummed parts

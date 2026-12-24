@@ -1,7 +1,7 @@
 //! Opening password-protected files from the command line.
 //!
-//! The samples come from two independent sources: `7zip-*.zip` were written by
-//! 7-Zip, the others by `tests/corpus/generate_encrypted.py`.
+//! The samples come from two independent sources: `7zip-*.zip` and all 7z files
+//! were written by 7-Zip, the others by `tests/corpus/generate_encrypted.py`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -182,19 +182,146 @@ mod archive {
         assert_code(&toss(&["test", "--password-stdin"], &[&path], "any\n"), 0);
     }
 
-    #[test]
-    fn encrypted_7z_is_still_unsupported_with_a_password() {
-        for name in ["payload.7z", "headers.7z"] {
-            let (_scratch, path) = sample(&format!("archive/encrypted/{name}"));
-            for (verb, input) in [("test", ""), ("extract", "toss\n")] {
-                let mut args = vec![verb];
-                if !input.is_empty() {
-                    args.push("--password-stdin");
-                }
-                let output = toss(&args, &[&path], input);
-                assert_code(&output, 3);
-                assert!(stderr(&output).contains("encrypted 7z"), "{name}");
+    #[cfg(target_pointer_width = "64")]
+    mod seven_zip {
+        use super::*;
+
+        const SAMPLES: [(&str, &str); 5] = [
+            ("solid", PASSWORD),
+            ("names", PASSWORD),
+            ("methods", PASSWORD),
+            ("payload", "toss"),
+            ("headers", "toss"),
+        ];
+
+        fn open(name: &str) -> (tempfile::TempDir, PathBuf) {
+            sample(&format!("archive/encrypted/{name}.7z"))
+        }
+
+        #[test]
+        fn the_right_password_restores_every_member() {
+            let large: String = (0..12000)
+                .map(|n| format!("line {n:06} of the large member\n"))
+                .collect();
+            let mut code = Vec::new();
+            for n in 0..2000_u32 {
+                code.extend(b"\x55\x8b\xec\xe8");
+                code.extend(0x4000_u32.wrapping_sub(n * 12).to_le_bytes());
+                code.extend(b"\x90\x5d\xc3\x90");
             }
+            let files: &[(&str, &[u8])] = &[
+                ("folder/large.txt", large.as_bytes()),
+                ("folder/名字.txt", "内容\n".as_bytes()),
+                ("small.txt", b"small\n"),
+                ("empty.txt", b""),
+            ];
+            let note: &[(&str, &[u8])] = &[("note.txt", b"Toss archive fixture\r\n")];
+            let methods: &[(&str, &[u8])] = &[
+                ("plain.txt", b"not encrypted\n"),
+                ("stored.txt", b"stored\n"),
+                ("lzma.txt", large.as_bytes()),
+                ("ppmd.txt", large.as_bytes()),
+                ("bcj2.bin", &code),
+            ];
+            for ((name, password), members) in
+                SAMPLES.into_iter().zip([files, files, methods, note, note])
+            {
+                let (scratch, path) = open(name);
+                for verb in ["list", "test", "extract"] {
+                    let output = toss(&[verb, "--password-stdin"], &[&path], password);
+                    assert_code(&output, 0);
+                    let written = usize::from(verb == "extract");
+                    assert_eq!(count(&scratch), 1 + written, "{name}: {verb}");
+                }
+                let root = path.with_extension("");
+                for (member, content) in members {
+                    let restored = std::fs::read(root.join(member)).unwrap();
+                    assert!(restored == *content, "{name}: {member} differs");
+                }
+                if members.len() == files.len() {
+                    assert!(root.join("empty-folder").is_dir());
+                }
+            }
+        }
+
+        #[test]
+        fn a_missing_or_wrong_password_is_unsupported_and_leaves_nothing() {
+            for (name, _) in SAMPLES {
+                let (scratch, path) = open(name);
+                let hidden = ["names", "headers"].contains(&name);
+                for verb in ["list", "test", "extract"] {
+                    let code = if verb == "list" && !hidden { 0 } else { 3 };
+                    let output = toss(&[verb], &[&path], "");
+                    assert_code(&output, code);
+                    if code != 0 {
+                        assert!(stderr(&output).contains("password required"), "{name}");
+                    }
+                    let output = toss(&[verb, "--password-stdin"], &[&path], "nope\n");
+                    assert_code(&output, code);
+                    if code != 0 {
+                        assert!(stderr(&output).contains("wrong password"), "{name}");
+                    }
+                }
+                assert_code(&toss(&[], &[&path], ""), 3);
+                assert_eq!(count(&scratch), 1, "{name}: something was left behind");
+            }
+        }
+
+        #[test]
+        fn names_are_listed_the_same_way_with_and_without_a_password() {
+            for name in ["solid", "methods", "payload"] {
+                let (_scratch, path) = open(name);
+                let without = toss(&["list"], &[&path], "");
+                let with = toss(&["list", "--password-stdin"], &[&path], "any\n");
+                assert_eq!(without.stdout, with.stdout, "{name}");
+            }
+        }
+
+        #[test]
+        fn damage_is_told_from_a_wrong_password_once_the_password_is_proven() {
+            // `names` proves the password with its header, `methods` with an
+            // earlier member. `solid` has nothing to prove it with.
+            for (name, code) in [("names", 6), ("methods", 6), ("solid", 3)] {
+                let (scratch, path) = open(name);
+                let mut bytes = std::fs::read(&path).unwrap();
+                // Inside the contents: the PPMd member for `methods`.
+                let at = if name == "methods" {
+                    bytes.len() / 2
+                } else {
+                    1000
+                };
+                bytes[at] ^= 1;
+                std::fs::write(&path, bytes).unwrap();
+                for verb in ["test", "extract"] {
+                    let output = toss(&[verb, "--password-stdin"], &[&path], PASSWORD);
+                    assert_code(&output, code);
+                }
+                assert_eq!(count(&scratch), 1, "{name}: something was left behind");
+            }
+        }
+
+        #[test]
+        fn output_limits_apply_to_decrypted_data() {
+            for name in ["solid", "names", "methods"] {
+                for limit in [
+                    ["--max-total-bytes", "100000"],
+                    ["--max-file-bytes", "100000"],
+                    ["--max-entries", "2"],
+                ] {
+                    let (scratch, path) = open(name);
+                    let args = ["extract", "--password-stdin", limit[0], limit[1]];
+                    let output = toss(&args, &[&path], PASSWORD);
+                    assert_code(&output, 1);
+                    assert!(stderr(&output).contains("limit"), "{}", stderr(&output));
+                    assert_eq!(count(&scratch), 1);
+                }
+            }
+        }
+
+        #[test]
+        fn a_password_that_is_not_needed_is_ignored() {
+            let (_scratch, path) = sample("archive/valid/simple.7z");
+            assert_code(&toss(&["test", "--password-stdin"], &[&path], "any\n"), 0);
         }
     }
 }
@@ -228,7 +355,8 @@ fn password_stdin_takes_one_file_and_only_where_it_has_a_meaning() {
         (&["view", flag, flag], &[&zip]),
         (&["view", flag, "--header"], &[&zip]),
         (&["view", flag], &[&text]),
-        (&["list", flag], &[&zip]),
+        (&["list", flag], &[&zip, &zip]),
+        (&["list", flag, flag], &[&zip]),
         (&["hash", flag], &[&zip]),
         (&[flag], &[&zip]),
     ] {

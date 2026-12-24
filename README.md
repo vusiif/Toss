@@ -196,16 +196,14 @@ member names per archive. A successful listing does not certify individual
 files or extraction paths. To open a path literally named `list`, use
 `toss -- list`.
 
-For 7z archives with encrypted contents, `list` can show member names when
-the headers are readable. If the headers are encrypted too, `list` exits
-with code 3 (unsupported). Both `test` and `extract` exit with code 3 for
-either kind of encryption.
+For 7z archives with encrypted contents, `list` shows member names without a
+password unless the names are encrypted too (see [Passwords](#passwords)).
 
 Use `toss test backup.tar.xz` to stream the contents without writing files.
 Toss reports the entry count only after reading the archive and checking
 the sizes and checksums available to the decoder. The default limits are
-100,000 entries, 32 GiB per member and 64 GiB in total. Encrypted ZIP members
-need their password (see below). Encrypted 7z and RAR members and sparse TAR
+100,000 entries, 32 GiB per member and 64 GiB in total. Encrypted ZIP and 7z
+members need their password (see below). Encrypted RAR members and sparse TAR
 members are unsupported. Plain TAR has header checksums only,
 so same-length changes to file data can go undetected. A successful test
 does not establish that paths are safe to extract or that the files are
@@ -246,9 +244,9 @@ existing stop-on-error behaviour.
 ### Passwords
 
 Toss opens password-protected ZIP archives (WinZip AES and the older ZIP
-encryption) and PDF files. When it runs in a terminal with a single file, it
-asks for the password without showing it and allows three tries. Dropping one
-file on `toss.exe` works the same way.
+encryption), 7z archives and PDF files. When it runs in a terminal with a
+single file, it asks for the password without showing it and allows three
+tries. Dropping one file on `toss.exe` works the same way.
 
 Toss does not ask when it is given several files, or when standard input,
 output or error is redirected. Scripts can pass the password on the first line
@@ -258,11 +256,19 @@ of standard input, for one file at a time:
 Get-Content password.txt | toss extract --password-stdin backup.zip
 ```
 
-`extract`, `test` and `view` accept `--password-stdin`; `view` only for PDF.
+`extract`, `list`, `test` and `view` accept `--password-stdin`; `view` only for
+PDF.
 Toss never takes a password as an argument, because other programs can read
 arguments and shells keep them in their history.
 
-- `list` needs no password, because ZIP does not hide member names.
+- `list` needs a password only for 7z archives with encrypted names. ZIP does
+  not hide member names.
+- 7z has no separate password check. Until a first file or the encrypted names
+  have been read correctly, Toss reports damaged data as a wrong password.
+- Encrypted 7z archives can use LZMA, LZMA2, PPMd or no compression, with the
+  usual filters. Toss does not support other methods such as BZip2, nor
+  encrypted self-extracting archives. Reading one takes at most 1 GiB of memory
+  for each dictionary.
 - The older ZIP encryption is weak, and checks a password against a single
   byte. Occasionally a wrong password is therefore reported as damaged data.
 - For PDF files with RC4 or AES-128 encryption, Toss accepts the password for
@@ -271,7 +277,7 @@ arguments and shells keep them in their history.
   PDF files.
 
 A missing or wrong password exits with code 3 (unsupported). So do encrypted
-7z, RAR, Word and Excel files and encrypted or DRM-protected EPUBs, which Toss
+RAR, Word and Excel files and encrypted or DRM-protected EPUBs, which Toss
 cannot open even with a password. In automatic mode with multiple paths they
 count as skipped. Code 6 is for damaged input.
 

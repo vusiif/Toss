@@ -8,6 +8,9 @@
 
 mod crypto;
 mod directory_walk;
+#[cfg(target_pointer_width = "64")]
+mod encrypted_7z;
+mod output;
 pub mod raw;
 pub mod reader;
 #[cfg(target_pointer_width = "64")]
@@ -21,6 +24,8 @@ use super::types::{
     CreateRequest, CreateResult, ExtractRequest, ExtractResult,
 };
 use crate::core::password::Password;
+#[cfg(target_pointer_width = "64")]
+use encrypted_7z::Encrypted7z;
 use reader::Reader;
 #[cfg(not(target_pointer_width = "64"))]
 use writer::Writer;
@@ -53,8 +58,23 @@ impl ArchiveBackend for LibarchiveBackend {
         Reader::probe(input.primary())
     }
 
-    fn list(&self, input: &ArchiveInput) -> Result<Vec<ArchiveEntry>, ArchiveError> {
-        Reader::list(input.primary())
+    fn list(
+        &self,
+        input: &ArchiveInput,
+        password: Option<&Password>,
+    ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
+        #[cfg(target_pointer_width = "64")]
+        if password.is_some()
+            && let Some(archive) = Encrypted7z::open(input.primary(), password)?
+        {
+            return archive.list();
+        }
+        let listed = Reader::list(input.primary());
+        #[cfg(target_pointer_width = "64")]
+        if let Some(archive) = misread(&listed, input, password)? {
+            return archive.list();
+        }
+        listed
     }
 
     fn verify(
@@ -62,11 +82,19 @@ impl ArchiveBackend for LibarchiveBackend {
         input: &ArchiveInput,
         password: Option<&Password>,
     ) -> Result<u64, ArchiveError> {
-        Reader::verify(
-            input.primary(),
-            password,
-            super::budget::ExtractionLimits::default(),
-        )
+        let limits = super::budget::ExtractionLimits::default();
+        #[cfg(target_pointer_width = "64")]
+        if password.is_some()
+            && let Some(archive) = Encrypted7z::open(input.primary(), password)?
+        {
+            return archive.verify(limits);
+        }
+        let verified = Reader::verify(input.primary(), password, limits);
+        #[cfg(target_pointer_width = "64")]
+        if misread(&verified, input, password)?.is_some() {
+            return Err(ArchiveError::PasswordRequired);
+        }
+        verified
     }
 
     fn preflight(
@@ -76,10 +104,28 @@ impl ArchiveBackend for LibarchiveBackend {
         limits: super::budget::ExtractionLimits,
         limits_fit: &dyn Fn() -> bool,
     ) -> Result<Option<super::budget::ArchiveSummary>, ArchiveError> {
-        Reader::preflight(input.primary(), password, limits, limits_fit)
+        #[cfg(target_pointer_width = "64")]
+        if password.is_some()
+            && let Some(archive) = Encrypted7z::open(input.primary(), password)?
+        {
+            return archive.preflight(limits).map(Some);
+        }
+        let summary = Reader::preflight(input.primary(), password, limits, limits_fit);
+        #[cfg(target_pointer_width = "64")]
+        if misread(&summary, input, password)?.is_some() {
+            return Err(ArchiveError::PasswordRequired);
+        }
+        summary
     }
 
     fn extract(&self, request: &ExtractRequest) -> Result<ExtractResult, ArchiveError> {
+        #[cfg(target_pointer_width = "64")]
+        if request.password.is_some()
+            && let Some(archive) =
+                Encrypted7z::open(request.input.primary(), request.password.as_ref())?
+        {
+            return archive.extract(request);
+        }
         Reader::extract(request)
     }
 
@@ -109,6 +155,23 @@ impl ArchiveBackend for LibarchiveBackend {
             bytes_written,
             skipped,
         })
+    }
+}
+
+/// libarchive accepts at most four coders in a block and reports more as
+/// damage. Encryption adds one for each stream, so archives of programs packed
+/// with BCJ2 would never get as far as asking for their password.
+#[cfg(target_pointer_width = "64")]
+fn misread<T>(
+    outcome: &Result<T, ArchiveError>,
+    input: &ArchiveInput,
+    password: Option<&Password>,
+) -> Result<Option<Encrypted7z>, ArchiveError> {
+    match outcome {
+        Err(ArchiveError::CorruptArchive(_)) if password.is_none() => {
+            Encrypted7z::open(input.primary(), None)
+        }
+        _ => Ok(None),
     }
 }
 

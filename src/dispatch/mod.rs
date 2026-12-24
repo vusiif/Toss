@@ -216,7 +216,7 @@ fn route(
         // `toss extract archive.7z` — the verb states the action outright
         // (§4.2), so it goes straight to the handler that performs it.
         Some(Verb::Extract) => crate::handlers::archive::extract(input.path(), passwords),
-        Some(Verb::List) => crate::handlers::archive::list(input.path()),
+        Some(Verb::List) => crate::handlers::archive::list(input.path(), passwords),
         Some(Verb::Test) => crate::handlers::archive::verify(input.path(), passwords),
 
         // `toss pack folder/` — same, and the handler is the one that says

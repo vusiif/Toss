@@ -41,7 +41,11 @@ pub trait ArchiveBackend {
 
     /// Enumerate entries before extracting anything, so problems surface on
     /// a safer, read-only surface first (§45 step 5).
-    fn list(&self, input: &ArchiveInput) -> Result<Vec<ArchiveEntry>, ArchiveError>;
+    fn list(
+        &self,
+        input: &ArchiveInput,
+        password: Option<&Password>,
+    ) -> Result<Vec<ArchiveEntry>, ArchiveError>;
 
     /// Read all payloads without extracting. Return the member count on success.
     fn verify(
@@ -213,7 +217,11 @@ mod tests {
             Err(ArchiveError::UnsupportedFormat)
         }
 
-        fn list(&self, _input: &ArchiveInput) -> Result<Vec<ArchiveEntry>, ArchiveError> {
+        fn list(
+            &self,
+            _input: &ArchiveInput,
+            _password: Option<&Password>,
+        ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
             Err(ArchiveError::UnsupportedFormat)
         }
 

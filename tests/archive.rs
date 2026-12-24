@@ -147,7 +147,7 @@ fn encrypted_member_flags_are_unsupported_for_test_and_extract() {
 }
 
 #[test]
-fn encrypted_7z_only_lists_visible_headers() {
+fn encrypted_7z_without_a_password_only_lists_visible_headers() {
     // Recreate in an empty directory with 7-Zip 26.03 (PowerShell).
     // Both archives use AES with a fresh IV, so the bytes will vary.
     // 'Toss archive fixture' | 7za a -t7z -mx=0 -mtm=off -ptoss -mhe=off '-sinote.txt' payload.7z

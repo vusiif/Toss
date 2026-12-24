@@ -16,10 +16,10 @@ use crate::core::password::PasswordSource;
 
 /// List from the archive headers alone. Quote untrusted paths so a member
 /// cannot inject a second row or send terminal control sequences.
-pub fn list(path: &Path) -> Result<(), TossError> {
+pub fn list(path: &Path, passwords: PasswordSource) -> Result<(), TossError> {
     #[cfg(not(feature = "archive"))]
     {
-        let _ = path;
+        let _ = (path, passwords);
         Err(TossError::not_implemented("archive listing"))
     }
     #[cfg(feature = "archive")]
@@ -35,14 +35,16 @@ pub fn list(path: &Path) -> Result<(), TossError> {
         let backend = router
             .select(ArchiveFormat::Unknown, false)
             .ok_or_else(|| TossError::not_implemented("archive listing"))?;
-        let entries = backend
-            .list(&ArchiveInput::single(path))
-            .map_err(|err| match err {
-                archive::ArchiveError::BudgetExceeded(context) => {
-                    TossError::other(format!("archive listing limit exceeded: {context}"))
-                }
-                other => super::translate(other, path),
-            })?;
+        let entries = super::password::with_password(passwords, |password| {
+            backend
+                .list(&ArchiveInput::single(path), password)
+                .map_err(|err| match err {
+                    archive::ArchiveError::BudgetExceeded(context) => {
+                        TossError::other(format!("archive listing limit exceeded: {context}"))
+                    }
+                    other => super::translate(other, path),
+                })
+        })?;
         let mut out = BufWriter::new(std::io::stdout().lock());
         writeln!(out, "Archive: {path:?}").map_err(TossError::Io)?;
         for entry in entries {

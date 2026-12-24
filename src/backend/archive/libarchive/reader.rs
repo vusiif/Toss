@@ -15,7 +15,7 @@ mod compressed;
 
 use std::cell::RefCell;
 use std::io::{BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
@@ -363,10 +363,14 @@ impl Reader {
         Ok(())
     }
 
-    /// libarchive decrypts ZIP members only.
+    /// libarchive decrypts ZIP members only. With a password, ordinary
+    /// encrypted 7z archives go to `encrypted_7z` and never get here.
     fn unsupported_encryption(&self) -> ArchiveError {
         ArchiveError::Encrypted(match self.describe().format {
-            ArchiveFormat::SevenZip => "encrypted 7z archives are not supported",
+            ArchiveFormat::SevenZip if cfg!(target_pointer_width = "64") && !self.has_password => {
+                return ArchiveError::PasswordRequired;
+            }
+            ArchiveFormat::SevenZip => "this kind of encrypted 7z archive is not supported",
             ArchiveFormat::Rar => "encrypted RAR archives are not supported",
             _ => "this archive uses an unsupported kind of encryption",
         })
@@ -552,16 +556,7 @@ impl Reader {
             request.password.as_ref(),
             request.limits.total_bytes,
         )?;
-        let root = &request.output_root;
-        let directory = crate::platform::archive_fs::ArchiveDir::open(root)
-            .map_err(|err| super::directory_walk::directory_failure(root, &err))?;
-        if let Some(name) = directory
-            .names()
-            .and_then(|mut names| names.next().transpose())
-            .map_err(|err| reader.io_failure(root, err))?
-        {
-            return Err(ArchiveError::OutputConflict(root.join(name)));
-        }
+        let mut output = super::output::OutputTree::open(&request.output_root)?;
 
         let mut result = crate::backend::archive::types::ExtractResult {
             entries: 0,
@@ -572,8 +567,6 @@ impl Reader {
         // Preflight can stop at a time limit. Check every declaration again
         // on the stream we actually extract, before creating that member.
         let mut declared = super::super::budget::ArchiveSummary::default();
-        let mut previous_parent = PathBuf::new();
-        let mut parent_dir = directory.clone();
         let mut buffer = vec![0_u8; 64 * 1024];
 
         while let Some(entry) = reader.next_header("extract")? {
@@ -581,34 +574,12 @@ impl Reader {
             let info = reader.describe_entry(entry);
             declared.add(info.is_file, info.size, request.limits)?;
             reader.check_extractable(entry)?;
-            let destination = crate::backend::archive::policy::destination(root, &info.path)?;
-            let relative = destination
-                .strip_prefix(root)
-                .map_err(|_| ArchiveError::UnsafePath(info.path.clone()))?;
 
             if info.is_dir {
-                directory
-                    .descend(relative, true)
-                    .map_err(|err| super::directory_walk::directory_failure(&destination, &err))?;
+                output.create_dir(&info.path)?;
                 reader.skip_member("extract")?;
             } else if info.is_file {
-                let (Some(name), Some(parent)) = (relative.file_name(), relative.parent()) else {
-                    return Err(ArchiveError::UnsafePath(info.path));
-                };
-                if parent != previous_parent {
-                    parent_dir = directory.descend(parent, true).map_err(|err| {
-                        super::directory_walk::directory_failure(&destination, &err)
-                    })?;
-                    previous_parent.clear();
-                    previous_parent.push(parent);
-                }
-                let mut file = parent_dir.create_file(name).map_err(|err| {
-                    if err.kind() == std::io::ErrorKind::AlreadyExists {
-                        ArchiveError::OutputConflict(destination.clone())
-                    } else {
-                        reader.io_failure(&destination, err)
-                    }
-                })?;
+                let (mut file, destination) = output.create_file(&info.path)?;
                 let written =
                     reader.stream_member("extract", &mut budget, &mut buffer, |data| {
                         file.write_all(data)
@@ -619,6 +590,7 @@ impl Reader {
                 }
                 result.bytes_written += written;
             } else {
+                output.resolve(&info.path)?;
                 reader.skip_member("extract")?;
                 result.skipped += 1;
                 continue;
