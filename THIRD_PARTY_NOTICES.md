@@ -126,7 +126,7 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 - WorDF 1.1.0 (GPL-3.0-or-later) provides DOC and DOCX preview when
   `word-pdf` is enabled on Windows or Linux. The library and its patched
   docxide-pdf 0.19.0 renderer (Apache-2.0) are pinned to commit
-  `1e24d1065e51f32dc95f673a9afa8cb848ef796c` from
+  `faa53a28316b80b411b58670738bfb5814a9e8fb` from
   <https://github.com/vusiif/WorDF>. Toss uses the system fonts and leaves
   WorDF's optional bundled CJK font disabled. The preview worker runs as
   a child of the Toss executable. Package checks use the direct `zip` 9.10.1

@@ -32,6 +32,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -885,7 +886,7 @@ dependencies = [
 [[package]]
 name = "docxide-pdf"
 version = "0.19.0"
-source = "git+https://github.com/vusiif/WorDF.git?rev=1e24d1065e51f32dc95f673a9afa8cb848ef796c#1e24d1065e51f32dc95f673a9afa8cb848ef796c"
+source = "git+https://github.com/vusiif/WorDF.git?rev=faa53a28316b80b411b58670738bfb5814a9e8fb#faa53a28316b80b411b58670738bfb5814a9e8fb"
 dependencies = [
  "image",
  "log",
@@ -3130,7 +3131,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3592,7 +3593,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.7",
  "windows-sys 0.61.2",
@@ -3608,7 +3609,7 @@ dependencies = [
  "parking_lot",
  "rustix 1.1.7",
  "signal-hook",
- "windows-sys 0.101.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4767,7 +4768,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 [[package]]
 name = "wordf"
 version = "1.1.0"
-source = "git+https://github.com/vusiif/WorDF.git?rev=1e24d1065e51f32dc95f673a9afa8cb848ef796c#1e24d1065e51f32dc95f673a9afa8cb848ef796c"
+source = "git+https://github.com/vusiif/WorDF.git?rev=faa53a28316b80b411b58670738bfb5814a9e8fb#faa53a28316b80b411b58670738bfb5814a9e8fb"
 dependencies = [
  "cfb 0.10.0",
  "docxide-pdf",
@@ -4954,7 +4955,7 @@ dependencies = [
  "memchr",
  "nix 0.32.0",
  "typed-path",
- "windows-sys 0.101.0",
+ "windows-sys 0.61.2",
  "zeroize",
  "zopfli",
 ]

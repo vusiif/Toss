@@ -239,7 +239,7 @@ windows = { version = "0.101", optional = true, features = [
 ] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-wordf = { git = "https://github.com/vusiif/WorDF.git", rev = "1e24d1065e51f32dc95f673a9afa8cb848ef796c", default-features = false, features = ["toss-preview"], optional = true }
+wordf = { git = "https://github.com/vusiif/WorDF.git", rev = "faa53a28316b80b411b58670738bfb5814a9e8fb", default-features = false, features = ["toss-preview"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
@@ -292,4 +292,4 @@ sevenz-rust2 = { version = "=0.30.0", default-features = false, features = ["aes
 [patch.crates-io]
 # Cargo applies patches from the root manifest. Use WorDF's own renderer
 # snapshot so DOC/DOCX conversion has the same layout fixes as WorDF itself.
-docxide-pdf = { git = "https://github.com/vusiif/WorDF.git", rev = "1e24d1065e51f32dc95f673a9afa8cb848ef796c" }
+docxide-pdf = { git = "https://github.com/vusiif/WorDF.git", rev = "faa53a28316b80b411b58670738bfb5814a9e8fb" }
