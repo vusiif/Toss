@@ -576,7 +576,7 @@ sample. Avoid posting private documents.
 Toss uses libarchive/zlib/liblzma for archives, Windows imaging and Media
 Foundation APIs, and a narrowly configured FFmpeg HEVC fallback. Word terminal
 reading adapts **doxx 0.1.4** (MIT, Brandon Greenwell), with a small reader derived from **docx-rs 0.4.22** (MIT, bokuweb), and uses
-**rwml 0.1.5** for binary DOC. PDF rendering uses **Hayro 0.10.0**. Word-to-PDF
+a reduced copy of **rwml 0.1.5** (MIT) for binary DOC. PDF rendering uses **Hayro 0.10.0**. Word-to-PDF
 preview uses WorDF and its **docxide-pdf 0.19.0** backend. The internal
 **toss-sheet** viewer selectively adapts xleak 0.2.6 and uses the vendored
 Calamine 0.40.0. File type detection uses **KindProbe 0.2.1**, and WebP images
@@ -589,7 +589,8 @@ adaptations; it is not an unmodified upstream distribution.
 
 Original licence texts are retained with vendored sources, including
 [the doxx licence](third_party/doxx/LICENSE),
-[the docx-rs licence](third_party/doxx/LICENSE-docx-rs), and
+[the docx-rs licence](third_party/doxx/LICENSE-docx-rs),
+[the rwml licence](third_party/rwml/LICENSE), and
 [PDF asset licensing](third_party/pdf-assets/LICENSE.txt).
 The three binary DOC test fixtures come from rwml 0.1.4's repository-owned
 synthetic benchmark corpus, exported with LibreOffice's Word 97 filter;

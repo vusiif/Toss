@@ -1,0 +1,25 @@
+[package]
+name = "rwml"
+# WorDF pins this version, and the root patch must satisfy it.
+version = "0.1.5"
+edition = "2021"
+rust-version = "1.88"
+description = "Legacy Word reader and DOCX writer for Toss and WorDF"
+license = "MIT"
+repository = "https://github.com/HyunjoJung/rwml"
+publish = false
+
+[features]
+default = ["docx"]
+# WorDF's manifest names these. The writer is always built, and the renderer
+# is not part of this copy.
+docx = []
+render = []
+
+[dependencies]
+cfb = "0.10"
+encoding_rs = "0.8"
+# Selects the Deflate implementation zip uses.
+flate2 = "1.0"
+thiserror = "2.0"
+zip = { version = "9.0", default-features = false, features = ["deflate-flate2"] }

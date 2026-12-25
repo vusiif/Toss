@@ -153,7 +153,7 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 |---|---|---|---|---|
 | `doxx` | 0.1.4 (adapted) | MIT | Terminal document viewer & document model (`third_party/doxx`) | YES |
 | `docx-rs` | 0.4.22 (derived) | MIT | Word OpenXML reader ([license](third_party/doxx/LICENSE-docx-rs)) | YES |
-| `rwml` | 0.1.5 | MIT | Legacy Word reader with default features disabled | YES |
+| `rwml` | 0.1.5 (reduced) | MIT | Legacy Word reader and DOCX writer ([origin](third_party/rwml/ORIGIN.md), [license](third_party/rwml/LICENSE)) | YES |
 | `cfb` | 0.10.0 | MIT | Compound file access for legacy Word documents | YES |
 | `ratatui` | 0.30.2 | MIT | Terminal UI framework for document viewer | YES |
 | `crossterm` | 0.29.0 | MIT | Terminal manipulation and event handling | YES |

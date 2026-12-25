@@ -100,6 +100,11 @@ jobs:
         shell: bash
         run: cargo test --manifest-path third_party/doxx/Cargo.toml --locked --target-dir target --test regression_image_budget
 
+      - name: Legacy Word library tests
+        if: runner.os == 'Linux'
+        shell: bash
+        run: cargo test --manifest-path third_party/rwml/Cargo.toml --locked --target-dir target
+
       - name: Spreadsheet library checks
         shell: bash
         run: |

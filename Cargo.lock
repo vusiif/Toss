@@ -3143,15 +3143,11 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 [[package]]
 name = "rwml"
 version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "620ee710f5ba70a6d7a8930961b11ca1623ceac0876ec7f910626fc6ba109aeb"
 dependencies = [
  "cfb 0.10.0",
  "encoding_rs",
  "flate2",
- "quick-xml 0.41.0",
  "thiserror 2.0.24",
- "wasm-bindgen",
  "zip",
 ]
 

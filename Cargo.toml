@@ -290,6 +290,8 @@ undocumented_unsafe_blocks = "warn"
 sevenz-rust2 = { version = "=0.30.0", default-features = false, features = ["aes256", "compress", "ppmd"], optional = true }
 
 [patch.crates-io]
+# Toss and WorDF both read legacy Word files with this reduced copy.
+rwml = { path = "third_party/rwml" }
 # Cargo applies patches from the root manifest. Use WorDF's own renderer
 # snapshot so DOC/DOCX conversion has the same layout fixes as WorDF itself.
 docxide-pdf = { git = "https://github.com/vusiif/WorDF.git", rev = "faa53a28316b80b411b58670738bfb5814a9e8fb" }

@@ -8,7 +8,7 @@ Toss 在终端阅读 DOCX 和 Word 97–2003 DOC。阅读器按窗口宽度对�
 
 ## 2. 来源与历史决策
 
-Toss 将 Brandon Greenwell 的 **doxx 0.1.4**（MIT）适配为内部库，复用文档模型和终端界面。DOCX 的 XML 由[自有读取器](third_party/doxx/src/document/wordml.rs)解析，它改自 **docx-rs 0.4.22**（MIT），二进制 DOC 使用 **rwml 0.1.5**。原包哈希、许可证和改动见 [doxx 来源记录](third_party/doxx/ORIGIN.md)及[第三方声明](THIRD_PARTY_NOTICES.md)。
+Toss 将 Brandon Greenwell 的 **doxx 0.1.4**（MIT）适配为内部库，复用文档模型和终端界面。DOCX 的 XML 由[自有读取器](third_party/doxx/src/document/wordml.rs)解析，它改自 **docx-rs 0.4.22**（MIT），二进制 DOC 使用自行维护的 [rwml 0.1.5 精简版](third_party/rwml/ORIGIN.md)（MIT）。原包哈希、许可证和改动见 [doxx 来源记录](third_party/doxx/ORIGIN.md)及[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 - **2026-10-17，原型评估。** 以 v0.1.1 为对照。原版 doxx 的六次 Windows PTY 会话证明了基本阅读和单图显示可行，也暴露了搜索输入被全局快捷键截获、嵌套表格丢字、Tab 与显式换行被拼接等问题。这些场景保留在第 5 节的回归矩阵中。
 - **2026-10-27，确定 v0.1.2 本地阅读基线。** 阅读范围从 DOCX 扩展到旧 DOC，两种格式共用终端界面。早期公开语料记录中，150 份 DOCX 可读取，其中 8 份的 55 次矢量图引用（49 次 EMF、6 次 WMF）只能显示占位。该结果只反映当时的样本。
