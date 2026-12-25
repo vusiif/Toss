@@ -9,7 +9,7 @@
 - **Author**: Brandon Greenwell <greenwell.brandon@gmail.com>
 - **License**: MIT (see [LICENSE](LICENSE))
 - **SHA-256 of `.crate` tarball**: `5EB8C750F34BB9A8756FEA542618521E8CF0138681F50E9073ABBD1A24F4EA6B`
-- **Underlying Parser**: `docx-rs 0.4.22` (SHA-256 `7FDF00E8AF6D0B3E92D4BBF9B76F773D8B84EA80F310324AD16CBDC2E653E02C`)
+- **Word reader derived from**: `docx-rs 0.4.22` (SHA-256 `7FDF00E8AF6D0B3E92D4BBF9B76F773D8B84EA80F310324AD16CBDC2E653E02C`)
 
 ## Role in Toss
 
@@ -42,11 +42,14 @@ the same file. Windows behaviour is unchanged.
   preventing orphan-name collisions, and shares dimensions for aliased targets.
   Legacy DOC handling is unchanged.
 
-- `check_well_formed` in the loader runs before docx-rs 0.4.22, whose skipping
-  loops never end on damaged or cut-off XML. It also rejects undeclared
-  prefixes and unknown entities. UTF-16 parts are converted to UTF-8 first.
-  Toss calls only `FromXML`, so the zip 8 that docx-rs brings is never used.
-  Packages are read with zip 9, which merges members of the same name, so the
+- `src/document/wordml.rs` replaces the docx-rs dependency. It is derived from
+  the docx-rs 0.4.22 reader (MIT, see LICENSE-docx-rs), keeps only what the
+  viewer shows, and has no writer or package code. It checks the XML while
+  reading: cut-off or damaged parts, undeclared prefixes, unknown entities and
+  nesting beyond 256 levels are errors. Missing attributes no longer panic.
+  UTF-16 parts are converted to UTF-8 first. `styles.xml` was never shown and
+  is no longer read.
+- Packages are read with zip 9, which merges members of the same name, so the
   package reader asks `has_duplicate_names` before it lists them.
 
 - Interactive viewer entry points use `App::new_lazy`: image decode occurs when
@@ -63,10 +66,8 @@ the same file. Windows behaviour is unchanged.
   scans when OMML is absent. Unknown OMML content advances by UTF-8 characters
   to preserve valid string-slice boundaries.
 
-- Disable the `docx-rs` default image-writing feature. Toss only uses its XML
-  model/parser; document pictures still use the existing package extractor,
-  `image 0.25` preview decoder and native original-image viewer. This removes
-  the duplicate `image 0.24` dependency closure without removing viewing support.
+- Document pictures use the existing package extractor, `image 0.25` preview
+  decoder and native original-image viewer.
 - Resolve relationship targets relative to their source part, allowing internal
   parent segments without allowing escape from the package root. ZIP entry
   validation remains separate and strict.
@@ -123,7 +124,7 @@ No docxide-pdf source is vendored or patched here.
 6. **Bounded Read-Only Package Reader (`DocxPackage`)**:
    - Replaced unconstrained ZIP access with streaming decompression budget accounting (`read_bounded`), limiting entries (10,000), `document.xml` (16 MiB), metadata parts (2 MiB), single images (20 MiB), and total uncompressed size (64 MiB).
    - Enforced archive security: path traversal blocking (`..`, leading slashes, Windows drive letters), rejection of encrypted archives (`file.encrypted()`), rejection of duplicate main document parts, and safe handling of external relationships (`TargetMode="External"`: no network calls, sandboxed).
-   - In-memory synthesis of `document.xml.rels` when omitted, preventing docx-rs crashes.
+   - In-memory synthesis of `document.xml.rels` when omitted.
 7. **Per-Session RAII Temporary Directory (`ImageExtractor`)**:
    - Replaced upstream shared temporary directory (`std::env::temp_dir().join("doxx_images")`) with an isolated per-session `tempfile::TempDir` with prefix `toss_docx_`.
    - Tied image session lifetime directly to the `Document`'s lifetime via `image_session: Option<Arc<ImageExtractor>>` in `Document`, ensuring automatic cleanup on drop and zero collision between concurrent document sessions.

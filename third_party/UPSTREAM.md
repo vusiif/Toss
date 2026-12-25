@@ -86,6 +86,8 @@ the feature-admission test exists to stop (Toss_AGENTS.md §49).
 
 The maintainer has authorized the existing doxx internal adapter. The xml-rs
 adaptation of 2026-10-27 was removed when docx-rs 0.4.22 moved to quick-xml.
+Since 2026-12-25 doxx carries its own Word reader derived from docx-rs 0.4.22,
+so that crate is no longer a dependency.
 This is not permission to patch other vendored components or enable new codecs.
 
 ## Spreadsheet adaptations approved 2026-11-03

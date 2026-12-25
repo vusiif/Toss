@@ -203,6 +203,74 @@ fn a_document_cut_off_anywhere_is_an_error() {
 }
 
 #[test]
+fn elements_without_their_attributes_do_not_stop_the_reader() {
+    let mut body = String::new();
+    for name in [
+        "jc",
+        "pStyle",
+        "ilvl",
+        "numId",
+        "u",
+        "sz",
+        "highlight",
+        "vertAlign",
+        "color",
+        "bookmarkStart",
+        "bookmarkEnd",
+        "br",
+        "tblW",
+        "gridCol",
+        "sym",
+        "numPr",
+        "fldChar",
+    ] {
+        body += &format!(
+            "<w:p><w:pPr><w:{name}/></w:pPr><w:r><w:rPr><w:{name}/></w:rPr><w:{name}/><w:t>{name}</w:t></w:r></w:p>"
+        );
+        body += &format!(
+            "<w:tbl><w:tblPr><w:{name}/></w:tblPr><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"
+        );
+    }
+    let xml = format!(r#"<w:document xmlns:w="w"><w:body>{body}</w:body></w:document>"#);
+    let document = format!("{:?}", load_document_xml(xml.as_bytes()).unwrap().elements);
+    assert!(document.contains("fldChar") && document.contains("bookmarkStart"));
+}
+
+#[test]
+fn moved_text_is_shown_once_at_its_new_place() {
+    let xml = r#"<w:document xmlns:w="w"><w:body>
+<w:p><w:r><w:t>first</w:t></w:r><w:moveFrom><w:r><w:t>MOVED</w:t></w:r></w:moveFrom></w:p>
+<w:p><w:r><w:t>second </w:t></w:r><w:moveTo><w:r><w:t>MOVED</w:t></w:r></w:moveTo></w:p>
+</w:body></w:document>"#;
+    let document = load_document_xml(xml.as_bytes()).unwrap();
+    let shown = format!("{:?}", document.elements);
+    assert_eq!(shown.matches("MOVED").count(), 1, "{shown}");
+}
+
+#[test]
+fn deep_nesting_is_an_error_instead_of_a_stack_overflow() {
+    let nested = |start: &str, end: &str, count: usize| {
+        let xml = format!(
+            r#"<w:document xmlns:w="w">{}<w:p/>{}</w:document>"#,
+            start.repeat(count),
+            end.repeat(count)
+        );
+        load_document_xml(xml.as_bytes())
+    };
+    let table = ("<w:tbl><w:tr><w:tc>", "</w:tc></w:tr></w:tbl>");
+    let text_box = (
+        "<w:p><w:r><w:drawing><w:txbx>",
+        "</w:txbx></w:drawing></w:r></w:p>",
+    );
+    assert!(nested(table.0, table.1, 80).is_ok());
+    assert!(nested(text_box.0, text_box.1, 60).is_ok());
+    for (start, end) in [table, text_box] {
+        let error = nested(start, end, 100_000).unwrap_err();
+        assert!(error.contains("nested too deeply"), "{error}");
+    }
+}
+
+#[test]
 fn utf16_documents_are_read() {
     let xml = format!(r#"<?xml version="1.0" encoding="UTF-16"?>{FALLBACK}"#);
     let little: Vec<u8> = xml.encode_utf16().flat_map(u16::to_le_bytes).collect();

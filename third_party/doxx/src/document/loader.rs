@@ -10,6 +10,7 @@ use std::path::Path;
 
 // Import types from the models module
 use super::models::*;
+use super::wordml;
 // Import I/O functions
 use super::io::{merge_display_equations, validate_docx_file};
 // Import cleanup functions
@@ -83,21 +84,12 @@ fn load_document_inner(
     // Parse DOCX XML directly from safe, bounded in-memory package parts
     let failure = |e| anyhow::anyhow!("Failed to parse document XML: {e}");
     let document_xml = part_text(&package.document_xml).map_err(failure)?;
-    let document = parse_part(&document_xml).map_err(failure)?;
-
-    let mut docx = docx_rs::Docx::new().document(document);
-
-    if let Some(ref bytes) = package.numbering_xml {
-        if let Ok(numberings) = part_text(bytes).and_then(|xml| parse_part(&xml)) {
-            docx = docx.numberings(numberings);
-        }
-    }
-
-    if let Some(ref bytes) = package.styles_xml {
-        if let Ok(styles) = part_text(bytes).and_then(|xml| parse_part(&xml)) {
-            docx = docx.styles(styles);
-        }
-    }
+    let document = wordml::Document::parse(&document_xml).map_err(failure)?;
+    let numberings = package
+        .numbering_xml
+        .as_deref()
+        .and_then(|xml| wordml::Numberings::parse(&part_text(xml).ok()?).ok())
+        .unwrap_or_default();
 
     let title = file_path
         .file_stem()
@@ -107,11 +99,11 @@ fn load_document_inner(
 
     let mut elements = Vec::new();
     let mut word_count = 0;
-    let mut numbering_resolver = NumberingResolver::build_from_docx(&docx.numberings);
+    let mut numbering_resolver = NumberingResolver::build_from_docx(&numberings);
     let mut heading_tracker = HeadingNumberTracker::new();
 
     // Analyze document structure to determine if auto-numbering should be enabled
-    let should_auto_number = analyze_heading_structure(&docx.document);
+    let should_auto_number = analyze_heading_structure(&document);
     if should_auto_number {
         heading_tracker.enable_auto_numbering();
     }
@@ -126,9 +118,9 @@ fn load_document_inner(
     };
 
     // Release each parsed block as its viewer representation is built.
-    for child in docx.document.children {
+    for child in document.children {
         match &child {
-            docx_rs::DocumentChild::Paragraph(para) => {
+            wordml::DocumentChild::Paragraph(para) => {
                 // Check for heading with potential numbering first
                 let heading_info = detect_heading_with_numbering(para);
 
@@ -137,12 +129,12 @@ fn load_document_inner(
 
                 // Check for images in this paragraph with stable relationship ID lookup
                 for child in &para.children {
-                    if let docx_rs::ParagraphChild::Run(run) = child {
+                    if let wordml::ParagraphChild::Run(run) = child {
                         for run_child in &run.children {
-                            if let docx_rs::RunChild::Drawing(drawing) = run_child {
+                            if let wordml::RunChild::Drawing(drawing) = run_child {
                                 if image_options.enabled {
-                                    let (rel_id, width, height) = match &drawing.data {
-                                        Some(docx_rs::DrawingData::Pic(ref pic)) => {
+                                    let (rel_id, width, height) = match drawing {
+                                        Some(wordml::DrawingData::Pic(pic)) => {
                                             let w = if pic.size.0 > 0 {
                                                 Some(pic.size.0 / 9525)
                                             } else {
@@ -192,12 +184,7 @@ fn load_document_inner(
                 }
 
                 // Detect paragraph style (used for code blocks, block quotes, etc.)
-                let para_style = para
-                    .property
-                    .style
-                    .as_ref()
-                    .map(|s| s.val.as_str())
-                    .unwrap_or("");
+                let para_style = para.style.as_deref().unwrap_or("");
                 let is_code_block = para_style == "SourceCode" || para_style == "VerbatimChar";
 
                 // Extract runs with individual formatting, preserving line breaks.
@@ -207,34 +194,29 @@ fn load_document_inner(
                 let mut textbox_groups: Vec<Vec<String>> = Vec::new();
 
                 for child in &para.children {
-                    if let docx_rs::ParagraphChild::Run(run) = child {
+                    if let wordml::ParagraphChild::Run(run) = child {
                         let run_formatting = extract_run_formatting(run);
                         let mut run_text = String::new();
 
                         for child in &run.children {
                             match child {
-                                docx_rs::RunChild::Text(text_elem) => {
-                                    run_text.push_str(&text_elem.text);
+                                wordml::RunChild::Text(text_elem) => {
+                                    run_text.push_str(text_elem);
                                 }
-                                docx_rs::RunChild::Break(_) => {
+                                wordml::RunChild::Break => {
                                     run_text.push('\n');
                                 }
-                                docx_rs::RunChild::Tab(_) => {
+                                wordml::RunChild::Tab => {
                                     run_text.push('\t');
                                 }
-                                docx_rs::RunChild::Drawing(drawing) => {
-                                    if let Some(docx_rs::DrawingData::TextBox(text_box)) =
-                                        &drawing.data
+                                wordml::RunChild::Drawing(drawing) => {
+                                    if let Some(wordml::DrawingData::TextBox(paragraphs)) = drawing
                                     {
                                         let mut group = Vec::new();
-                                        for tb_child in &text_box.children {
-                                            if let docx_rs::TextBoxContentChild::Paragraph(para) =
-                                                tb_child
-                                            {
-                                                let text = extract_paragraph_text(para);
-                                                if !text.is_empty() {
-                                                    group.push(text);
-                                                }
+                                        for para in paragraphs {
+                                            let text = extract_paragraph_text(para);
+                                            if !text.is_empty() {
+                                                group.push(text);
                                             }
                                         }
                                         if !group.is_empty() {
@@ -242,7 +224,6 @@ fn load_document_inner(
                                         }
                                     }
                                 }
-                                _ => {}
                             }
                         }
 
@@ -361,14 +342,11 @@ fn load_document_inner(
                     elements.push(DocumentElement::TextBox { lines: group });
                 }
             }
-            docx_rs::DocumentChild::Table(table) => {
+            wordml::DocumentChild::Table(table) => {
                 // Extract table data
                 if let Some(table_element) = extract_table_data(table) {
                     elements.push(table_element);
                 }
-            }
-            _ => {
-                // Handle other document elements (images, etc.) in future
             }
         }
     }
@@ -511,54 +489,11 @@ struct ListInfo {
     num_id: Option<i32>, // Word's numbering definition ID
 }
 
-fn parse_part<T: docx_rs::FromXML>(xml: &str) -> Result<T> {
-    check_well_formed(xml)?;
-    Ok(T::from_xml(xml.as_bytes())?)
-}
-
-/// docx-rs ignores errors and the end of the input while it skips an element,
-/// so it never returns from a document that is cut off or damaged there.
-fn check_well_formed(xml: &str) -> Result<()> {
-    use quick_xml::{events::Event, name::ResolveResult};
-
-    let mut reader = quick_xml::NsReader::from_str(xml);
-    let (mut depth, mut roots) = (0usize, 0usize);
-    loop {
-        let event = reader.read_event()?;
-        let known = |namespace| !matches!(namespace, ResolveResult::Unknown(_));
-        match &event {
-            Event::Start(element) | Event::Empty(element) => {
-                let mut bound = known(reader.resolver().resolve_element(element.name()).0);
-                for attribute in element.attributes() {
-                    let attribute = attribute?;
-                    bound &= known(reader.resolver().resolve_attribute(attribute.key).0);
-                    let value = attribute.value;
-                    if value.contains('&') {
-                        quick_xml::escape::unescape(&value)?;
-                    }
-                }
-                anyhow::ensure!(bound, "undeclared namespace prefix");
-                roots += usize::from(depth == 0);
-                depth += usize::from(matches!(event, Event::Start(_)));
-            }
-            // The reader has already compared the names.
-            Event::End(_) => depth -= 1,
-            Event::GeneralRef(name) => {
-                quick_xml::escape::unescape(&format!("&{};", name.as_ref()))?;
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-    }
-    anyhow::ensure!(depth == 0 && roots == 1, "unexpected end of the document");
-    Ok(())
-}
-
 /// Detect list properties from paragraph numbering metadata
-fn detect_list_from_paragraph_numbering(para: &docx_rs::Paragraph) -> Option<ListInfo> {
-    if let Some(num_pr) = &para.property.numbering_property {
-        let level = num_pr.level.as_ref().map(|l| l.val as u8).unwrap_or(0);
-        let num_id = num_pr.id.as_ref().map(|id| id.id as i32);
+fn detect_list_from_paragraph_numbering(para: &wordml::Paragraph) -> Option<ListInfo> {
+    if let Some(num_pr) = &para.numbering {
+        let level = num_pr.level.map(|level| level as u8).unwrap_or(0);
+        let num_id = num_pr.id.map(|id| id as i32);
         return Some(ListInfo { level, num_id });
     }
     None

@@ -86,7 +86,6 @@ toss-sheet.opt-level = 3
 vello_common.opt-level = 3
 vello_cpu.opt-level = 3
 vsimd.opt-level = 3
-docx-rs.opt-level = 3
 zip.opt-level = 3
 zlib-rs.opt-level = 3
 zune-core.opt-level = 3

@@ -55,7 +55,7 @@ pub struct PackageLimits {
     pub max_entries: usize,
     /// Maximum uncompressed bytes for the main document XML (word/document.xml)
     pub max_document_xml_size: u64,
-    /// Maximum uncompressed bytes for metadata parts (styles, numbering, rels)
+    /// Maximum uncompressed bytes for metadata parts (numbering, rels)
     pub max_metadata_xml_size: u64,
     /// Maximum uncompressed bytes for a single image file
     pub max_single_image_size: u64,
@@ -96,7 +96,6 @@ pub struct DocxPackage {
     pub media_files: HashMap<String, Vec<u8>>,
     /// Validated media member names, including payloads consumed but not retained.
     pub media_names: HashSet<String>,
-    pub styles_xml: Option<Vec<u8>>,
     pub numbering_xml: Option<Vec<u8>>,
     pub has_doc_rels: bool,
 }
@@ -295,23 +294,6 @@ impl DocxPackage {
             document_rels = parse_document_rels(&doc_rels_bytes, &main_document_path)?;
         }
 
-        // Extract styles.xml if present
-        let mut styles_xml = None;
-        if let Some(&styles_idx) = seen_names.get("word/styles.xml") {
-            let bytes = {
-                let mut styles_file = archive
-                    .by_index(styles_idx)
-                    .map_err(|e| PackageError::ZipError(e.to_string()))?;
-                read_bounded(
-                    &mut styles_file,
-                    limits.max_metadata_xml_size,
-                    &mut total_decompressed,
-                    limits.max_total_uncompressed_size,
-                )?
-            };
-            styles_xml = Some(bytes);
-        }
-
         // Extract numbering.xml if present
         let mut numbering_xml = None;
         if let Some(&num_idx) = seen_names.get("word/numbering.xml") {
@@ -385,7 +367,6 @@ impl DocxPackage {
             document_rels,
             media_files,
             media_names,
-            styles_xml,
             numbering_xml,
             has_doc_rels,
         })

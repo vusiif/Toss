@@ -34,7 +34,7 @@ pub(crate) fn validate_docx_file(
 
 /// Merge display equations into the element list at their correct paragraph positions
 ///
-/// This function handles the fact that docx-rs doesn't parse paragraphs containing only equations.
+/// This function handles the fact that the reader skips paragraphs containing only equations.
 /// We need to track paragraph indices from the XML and insert equations at the right positions.
 pub(crate) fn merge_display_equations(
     elements: Vec<DocumentElement>,

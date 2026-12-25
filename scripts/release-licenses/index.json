@@ -71,18 +71,6 @@
     ],
     "source": "registry+https://github.com/rust-lang/crates.io-index"
   },
-  "docx-rs@0.4.22": {
-    "checksum": "7fdf00e8af6d0b3e92d4bbf9b76f773d8b84ea80f310324ad16cbdc2e653e02c",
-    "files": [
-      {
-        "kind": "license-text",
-        "name": "LICENSE",
-        "origin": "https://github.com/bokuweb/docx-rs/blob/f04cf8b47a925b2b6fff850dcb75069aae89dab4/LICENSE",
-        "sha256": "718ca36cb18f8ee3ddf9fdffc5f12fc17fad6328d40d8f13bee0a6daa7e1416e"
-      }
-    ],
-    "source": "registry+https://github.com/rust-lang/crates.io-index"
-  },
   "icy_sixel@0.5.1": {
     "checksum": "4bfb5a63225620b59df34a235d1fb56ff7b766909c3212a8ff927511a22b181d",
     "files": [

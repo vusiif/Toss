@@ -7,6 +7,8 @@ use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
+use super::super::wordml;
+
 /// Parse a Word numFmt string into a `NumberingFormat` variant.
 pub(crate) fn parse_numbering_format(fmt_str: &str) -> NumberingFormat {
     match fmt_str {
@@ -91,30 +93,21 @@ pub(crate) struct NumberingResolver {
 
 impl NumberingResolver {
     /// Build a resolver from a parsed docx numbering table.
-    pub(crate) fn build_from_docx(numberings: &docx_rs::Numberings) -> Self {
+    pub(crate) fn build_from_docx(numberings: &wordml::Numberings) -> Self {
         let mut abstract_levels = HashMap::new();
         let mut num_instances = HashMap::new();
 
         for abstract_num in &numberings.abstract_nums {
             for level in &abstract_num.levels {
-                let start: usize = serde_json::to_value(&level.start)
-                    .ok()
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(1) as usize;
                 abstract_levels.insert(
                     (abstract_num.id, level.level),
-                    (level.format.val.clone(), start),
+                    (level.format.clone(), level.start),
                 );
             }
         }
 
-        for numbering in &numberings.numberings {
-            let mut overrides = HashMap::new();
-            for lo in &numbering.level_overrides {
-                if let Some(start) = lo.override_start {
-                    overrides.insert(lo.level, start);
-                }
-            }
+        for numbering in &numberings.nums {
+            let overrides = numbering.start_overrides.iter().copied().collect();
             num_instances.insert(numbering.id, (numbering.abstract_num_id, overrides));
         }
 
@@ -256,13 +249,13 @@ impl HeadingNumberTracker {
 }
 
 /// Analyze document structure to determine if automatic numbering should be enabled
-pub(crate) fn analyze_heading_structure(document: &docx_rs::Document) -> bool {
+pub(crate) fn analyze_heading_structure(document: &wordml::Document) -> bool {
     let mut heading_count = 0;
     let mut has_explicit_numbering = false;
     let mut level_counts = [0u32; 6]; // Count headings at each level
 
     for child in &document.children {
-        if let docx_rs::DocumentChild::Paragraph(para) = child {
+        if let wordml::DocumentChild::Paragraph(para) = child {
             // Note: detect_heading_from_paragraph_style and extract_paragraph_text
             // will be in the heading/formatting modules, but we use them here
             // This creates a circular dependency that we'll resolve in later phases

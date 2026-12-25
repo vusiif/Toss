@@ -148,7 +148,7 @@ pub(crate) fn extract_inline_equation_positions_from_xml(
 }
 
 /// Extract equations from the already validated package XML.
-/// docx-rs does not expose OMML, so this pass reads the same bounded bytes.
+/// The reader does not keep OMML, so this pass reads the same bounded bytes.
 pub(crate) fn extract_equations_from_xml(document_xml: &str) -> Result<Vec<EquationInfo>> {
     use quick_xml::events::Event;
     use quick_xml::Reader;

@@ -1,34 +1,25 @@
 //! Text extraction and formatting utilities
 //!
 //! This module handles extraction of text and formatting information
-//! from docx-rs paragraph and run elements.
+//! from paragraph and run elements.
 
 use super::super::models::*;
+use super::super::wordml;
 
 /// Extract plain text from a paragraph, handling various child elements
-pub(crate) fn extract_paragraph_text(para: &docx_rs::Paragraph) -> String {
+pub(crate) fn extract_paragraph_text(para: &wordml::Paragraph) -> String {
     let mut text = String::new();
 
     for child in &para.children {
         match child {
-            docx_rs::ParagraphChild::Run(run) => {
+            wordml::ParagraphChild::Run(run) => {
                 text.push_str(&extract_run_text(run));
             }
-            docx_rs::ParagraphChild::Insert(insert) => {
+            wordml::ParagraphChild::Insert(insert) => {
                 // Handle insertions (track changes) - simplified approach
-                // Since InsertChild might be different from Run, we'll extract text differently
-                // This is a placeholder - in practice we'd need to handle the specific types
-                for child in &insert.children {
-                    if let docx_rs::InsertChild::Run(run) = child {
-                        text.push_str(&extract_run_text(run));
-                    }
+                for run in insert {
+                    text.push_str(&extract_run_text(run));
                 }
-            }
-            docx_rs::ParagraphChild::Delete(_) => {
-                // Skip deletions (track changes)
-            }
-            _ => {
-                // Handle other paragraph children if needed
             }
         }
     }
@@ -36,27 +27,23 @@ pub(crate) fn extract_paragraph_text(para: &docx_rs::Paragraph) -> String {
     text.trim().to_string()
 }
 
-/// Extract text from a run using docx-rs features
-pub(crate) fn extract_run_text(run: &docx_rs::Run) -> String {
+/// Extract text from a run
+pub(crate) fn extract_run_text(run: &wordml::Run) -> String {
     let mut text = String::new();
 
     for child in &run.children {
         match child {
-            docx_rs::RunChild::Text(text_elem) => {
-                text.push_str(&text_elem.text);
+            wordml::RunChild::Text(text_elem) => {
+                text.push_str(text_elem);
             }
-            docx_rs::RunChild::Tab(_) => {
+            wordml::RunChild::Tab => {
                 text.push('\t');
             }
-            docx_rs::RunChild::Break(_) => {
-                // Break types are private, so we'll just add a line break
+            wordml::RunChild::Break => {
                 text.push('\n');
             }
-            docx_rs::RunChild::Drawing(_) => {
+            wordml::RunChild::Drawing(_) => {
                 text.push_str("[Image]");
-            }
-            _ => {
-                // Handle other run children
             }
         }
     }
@@ -65,41 +52,23 @@ pub(crate) fn extract_run_text(run: &docx_rs::Run) -> String {
 }
 
 /// Extract formatting information from a run
-pub(crate) fn extract_run_formatting(run: &docx_rs::Run) -> TextFormatting {
+pub(crate) fn extract_run_formatting(run: &wordml::Run) -> TextFormatting {
     let mut formatting = TextFormatting::default();
 
     // Access run properties directly (they're not optional in current API)
-    let props = &run.run_property;
-    formatting.bold = props.bold.is_some();
-    formatting.italic = props.italic.is_some();
-    formatting.underline = props.underline.is_some();
-
-    formatting.strikethrough = props.strike.is_some() || props.dstrike.is_some();
-
-    // Extract color information
-    if let Some(color) = &props.color {
-        // Extract color value through debug formatting as a workaround for private field access
-        let color_debug = format!("{color:?}");
-        if let Some(start) = color_debug.find("val: \"") {
-            // Safe: searching for ASCII strings in debug output
-            let search_from = start + 6; // length of "val: \""
-            if let Some(end) = color_debug[search_from..].find("\"") {
-                let color_val = &color_debug[search_from..search_from + end];
-                formatting.color = Some(color_val.to_string());
-            }
-        }
-    }
-
-    // For now, skip font size extraction due to API complexity
-    // TODO: Add font size extraction when we understand the API better
-
+    let props = &run.property;
+    formatting.bold = props.bold;
+    formatting.italic = props.italic;
+    formatting.underline = props.underline;
+    formatting.strikethrough = props.strike;
+    formatting.color = props.color.clone();
     formatting
 }
 
-/// Extract numbering information from docx-rs numbering properties
-pub(crate) fn extract_numbering_info(num_pr: &docx_rs::NumberingProperty) -> Option<NumberingInfo> {
-    let num_id = num_pr.id.as_ref()?.id as i32;
-    let level = num_pr.level.as_ref().map(|l| l.val as u8).unwrap_or(0);
+/// Extract numbering information from numbering properties
+pub(crate) fn extract_numbering_info(num_pr: &wordml::NumberingProperty) -> Option<NumberingInfo> {
+    let num_id = num_pr.id? as i32;
+    let level = num_pr.level.map(|level| level as u8).unwrap_or(0);
     Some((num_id, level))
 }
 

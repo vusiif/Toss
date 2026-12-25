@@ -8,7 +8,7 @@ Toss 在终端阅读 DOCX 和 Word 97–2003 DOC。阅读器按窗口宽度对�
 
 ## 2. 来源与历史决策
 
-Toss 将 Brandon Greenwell 的 **doxx 0.1.4**（MIT）适配为内部库，复用文档模型和终端界面。DOCX 的 XML 解析使用 **docx-rs 0.4.22**，二进制 DOC 使用 **rwml 0.1.5**。原包哈希、许可证和改动见 [doxx 来源记录](third_party/doxx/ORIGIN.md)及[第三方声明](THIRD_PARTY_NOTICES.md)。
+Toss 将 Brandon Greenwell 的 **doxx 0.1.4**（MIT）适配为内部库，复用文档模型和终端界面。DOCX 的 XML 由[自有读取器](third_party/doxx/src/document/wordml.rs)解析，它改自 **docx-rs 0.4.22**（MIT），二进制 DOC 使用 **rwml 0.1.5**。原包哈希、许可证和改动见 [doxx 来源记录](third_party/doxx/ORIGIN.md)及[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 - **2026-10-17，原型评估。** 以 v0.1.1 为对照。原版 doxx 的六次 Windows PTY 会话证明了基本阅读和单图显示可行，也暴露了搜索输入被全局快捷键截获、嵌套表格丢字、Tab 与显式换行被拼接等问题。这些场景保留在第 5 节的回归矩阵中。
 - **2026-10-27，确定 v0.1.2 本地阅读基线。** 阅读范围从 DOCX 扩展到旧 DOC，两种格式共用终端界面。早期公开语料记录中，150 份 DOCX 可读取，其中 8 份的 55 次矢量图引用（49 次 EMF、6 次 WMF）只能显示占位。该结果只反映当时的样本。
@@ -23,7 +23,7 @@ Toss 将 Brandon Greenwell 的 **doxx 0.1.4**（MIT）适配为内部库，复�
 
 | 入口 | 数据流 |
 |---|---|
-| DOCX | [包读取器](third_party/doxx/src/document/package.rs)通过 `zip` 读取部件，再由 docx-rs 解析 XML 并转换为 doxx 模型。此路径独立于 Toss 的归档解压命令。 |
+| DOCX | [包读取器](third_party/doxx/src/document/package.rs)通过 `zip` 读取部件，再由自有读取器解析 XML 并转换为 doxx 模型。此路径独立于 Toss 的归档解压命令。 |
 | DOC | [CFB 检查](src/backend/word_cfb.rs)先约束复合文件，再由 [旧 DOC 适配器](src/handlers/word_legacy.rs)将 rwml 模型转换为同一套文档元素。 |
 | 交互与重定向 | [Word 处理器](src/handlers/word.rs)按照标准输出是否连接终端选择加载方式，向 [doxx 界面](third_party/doxx/src/ui.rs)提供原图和可用的 PDF 预览回调。 |
 | F5 | [转换子进程](src/backend/word_pdf.rs)从原文生成 PDF 字节，父进程调用平台 PDF 查看器。 |
@@ -47,7 +47,7 @@ Toss 将 Brandon Greenwell 的 **doxx 0.1.4**（MIT）适配为内部库，复�
 这些限制分别约束输入、模型和缓存。解析器临时分配、图片缩放和协议编码等仍会占用额外内存。合法文档也可能超限。
 
 - **DOCX 包。** 先检查条目名称和重复项，再读取所需部件。ZIP 条目拒绝父目录段，内部关系则相对源部件解析，允许包内的 `../customXml/…`，禁止越出包根。所有媒体均流式读取并校验 CRC、数量和字节数。交互阅读只保留主文档内部关系引用的媒体。独立临时会话使用唯一文件名，关系 ID 不参与文件路径拼接。
-- **DOCX XML。** 公式处理复用已校验的正文 XML，无公式时跳过扫描。docx-rs 0.4.22 跳过元素时不理会错误和文件结尾，遇到截断或损坏的 XML 会死循环，所以[加载器](third_party/doxx/src/document/loader.rs)先检查标签配对、前缀和实体，再交给它解析。UTF-16 部件先转成 UTF-8。升级解析器时需复核。
+- **DOCX XML。** 公式处理复用已校验的正文 XML，无公式时跳过扫描。读取器边读边检查标签配对、前缀和实体，出错即停，嵌套超过 256 层也报错。UTF-16 部件先转成 UTF-8。
 - **旧 DOC。** 支持 Unicode 与压缩文本，拒绝加密文件和 Word 6/95。已恢复的文本框、页眉页脚、脚注、尾注和批注按模型顺序加区域标签。表格单元格内保留图片标记，可选图片排在对应表格后。
 - **图片。** 按屏解码可恢复的 PNG/JPEG，EMF/WMF 等不支持的格式显示占位。淘汰旧预览会释放预算，临时容量不足时换页可重试。原图列表按图片头部限制筛选，独立于当前缓存。选中图片还需通过完整解码检查，再交给[平台查看器](src/platform/image.rs)。Windows 使用原生窗口，Linux 可使用图形窗口或终端后备。关闭原图后继续阅读，临时图片随文档会话释放。
 

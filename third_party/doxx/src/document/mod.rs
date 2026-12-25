@@ -12,6 +12,7 @@ pub mod models;
 pub mod package;
 pub(crate) mod parsing;
 pub mod query;
+mod wordml;
 
 // Re-export all models and query functions
 pub use models::*;

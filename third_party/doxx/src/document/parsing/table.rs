@@ -5,63 +5,57 @@
 //! inference for proper alignment.
 
 use super::super::models::*;
+use super::super::wordml::{self, CellContent};
 use super::formatting::extract_run_formatting;
 
 fn extract_paragraph_cell_text(
-    para: &docx_rs::Paragraph,
+    para: &wordml::Paragraph,
     cell_formatting: &mut TextFormatting,
 ) -> String {
     let mut text = String::new();
     for para_child in &para.children {
         match para_child {
-            docx_rs::ParagraphChild::Run(run) => {
+            wordml::ParagraphChild::Run(run) => {
                 if !cell_formatting.bold && !cell_formatting.italic {
                     *cell_formatting = extract_run_formatting(run);
                 }
                 for run_child in &run.children {
                     match run_child {
-                        docx_rs::RunChild::Text(text_elem) => {
-                            text.push_str(&text_elem.text);
+                        wordml::RunChild::Text(text_elem) => {
+                            text.push_str(text_elem);
                         }
-                        docx_rs::RunChild::Tab(_) => {
+                        wordml::RunChild::Tab => {
                             text.push('\t');
                         }
-                        docx_rs::RunChild::Break(_) => {
+                        wordml::RunChild::Break => {
                             text.push('\n');
                         }
                         _ => {}
                     }
                 }
             }
-            docx_rs::ParagraphChild::Insert(ins) => {
-                for ins_child in &ins.children {
-                    if let docx_rs::InsertChild::Run(run) = ins_child {
-                        for run_child in &run.children {
-                            if let docx_rs::RunChild::Text(text_elem) = run_child {
-                                text.push_str(&text_elem.text);
-                            }
-                        }
+            wordml::ParagraphChild::Insert(ins) => {
+                for run_child in ins.iter().flat_map(|run| &run.children) {
+                    if let wordml::RunChild::Text(text_elem) = run_child {
+                        text.push_str(text_elem);
                     }
                 }
             }
-            _ => {}
         }
     }
     text
 }
 
-fn extract_nested_table_text(table: &docx_rs::Table) -> String {
+fn extract_nested_table_text(table: &wordml::Table) -> String {
     let mut lines = Vec::new();
-    for table_child in &table.rows {
-        let docx_rs::TableChild::TableRow(row) = table_child;
+    for row in &table.rows {
         let mut row_cells = Vec::new();
-        for row_child in &row.cells {
-            let docx_rs::TableRowChild::TableCell(cell) = row_child;
+        for cell in row {
             let mut dummy_fmt = TextFormatting::default();
             let mut cell_str = String::new();
-            for content in &cell.children {
+            for content in cell {
                 match content {
-                    docx_rs::TableCellContent::Paragraph(para) => {
+                    CellContent::Paragraph(para) => {
                         let p = extract_paragraph_cell_text(para, &mut dummy_fmt);
                         if !p.is_empty() {
                             if !cell_str.is_empty() {
@@ -70,7 +64,7 @@ fn extract_nested_table_text(table: &docx_rs::Table) -> String {
                             cell_str.push_str(&p);
                         }
                     }
-                    docx_rs::TableCellContent::Table(inner) => {
+                    CellContent::Table(inner) => {
                         let t = extract_nested_table_text(inner);
                         if !t.is_empty() {
                             if !cell_str.is_empty() {
@@ -91,8 +85,8 @@ fn extract_nested_table_text(table: &docx_rs::Table) -> String {
     lines.join("\n")
 }
 
-/// Extract table data from a docx-rs Table
-pub(crate) fn extract_table_data(table: &docx_rs::Table) -> Option<DocumentElement> {
+/// Extract table data from a table
+pub(crate) fn extract_table_data(table: &wordml::Table) -> Option<DocumentElement> {
     let mut header_cells = Vec::new();
     let mut data_rows = Vec::new();
 
@@ -101,19 +95,17 @@ pub(crate) fn extract_table_data(table: &docx_rs::Table) -> Option<DocumentEleme
     let mut raw_rows = Vec::new();
 
     // First pass: extract raw text content
-    for table_child in &table.rows {
-        let docx_rs::TableChild::TableRow(row) = table_child;
+    for row in &table.rows {
         let mut row_cells = Vec::new();
 
-        for row_child in &row.cells {
-            let docx_rs::TableRowChild::TableCell(cell) = row_child;
+        for cell in row {
             let mut cell_text = String::new();
             let mut cell_formatting = TextFormatting::default();
 
             // Extract text and formatting from all content in the cell
-            for content in &cell.children {
+            for content in cell {
                 match content {
-                    docx_rs::TableCellContent::Paragraph(para) => {
+                    CellContent::Paragraph(para) => {
                         let p = extract_paragraph_cell_text(para, &mut cell_formatting);
                         if !p.is_empty() {
                             if !cell_text.is_empty() {
@@ -122,7 +114,7 @@ pub(crate) fn extract_table_data(table: &docx_rs::Table) -> Option<DocumentEleme
                             cell_text.push_str(&p);
                         }
                     }
-                    docx_rs::TableCellContent::Table(nested_table) => {
+                    CellContent::Table(nested_table) => {
                         let nested_text = extract_nested_table_text(nested_table);
                         if !nested_text.is_empty() {
                             if !cell_text.is_empty() {
@@ -131,10 +123,10 @@ pub(crate) fn extract_table_data(table: &docx_rs::Table) -> Option<DocumentEleme
                             cell_text.push_str(&nested_text);
                         }
                     }
-                    docx_rs::TableCellContent::StructuredDataTag(sdt) => {
-                        for sdt_child in &sdt.children {
+                    CellContent::StructuredDataTag(sdt) => {
+                        for sdt_child in sdt {
                             match sdt_child {
-                                docx_rs::StructuredDataTagChild::Paragraph(p) => {
+                                CellContent::Paragraph(p) => {
                                     let text = extract_paragraph_cell_text(p, &mut cell_formatting);
                                     if !text.is_empty() {
                                         if !cell_text.is_empty() {
@@ -143,7 +135,7 @@ pub(crate) fn extract_table_data(table: &docx_rs::Table) -> Option<DocumentEleme
                                         cell_text.push_str(&text);
                                     }
                                 }
-                                docx_rs::StructuredDataTagChild::Table(t) => {
+                                CellContent::Table(t) => {
                                     let nested_text = extract_nested_table_text(t);
                                     if !nested_text.is_empty() {
                                         if !cell_text.is_empty() {
@@ -155,9 +147,6 @@ pub(crate) fn extract_table_data(table: &docx_rs::Table) -> Option<DocumentEleme
                                 _ => {}
                             }
                         }
-                    }
-                    _ => {
-                        // Handle other content if needed
                     }
                 }
             }

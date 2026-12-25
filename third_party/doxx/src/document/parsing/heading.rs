@@ -6,6 +6,7 @@
 
 use super::super::cleanup::is_likely_sentence;
 use super::super::models::*;
+use super::super::wordml;
 use super::formatting::{
     extract_numbering_info, extract_paragraph_text, reconstruct_heading_number,
 };
@@ -13,12 +14,12 @@ use super::list::is_likely_list_item;
 use super::numbering::{extract_heading_number_from_text, HeadingInfo};
 
 /// Detect heading level from Word paragraph style
-pub(crate) fn detect_heading_from_paragraph_style(para: &docx_rs::Paragraph) -> Option<u8> {
+pub(crate) fn detect_heading_from_paragraph_style(para: &wordml::Paragraph) -> Option<u8> {
     // Try to access paragraph properties and style
-    if let Some(style) = &para.property.style {
+    if let Some(style) = &para.style {
         // Check for heading styles (Heading1, Heading2, etc.)
-        if style.val.starts_with("Heading") || style.val.starts_with("heading") {
-            if let Some(level_char) = style.val.chars().last() {
+        if style.starts_with("Heading") || style.starts_with("heading") {
+            if let Some(level_char) = style.chars().last() {
                 if let Some(level) = level_char.to_digit(10) {
                     return Some(level.min(6) as u8);
                 }
@@ -32,11 +33,11 @@ pub(crate) fn detect_heading_from_paragraph_style(para: &docx_rs::Paragraph) -> 
 }
 
 /// Detect heading with automatic or manual numbering
-pub(crate) fn detect_heading_with_numbering(para: &docx_rs::Paragraph) -> Option<HeadingInfo> {
+pub(crate) fn detect_heading_with_numbering(para: &wordml::Paragraph) -> Option<HeadingInfo> {
     // First check if this is a heading style
     let heading_level = detect_heading_from_paragraph_style(para)?;
 
-    // Extract text using docx-rs proper text extraction
+    // Extract text
     let text = extract_paragraph_text(para);
 
     // Priority order for numbering detection:
@@ -54,7 +55,7 @@ pub(crate) fn detect_heading_with_numbering(para: &docx_rs::Paragraph) -> Option
     }
 
     // Second, check for Word's automatic numbering
-    if let Some(num_pr) = &para.property.numbering_property {
+    if let Some(num_pr) = &para.numbering {
         // This is automatic Word numbering - try to reconstruct
         if let Some((num_id, level)) = extract_numbering_info(num_pr) {
             let number = reconstruct_heading_number(num_id, level, heading_level);
