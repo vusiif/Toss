@@ -13,12 +13,84 @@ categories = ["command-line-utilities"]
 # Measured full-feature release: smaller than ThinLTO with comparable runtime.
 # Full LTO increases build/link time; debug builds retain their normal profile.
 [profile.release]
-opt-level = 3
+# Small by default. The packages below stay fast.
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
 # Keep the builder's home directory out of panic locations.
 trim-paths = "object"
+
+# Toss itself, whose level also reaches the C code that build.rs compiles, and
+# the packages that decode, compress, hash, parse or draw large inputs. The
+# Word-to-PDF converter is left out: about 1.8 MB smaller, about 9% more CPU time.
+[profile.release.package]
+adler2.opt-level = 3
+aes.opt-level = 3
+atoi_simd.opt-level = 3
+base64-simd.opt-level = 3
+block-buffer.opt-level = 3
+brotli-decompressor.opt-level = 3
+bytemuck.opt-level = 3
+calamine.opt-level = 3
+cbc.opt-level = 3
+cipher.opt-level = 3
+cmov.opt-level = 3
+color.opt-level = 3
+cpufeatures.opt-level = 3
+crc32fast.opt-level = 3
+csv.opt-level = 3
+csv-core.opt-level = 3
+ctutils.opt-level = 3
+digest.opt-level = 3
+encoding_rs.opt-level = 3
+fast-float2.opt-level = 3
+fdeflate.opt-level = 3
+fearless_simd.opt-level = 3
+flate2.opt-level = 3
+foldhash.opt-level = 3
+glifo.opt-level = 3
+hashbrown.opt-level = 3
+hayro.opt-level = 3
+hayro-ccitt.opt-level = 3
+hayro-cmap.opt-level = 3
+hayro-font.opt-level = 3
+hayro-interpret.opt-level = 3
+hayro-jbig2.opt-level = 3
+hayro-jpeg2000.opt-level = 3
+hayro-postscript.opt-level = 3
+hayro-syntax.opt-level = 3
+hmac.opt-level = 3
+hybrid-array.opt-level = 3
+image.opt-level = 3
+image-webp.opt-level = 3
+kurbo.opt-level = 3
+lzma-rust2.opt-level = 3
+memchr.opt-level = 3
+miniz_oxide.opt-level = 3
+moxcms.opt-level = 3
+pbkdf2.opt-level = 3
+peniko.opt-level = 3
+pic-scale.opt-level = 3
+png.opt-level = 3
+ppmd-rust.opt-level = 3
+pxfm.opt-level = 3
+quick-xml.opt-level = 3
+sevenz-rust2.opt-level = 3
+sha1.opt-level = 3
+sha2.opt-level = 3
+simd-adler32.opt-level = 3
+simdutf8.opt-level = 3
+toss.opt-level = 3
+toss-sheet.opt-level = 3
+vello_common.opt-level = 3
+vello_cpu.opt-level = 3
+vsimd.opt-level = 3
+xml-rs.opt-level = 3
+zip.opt-level = 3
+zlib-rs.opt-level = 3
+zune-core.opt-level = 3
+zune-jpeg.opt-level = 3
 
 [features]
 default = []
