@@ -24,12 +24,13 @@ use zip::result::ZipError;
 use crate::attrs::{decode_attr, RawAttributes};
 use crate::datatype::DataRef;
 use crate::formats::{builtin_format_by_code, detect_custom_number_format, CellFormat};
+use crate::utils::{
+    check_token_len, push_cell_ref, quote_external_sheet_name, quote_sheet_name, read_f64,
+    read_i32, read_u16, read_u32, read_usize, zip_entry_by_name, TokenLenError, ZipPathCache,
+    COLUMN_MASK, COL_RELATIVE, ROW_RELATIVE,
+};
 #[cfg(feature = "picture")]
 use crate::utils::{picture_extension, zip_entry_by_index};
-use crate::utils::{
-    push_cell_ref, quote_sheet_name, read_f64, read_i32, read_u16, read_u32, read_usize,
-    zip_entry_by_name, ZipPathCache, COLUMN_MASK, COL_RELATIVE, ROW_RELATIVE,
-};
 use crate::vba::VbaProject;
 use crate::xlsx::{read_app_properties, read_core_properties, read_custom_properties};
 use crate::{
@@ -163,6 +164,16 @@ impl From<crate::CellLimitExceeded> for XlsbError {
     }
 }
 
+impl From<TokenLenError> for XlsbError {
+    fn from(e: TokenLenError) -> Self {
+        XlsbError::Len {
+            typ: e.typ,
+            expected: e.expected,
+            found: e.found,
+        }
+    }
+}
+
 impl std::fmt::Display for XlsbError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -186,7 +197,7 @@ impl std::fmt::Display for XlsbError {
             XlsbError::Etpg(t) => write!(f, "Unsupported etpg {t:X}"),
             XlsbError::IfTab(t) => write!(f, "Unsupported iftab {t:X}"),
             XlsbError::BErr(t) => write!(f, "Unsupported BErr {t:X}"),
-            XlsbError::Ptg(t) => write!(f, "Unsupported Ptf {t:X}"),
+            XlsbError::Ptg(t) => write!(f, "Unsupported Ptg {t:X}"),
             XlsbError::CellError(t) => write!(f, "Unsupported Cell Error code {t:X}"),
             XlsbError::Len {
                 typ,
@@ -365,8 +376,45 @@ impl<RS: Read + Seek> Xlsb<RS> {
         Ok(())
     }
 
+    /// Read the sheet names of the other workbooks that formulas refer to, by
+    /// relationship id, from the BrtSupTabs record of each external link.
+    fn read_external_sheet_names(
+        &mut self,
+        relationships: &HashMap<String, String>,
+    ) -> HashMap<String, Vec<String>> {
+        let mut external_sheet_names = HashMap::new();
+        let mut buf = Vec::with_capacity(64);
+        for (id, target) in relationships {
+            if !target.starts_with("externalLinks/") {
+                continue;
+            }
+            let path = format!("xl/{target}");
+            let Ok(mut iter) = RecordIter::from_zip(&mut self.zip, &path, &self.zip_path_cache)
+            else {
+                continue;
+            };
+            let Ok(len) = iter.next_skip_blocks(0x0167, &[], &mut buf) else {
+                continue;
+            };
+            let count = buf.get(..4).map_or(0, read_u32);
+            let mut names = Vec::new();
+            let mut pos = 4;
+            for _ in 0..count {
+                let mut str_len = 0;
+                match buf.get(pos..len).map(|b| wide_str(b, &mut str_len)) {
+                    Some(Ok(name)) => names.push(name.into_owned()),
+                    _ => break,
+                }
+                pos += str_len;
+            }
+            external_sheet_names.insert(id.clone(), names);
+        }
+        external_sheet_names
+    }
+
     /// MS-XLSB 2.1.7.61
     fn read_workbook(&mut self, relationships: &HashMap<String, String>) -> Result<(), XlsbError> {
+        let mut external_sheet_names = self.read_external_sheet_names(relationships);
         let mut iter =
             RecordIter::from_zip(&mut self.zip, "xl/workbook.bin", &self.zip_path_cache)?;
         let mut buf = Vec::with_capacity(1024);
@@ -388,7 +436,7 @@ impl<RS: Read + Seek> Xlsb<RS> {
                         check_record_len("BrtBundleSh record length", len, 12 + rel_len)?;
                         let relid = &buf[12..12 + rel_len];
                         // converts utf16le to utf8 for HashMap search
-                        let relid = UTF_16LE.decode(relid).0;
+                        let relid = UTF_16LE.decode_without_bom_handling(relid).0;
                         let Some(target) = relationships.get(&*relid) else {
                             return Err(XlsbError::Unrecognized {
                                 typ: "sheet relationship id",
@@ -447,9 +495,36 @@ impl<RS: Read + Seek> Xlsb<RS> {
 
         // BrtName
         let mut defined_names = Vec::new();
+        // The supporting workbooks of the external sheets: the number and sheet
+        // names of another workbook or an add-in, or `None` for this workbook.
+        let mut supporting_books: Vec<Option<(usize, Vec<String>)>> = Vec::new();
+        let mut external_books = 0;
         loop {
             let typ = iter.read_type()?;
             match typ {
+                0x0163 => {
+                    // BrtSupBookSrc: another workbook, numbered from 1 as in
+                    // `[1]Sheet1!A1`.
+                    let len = iter.fill_buffer(&mut buf)?;
+                    let names = wide_str(&buf[..len], &mut 0)
+                        .ok()
+                        .and_then(|id| external_sheet_names.remove(&*id))
+                        .unwrap_or_default();
+                    external_books += 1;
+                    supporting_books.push(Some((external_books, names)));
+                }
+                0x0165 | 0x0166 => {
+                    // BrtSupSelf and BrtSupSame: this workbook.
+                    let _ = iter.fill_buffer(&mut buf)?;
+                    supporting_books.push(None);
+                }
+                0x029B => {
+                    // BrtSupAddin: an add-in, which has no sheets and no
+                    // number like `[1]`, but still takes a supporting book
+                    // index.
+                    let _ = iter.fill_buffer(&mut buf)?;
+                    supporting_books.push(Some((0, Vec::new())));
+                }
                 0x016A => {
                     // BrtExternSheet
                     let _len = iter.fill_buffer(&mut buf)?;
@@ -458,18 +533,26 @@ impl<RS: Read + Seek> Xlsb<RS> {
                         self.extern_sheets.reserve(cxti);
                     }
                     let sheets = &self.sheets;
+                    let supporting_books = &supporting_books;
                     let extern_sheets = buf[4..]
                         .chunks(12)
                         .map(|xti| {
-                            match read_i32(&xti[4..8]) {
-                                -2 => "#ThisWorkbook".into(),
-                                -1 => "#InvalidWorkSheet".into(),
-                                p if p >= 0 && (p as usize) < sheets.len() => {
-                                    quote_sheet_name(&sheets[p as usize].0)
+                            let book = supporting_books.get(read_u32(&xti[..4]) as usize);
+                            match (read_i32(&xti[4..8]), book) {
+                                (-2, _) => "#ThisWorkbook".to_string(),
+                                (-1, _) => "#InvalidWorkSheet".to_string(),
+                                (p, Some(Some((n, names)))) => usize::try_from(p)
+                                    .ok()
+                                    .and_then(|p| names.get(p))
+                                    .map_or_else(
+                                        || "#Unknown".to_string(),
+                                        |name| quote_external_sheet_name(*n, name),
+                                    ),
+                                (p, _) if p >= 0 && (p as usize) < sheets.len() => {
+                                    quote_sheet_name(&sheets[p as usize].0).into_owned()
                                 }
-                                _ => "#Unknown".into(),
+                                _ => "#Unknown".to_string(),
                             }
-                            .into_owned()
                         })
                         .take(cxti)
                         .collect();
@@ -1024,7 +1107,7 @@ fn wide_str<'a>(buf: &'a [u8], str_len: &mut usize) -> Result<Cow<'a, str>, Xlsb
     }
     *str_len = 4 + len * 2;
     let s = &buf[4..*str_len];
-    Ok(UTF_16LE.decode(s).0)
+    Ok(UTF_16LE.decode_without_bom_handling(s).0)
 }
 
 /// A zero-based row and a column field in the form `push_cell_ref()` takes.
@@ -1084,6 +1167,17 @@ fn read_area_n(rgce: &[u8], anchor: (u32, u32)) -> Result<(CellRef, CellRef), Xl
     Ok((read_ref_n(&first, anchor)?, read_ref_n(&second, anchor)?))
 }
 
+/// The sheet name that the `ixti` of a 3D reference token points at.
+fn extern_sheet(sheets: &[String], ixti: u16) -> Result<&str, XlsbError> {
+    sheets
+        .get(ixti as usize)
+        .map(String::as_str)
+        .ok_or_else(|| XlsbError::Unrecognized {
+            typ: "extern sheet index",
+            val: ixti.to_string(),
+        })
+}
+
 /// The row a `PtgExp` token points at, if `rgce` is a shared formula cell.
 ///
 /// A shared formula cell carries a single `PtgExp` token naming the first row
@@ -1122,18 +1216,20 @@ fn parse_formula(
         match ptg {
             0x3a | 0x5a | 0x7a => {
                 // PtgRef3d
+                check_token_len("PtgRef3d", rgce, 8)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
-                formula.push_str(&sheets[ixti as usize]);
+                formula.push_str(extern_sheet(sheets, ixti)?);
                 formula.push('!');
                 push_cell_ref(read_u32(&rgce[2..6]), read_u16(&rgce[6..8]), &mut formula);
                 rgce = &rgce[8..];
             }
             0x3b | 0x5b | 0x7b => {
                 // PtgArea3d
+                check_token_len("PtgArea3d", rgce, 14)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
-                formula.push_str(&sheets[ixti as usize]);
+                formula.push_str(extern_sheet(sheets, ixti)?);
                 formula.push('!');
                 push_cell_ref(read_u32(&rgce[2..6]), read_u16(&rgce[10..12]), &mut formula);
                 formula.push(':');
@@ -1145,19 +1241,21 @@ fn parse_formula(
                 rgce = &rgce[14..];
             }
             0x3c | 0x5c | 0x7c => {
-                // PtfRefErr3d
+                // PtgRefErr3d
+                check_token_len("PtgRefErr3d", rgce, 8)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
-                formula.push_str(&sheets[ixti as usize]);
+                formula.push_str(extern_sheet(sheets, ixti)?);
                 formula.push('!');
                 formula.push_str("#REF!");
                 rgce = &rgce[8..];
             }
             0x3d | 0x5d | 0x7d => {
                 // PtgAreaErr3d
+                check_token_len("PtgAreaErr3d", rgce, 14)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
-                formula.push_str(&sheets[ixti as usize]);
+                formula.push_str(extern_sheet(sheets, ixti)?);
                 formula.push('!');
                 formula.push_str("#REF!");
                 rgce = &rgce[14..];
@@ -1168,13 +1266,7 @@ fn parse_formula(
                 debug!("ignoring PtgExp that isn't a cell's only token");
                 stack.push(formula.len());
                 // The operand is the first row of the shared formula's range.
-                if rgce.len() < 4 {
-                    return Err(XlsbError::Len {
-                        typ: "PtgExp",
-                        expected: 4,
-                        found: rgce.len(),
-                    });
-                }
+                check_token_len("PtgExp", rgce, 4)?;
                 rgce = &rgce[4..];
             }
             0x03..=0x11 => {
@@ -1225,28 +1317,49 @@ fn parse_formula(
             0x17 => {
                 stack.push(formula.len());
                 formula.push('\"');
+                check_token_len("PtgStr", rgce, 2)?;
                 let cch = read_u16(&rgce[0..2]) as usize;
-                formula.push_str(&UTF_16LE.decode(&rgce[2..2 + 2 * cch]).0);
+                check_token_len("PtgStr", rgce, 2 + 2 * cch)?;
+                formula.push_str(
+                    &UTF_16LE
+                        .decode_without_bom_handling(&rgce[2..2 + 2 * cch])
+                        .0,
+                );
                 formula.push('\"');
                 rgce = &rgce[2 + 2 * cch..];
             }
             0x18 => {
                 stack.push(formula.len());
+                check_token_len("PtgExtraLong", rgce, 1)?;
                 let eptg = rgce[0];
                 rgce = &rgce[1..];
                 match eptg {
-                    0x19 => rgce = &rgce[12..],
-                    0x1D => rgce = &rgce[4..],
+                    0x19 => {
+                        check_token_len("PtgList", rgce, 12)?;
+                        rgce = &rgce[12..];
+                    }
+                    0x1D => {
+                        check_token_len("PtgSxName", rgce, 4)?;
+                        rgce = &rgce[4..];
+                    }
                     e => return Err(XlsbError::Etpg(e)),
                 }
             }
             0x19 => {
+                check_token_len("PtgAttr", rgce, 1)?;
                 let eptg = rgce[0];
                 rgce = &rgce[1..];
                 match eptg {
-                    0x01 | 0x02 | 0x08 | 0x20 | 0x21 | 0x40 | 0x41 | 0x80 => rgce = &rgce[2..],
-                    0x04 => rgce = &rgce[10..],
+                    0x01 | 0x02 | 0x08 | 0x20 | 0x21 | 0x40 | 0x41 | 0x80 => {
+                        check_token_len("PtgAttr", rgce, 2)?;
+                        rgce = &rgce[2..];
+                    }
+                    0x04 => {
+                        check_token_len("PtgAttrChoose", rgce, 10)?;
+                        rgce = &rgce[10..];
+                    }
                     0x10 => {
+                        check_token_len("PtgAttrSum", rgce, 2)?;
                         rgce = &rgce[2..];
                         let e = stack.last().ok_or(XlsbError::StackLen)?;
                         let e = formula.split_off(*e);
@@ -1259,6 +1372,7 @@ fn parse_formula(
             }
             0x1C => {
                 stack.push(formula.len());
+                check_token_len("PtgErr", rgce, 1)?;
                 let err = rgce[0];
                 rgce = &rgce[1..];
                 match err {
@@ -1275,35 +1389,44 @@ fn parse_formula(
             }
             0x1D => {
                 stack.push(formula.len());
+                check_token_len("PtgBool", rgce, 1)?;
                 formula.push_str(if rgce[0] == 0 { "FALSE" } else { "TRUE" });
                 rgce = &rgce[1..];
             }
             0x1E => {
                 stack.push(formula.len());
+                check_token_len("PtgInt", rgce, 2)?;
                 formula.push_str(&format!("{}", read_u16(rgce)));
                 rgce = &rgce[2..];
             }
             0x1F => {
                 stack.push(formula.len());
+                check_token_len("PtgNum", rgce, 8)?;
                 formula.push_str(&format!("{}", read_f64(rgce)));
                 rgce = &rgce[8..];
             }
             0x20 | 0x40 | 0x60 => {
                 // PtgArray: ignore
                 stack.push(formula.len());
+                check_token_len("PtgArray", rgce, 14)?;
                 rgce = &rgce[14..];
             }
             0x21 | 0x22 | 0x41 | 0x42 | 0x61 | 0x62 => {
                 let (iftab, argc) = match ptg {
                     0x22 | 0x42 | 0x62 => {
+                        check_token_len("PtgFuncVar", rgce, 3)?;
                         let iftab = read_u16(&rgce[1..]) as usize;
+                        if iftab >= crate::utils::FTAB_LEN {
+                            return Err(XlsbError::IfTab(iftab));
+                        }
                         let argc = rgce[0] as usize;
                         rgce = &rgce[3..];
                         (iftab, argc)
                     }
                     _ => {
+                        check_token_len("PtgFunc", rgce, 2)?;
                         let iftab = read_u16(rgce) as usize;
-                        if iftab > crate::utils::FTAB_LEN {
+                        if iftab >= crate::utils::FTAB_LEN {
                             return Err(XlsbError::IfTab(iftab));
                         }
                         rgce = &rgce[2..];
@@ -1339,20 +1462,24 @@ fn parse_formula(
                 }
             }
             0x23 | 0x43 | 0x63 => {
-                let iname = read_u32(rgce) as usize - 1; // one-based
+                check_token_len("PtgName", rgce, 4)?;
+                // one-based
+                let iname = (read_u32(rgce) as usize).checked_sub(1);
                 stack.push(formula.len());
-                if let Some(name) = names.get(iname) {
+                if let Some(name) = iname.and_then(|i| names.get(i)) {
                     formula.push_str(&name.0);
                 }
                 rgce = &rgce[4..];
             }
             0x24 | 0x44 | 0x64 => {
                 stack.push(formula.len());
+                check_token_len("PtgRef", rgce, 6)?;
                 push_cell_ref(read_u32(&rgce[0..4]), read_u16(&rgce[4..6]), &mut formula);
                 rgce = &rgce[6..];
             }
             0x25 | 0x45 | 0x65 => {
                 stack.push(formula.len());
+                check_token_len("PtgArea", rgce, 12)?;
                 push_cell_ref(read_u32(&rgce[0..4]), read_u16(&rgce[8..10]), &mut formula);
                 formula.push(':');
                 push_cell_ref(read_u32(&rgce[4..8]), read_u16(&rgce[10..12]), &mut formula);
@@ -1377,11 +1504,13 @@ fn parse_formula(
             }
             0x2A | 0x4A | 0x6A => {
                 stack.push(formula.len());
+                check_token_len("PtgRefErr", rgce, 6)?;
                 formula.push_str("#REF!");
                 rgce = &rgce[6..];
             }
             0x2B | 0x4B | 0x6B => {
                 stack.push(formula.len());
+                check_token_len("PtgAreaErr", rgce, 12)?;
                 formula.push_str("#REF!");
                 rgce = &rgce[12..];
             }
@@ -1390,10 +1519,13 @@ fn parse_formula(
                 // by a subexpression of cce bytes. All but PtgMemFunc have 4
                 // bytes before cce.
                 if !matches!(ptg, 0x29 | 0x49 | 0x69) {
+                    check_token_len("PtgMem", rgce, 4)?;
                     rgce = &rgce[4..];
                 }
+                check_token_len("PtgMem", rgce, 2)?;
                 let cce = read_u16(rgce) as usize;
                 rgce = &rgce[2..];
+                check_token_len("PtgMem subexpression", rgce, cce)?;
                 let f = parse_formula(&rgce[..cce], sheets, names, anchor)?;
                 stack.push(formula.len());
                 formula.push_str(&f);
@@ -1402,6 +1534,7 @@ fn parse_formula(
             0x39 | 0x59 | 0x79 => {
                 // TODO: external workbook ... ignore this formula ...
                 stack.push(formula.len());
+                check_token_len("PtgNameX", rgce, 6)?;
                 formula.push_str("EXTERNAL_WB_NAME");
                 rgce = &rgce[6..];
             }
@@ -1450,7 +1583,7 @@ fn xlsx_error_to_xlsb(e: crate::xlsx::XlsxError) -> XlsbError {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_formula, read_area_n, read_ref_n, shared_formula_anchor_row};
+    use super::{parse_formula, read_area_n, read_ref_n, shared_formula_anchor_row, XlsbError};
     use crate::utils::{COLUMN_MASK, COL_RELATIVE, ROW_RELATIVE};
 
     /// Build a column field: a 14-bit column followed by the column and row
@@ -1645,5 +1778,126 @@ mod tests {
         let mut rgce = ptg_ref_n(0x4C, 0, 0, true, true);
         rgce.extend_from_slice(&[0x01, 0x00, 0x00]);
         assert!(parse_formula(&rgce, &[], &[], (0, 0)).is_err());
+    }
+
+    #[test]
+    fn test_parse_formula_truncated_tokens() {
+        // Test that each token parses when complete and returns an error
+        // instead of panicking when its operand is cut short. See issue #847.
+        let sheets = ["Sheet1".to_string()];
+        let names = [("Name1".to_string(), String::new())];
+        let int1 = [0x1E, 0x01, 0x00];
+
+        // (tokens before, token under test)
+        let mem_area = [0x26, 0, 0, 0, 0, 0x03, 0x00, 0x1E, 0x01, 0x00];
+        let cases: [(&[u8], &[u8]); 24] = [
+            // PtgRef3d.
+            (&[], &[0x5A, 0, 0, 0, 0, 0, 0, 0, 0]),
+            // PtgArea3d.
+            (&[], &[0x5B, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            // PtgRefErr3d.
+            (&[], &[0x5C, 0, 0, 0, 0, 0, 0, 0, 0]),
+            // PtgAreaErr3d.
+            (&[], &[0x5D, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            // PtgStr.
+            (&[], &[0x17, 0x02, 0x00, b'a', 0x00, b'b', 0x00]),
+            // PtgList.
+            (&[], &[0x18, 0x19, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            // PtgSxName.
+            (&[], &[0x18, 0x1D, 0, 0, 0, 0]),
+            // PtgAttrSemi.
+            (&int1, &[0x19, 0x01, 0x00, 0x00]),
+            // PtgAttrChoose.
+            (&int1, &[0x19, 0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            // PtgAttrSum.
+            (&int1, &[0x19, 0x10, 0x00, 0x00]),
+            // PtgErr.
+            (&[], &[0x1C, 0x07]),
+            // PtgBool.
+            (&[], &[0x1D, 0x01]),
+            // PtgInt.
+            (&[], &int1),
+            // PtgNum.
+            (&[], &[0x1F, 0, 0, 0, 0, 0, 0, 0xF0, 0x3F]),
+            // PtgArray.
+            (&[], &[0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            // PtgFunc, PI().
+            (&[], &[0x21, 0x13, 0x00]),
+            // PtgFuncVar, SUM().
+            (&int1, &[0x22, 0x01, 0x04, 0x00]),
+            // PtgName.
+            (&[], &[0x23, 0x01, 0x00, 0x00, 0x00]),
+            // PtgRef.
+            (&[], &[0x24, 0, 0, 0, 0, 0, 0]),
+            // PtgArea.
+            (&[], &[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            // PtgRefErr.
+            (&[], &[0x2A, 0, 0, 0, 0, 0, 0]),
+            // PtgAreaErr.
+            (&[], &[0x2B, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            // PtgMemArea.
+            (&[], &mem_area),
+            // PtgMemFunc.
+            (&[], &[0x29, 0x03, 0x00, 0x1E, 0x01, 0x00]),
+        ];
+        // PtgNameX.
+        let name_x = [0x39, 0, 0, 0, 0, 0, 0];
+
+        for (before, token) in cases.iter().copied().chain([(&[][..], &name_x[..])]) {
+            let mut rgce = before.to_vec();
+            rgce.extend_from_slice(token);
+            assert!(
+                parse_formula(&rgce, &sheets, &names, (0, 0)).is_ok(),
+                "{rgce:02X?}"
+            );
+            for len in 1..token.len() {
+                let mut rgce = before.to_vec();
+                rgce.extend_from_slice(&token[..len]);
+                assert!(
+                    parse_formula(&rgce, &sheets, &names, (0, 0)).is_err(),
+                    "{rgce:02X?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_formula_out_of_range_indexes() {
+        // Test that a sheet or function index past its table returns an error
+        // instead of panicking, and that a name index of 0 is not used. See
+        // issue #847.
+        let sheets = ["Sheet1".to_string()];
+
+        // PtgRef3d, PtgArea3d, PtgRefErr3d and PtgAreaErr3d with ixti 1.
+        for (ptg, len) in [(0x5A, 8), (0x5B, 14), (0x5C, 8), (0x5D, 14)] {
+            let mut rgce = vec![ptg, 0x01, 0x00];
+            rgce.resize(1 + len, 0);
+            assert!(parse_formula(&rgce, &sheets, &[], (0, 0)).is_err());
+            assert!(parse_formula(&rgce, &[], &[], (0, 0)).is_err());
+        }
+
+        // PtgFunc with the first index past the function table.
+        let iftab = crate::utils::FTAB_LEN as u16;
+        let mut rgce = vec![0x21];
+        rgce.extend_from_slice(&iftab.to_le_bytes());
+        assert!(matches!(
+            parse_formula(&rgce, &[], &[], (0, 0)),
+            Err(XlsbError::IfTab(485))
+        ));
+
+        // PtgFuncVar with one argument and an index past the function table.
+        for iftab in [crate::utils::FTAB_LEN as u16, 0xFFFF] {
+            let mut rgce = vec![0x1E, 0x01, 0x00, 0x22, 0x01];
+            rgce.extend_from_slice(&iftab.to_le_bytes());
+            assert!(matches!(
+                parse_formula(&rgce, &[], &[], (0, 0)),
+                Err(XlsbError::IfTab(_))
+            ));
+        }
+
+        // PtgName is one-based, so 0 names nothing.
+        let names = [("Name1".to_string(), String::new())];
+        let rgce = [0x23, 0x00, 0x00, 0x00, 0x00];
+        assert_eq!(parse_formula(&rgce, &[], &names, (0, 0)).unwrap(), "");
     }
 }

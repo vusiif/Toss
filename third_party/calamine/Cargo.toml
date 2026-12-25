@@ -13,7 +13,7 @@
 edition = "2021"
 rust-version = "1.89"
 name = "calamine"
-version = "0.39.0"
+version = "0.40.0"
 authors = ["Johann Tuffe <tafia973@gmail.com>"]
 build = false
 exclude = ["tests/**/*"]
@@ -59,6 +59,10 @@ picture = []
 [lib]
 name = "calamine"
 path = "src/lib.rs"
+
+[[example]]
+name = "cell_stream"
+path = "examples/cell_stream.rs"
 
 [[example]]
 name = "deserialize_fallible"
@@ -133,7 +137,7 @@ version = "0.18"
 version = "1.5"
 
 [dependencies.cfb]
-version = "0.16"
+version = "0.17"
 
 [dependencies.chrono]
 version = "0.4"
@@ -180,3 +184,6 @@ version = "1.0"
 
 [dev-dependencies.sha2]
 version = "0.10"
+
+[lints.clippy]
+elidable_lifetime_names = "warn"

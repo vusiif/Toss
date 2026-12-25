@@ -1,4 +1,4 @@
---- calamine-0.39.0/src/xlsx/mod.rs
+--- calamine-0.40.0/src/xlsx/mod.rs
 +++ toss-calamine/src/xlsx/mod.rs
 @@ -676,12 +676,7 @@
                      let (r, rel_type) = relationships

@@ -19,9 +19,9 @@ use crate::backend::archive::types::{ArchiveEntry, ArchiveError, ExtractRequest,
 use crate::core::password::Password;
 
 const SIGNATURE: &[u8] = b"7z\xbc\xaf\x27\x1c";
-/// The parsed form of a hostile header can be a hundred times its size, so
-/// this is far smaller than the limit for file contents.
-const HEADER_MEMORY_KIB: usize = 16 * 1024;
+/// For the header together with everything parsed from it. Enough for the most
+/// members and the longest names that `ListingBudget` allows.
+const HEADER_MEMORY_KIB: usize = 128 * 1024;
 /// For each dictionary or model. 7-Zip's highest preset needs 64 MiB, but
 /// users can choose more.
 const DECODER_MEMORY_KIB: usize = 1024 * 1024;
@@ -423,18 +423,41 @@ mod tests {
         }
     }
 
+    /// Few key derivation rounds, which keeps tests that open many archives fast.
+    fn encryption() -> Vec<sevenz_rust2::EncoderConfiguration> {
+        let mut aes = sevenz_rust2::encoder_options::AesEncoderOptions::new("pw".into());
+        aes.num_cycles_power = 8;
+        vec![aes.into(), EncoderMethod::COPY.into()]
+    }
+
     /// Write an encrypted archive with one member of a given name.
     fn pack(name: &str, contents: &[u8]) -> tempfile::NamedTempFile {
         let file = tempfile::NamedTempFile::new().unwrap();
         let mut writer = sevenz_rust2::ArchiveWriter::new(file.reopen().unwrap()).unwrap();
-        writer.set_content_methods(vec![
-            sevenz_rust2::encoder_options::AesEncoderOptions::new("pw".into()).into(),
-            EncoderMethod::COPY.into(),
-        ]);
+        writer.set_content_methods(encryption());
         let entry = sevenz_rust2::ArchiveEntry::new_file(name);
         writer.push_archive_entry(entry, Some(contents)).unwrap();
         writer.finish().unwrap();
         file
+    }
+
+    #[test]
+    fn the_most_members_that_may_be_listed_fit_the_header_limit() {
+        let limit = ExtractionLimits::default().entries as usize;
+        let password = Password::from_utf8(b"pw".to_vec()).unwrap();
+        let folder = "f".repeat(20);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut writer = sevenz_rust2::ArchiveWriter::new(file.reopen().unwrap()).unwrap();
+        writer.set_content_methods(encryption());
+        // Without contents, only the hidden names make the archive encrypted.
+        writer.set_encrypt_header(true);
+        for index in 0..limit {
+            let entry = sevenz_rust2::ArchiveEntry::new_file(&format!("{folder}/{index:07}"));
+            writer.push_archive_entry::<&[u8]>(entry, None).unwrap();
+        }
+        writer.finish().unwrap();
+        let archive = Encrypted7z::open(file.path(), Some(&password)).unwrap();
+        assert_eq!(archive.unwrap().list().unwrap().len(), limit);
     }
 
     #[test]

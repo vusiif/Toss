@@ -576,10 +576,10 @@ sample. Avoid posting private documents.
 Toss uses libarchive/zlib/liblzma for archives, Windows imaging and Media
 Foundation APIs, and a narrowly configured FFmpeg HEVC fallback. Word terminal
 reading adapts **doxx 0.1.4** (MIT, Brandon Greenwell), using docx-rs, and uses
-**rwml 0.1.4** for binary DOC. PDF rendering uses **Hayro 0.9.0**. Word-to-PDF
+**rwml 0.1.4** for binary DOC. PDF rendering uses **Hayro 0.10.0**. Word-to-PDF
 preview uses WorDF and its **docxide-pdf 0.19.0** backend. The internal
 **toss-sheet** viewer selectively adapts xleak 0.2.6 and uses the vendored
-Calamine 0.39.0. File type detection uses **KindProbe 0.2.1**, and WebP images
+Calamine 0.40.0. File type detection uses **KindProbe 0.2.1**, and WebP images
 use **image-webp 0.2.5**. Exact dependency versions are in `Cargo.lock`.
 
 The local **xml-rs 0.8.29** adaptation adds a default-off

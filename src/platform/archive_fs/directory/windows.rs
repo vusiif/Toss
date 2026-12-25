@@ -208,9 +208,9 @@ impl DirectoryNames<'_> {
                 self.buffer.0.as_mut_ptr().cast(),
                 self.buffer.0.len() as u32,
                 FileNamesInformation,
-                false,
+                0,
                 null(),
-                self.restart,
+                self.restart.into(),
             )
         };
         self.restart = false;

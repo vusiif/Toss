@@ -33,7 +33,7 @@ impl Details {
             IMAGE_FILE_MACHINE_ARM64EC => "ARM64EC",
             IMAGE_FILE_MACHINE_ARM64X => "ARM64X",
             IMAGE_FILE_MACHINE_IA64 => "IA-64",
-            _ => &format!("unknown (0x{:04x})", self.machine),
+            _ => &format!("unknown (0x{:04x})", self.machine.0),
         };
         field(out, "Machine", arch);
         let subsystem = match self.subsystem {
@@ -41,7 +41,7 @@ impl Details {
             IMAGE_SUBSYSTEM_WINDOWS_CUI => "Windows console",
             IMAGE_SUBSYSTEM_NATIVE => "Native",
             IMAGE_SUBSYSTEM_EFI_APPLICATION => "EFI application",
-            _ => &format!("unknown ({})", self.subsystem),
+            _ => &format!("unknown ({})", self.subsystem.0),
         };
         field(out, "Subsystem", subsystem);
         match &self.version {

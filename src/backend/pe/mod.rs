@@ -28,8 +28,8 @@ type Result<T> = std::result::Result<T, Issue>;
 pub(crate) struct Details {
     is_64: bool,
     dll: bool,
-    machine: u16,
-    subsystem: u16,
+    machine: Machine,
+    subsystem: Subsystem,
     imports: Result<Vec<String>>,
     delay_imports: Result<Vec<String>>,
     certificate: Result<bool>,
@@ -80,7 +80,7 @@ fn headers<Pe: ImageNtHeaders>(data: &Reader, mut offset: u64) -> Option<Details
     let file = nt.file_header();
     let flags = file.characteristics.get(LE);
     let count = file.number_of_sections.get(LE);
-    if flags & IMAGE_FILE_EXECUTABLE_IMAGE == 0 || !(1..=96).contains(&count) {
+    if !flags.contains(IMAGE_FILE_EXECUTABLE_IMAGE) || !(1..=96).contains(&count) {
         return None;
     }
     let sections = nt.sections(data, offset).ok()?;
@@ -110,7 +110,7 @@ fn headers<Pe: ImageNtHeaders>(data: &Reader, mut offset: u64) -> Option<Details
     };
     Some(Details {
         is_64: nt.is_type_64(),
-        dll: flags & IMAGE_FILE_DLL != 0,
+        dll: flags.contains(IMAGE_FILE_DLL),
         machine: file.machine.get(LE),
         subsystem: nt.optional_header().subsystem(),
         certificate: image.certificate(image_end, length),
@@ -156,9 +156,6 @@ impl Image<'_> {
     }
 
     fn delay_imports(&self, is_64: bool, image_base: u64) -> Result<Vec<String>> {
-        // MSVC delayimp.h defines dlattrRva as bit 0. object 0.39.1's
-        // IMAGE_DELAYLOAD_RVA_BASED instead names the high bit.
-        const DLATTR_RVA: u32 = 1;
         self.import_names(
             IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT,
             |d: &ImageDelayloadDescriptor| {
@@ -167,7 +164,7 @@ impl Image<'_> {
                 }
                 let name = d.dll_name_rva.get(LE);
                 let rva = match d.attributes.get(LE) {
-                    DLATTR_RVA => name,
+                    IMAGE_DELAYLOAD_RVA_BASED => name,
                     // Legacy PE32 descriptors store a VA instead of an RVA.
                     0 if !is_64 => name.checked_sub(image_base as u32).ok_or(Issue::Invalid)?,
                     _ => return Err(Issue::Invalid),

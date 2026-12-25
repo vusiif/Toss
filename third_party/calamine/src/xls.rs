@@ -18,13 +18,13 @@ use crate::formats::{
 #[cfg(feature = "picture")]
 use crate::utils::read_usize;
 use crate::utils::{
-    push_cell_ref, push_column, quote_sheet_name, read_f64, read_i16, read_i32, read_u16, read_u32,
-    SharedFormulaIndex, COL_RELATIVE, ROW_RELATIVE,
+    check_token_len, push_cell_ref, push_column, quote_sheet_name, read_f64, read_i16, read_i32,
+    read_u16, read_u32, SharedFormulaIndex, TokenLenError, COL_RELATIVE, ROW_RELATIVE,
 };
 use crate::vba::VbaProject;
 use crate::{
-    oleps, Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, Range, Reader, Sheet,
-    SheetType, SheetVisible, WorkbookProperties,
+    oleps, sparse_len, Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, Range, Reader,
+    Sheet, SheetType, SheetVisible, WorkbookProperties, MAX_CELLS,
 };
 
 /// An enum for XLS specific errors.
@@ -124,6 +124,16 @@ impl From<crate::CellLimitExceeded> for XlsError {
     }
 }
 
+impl From<TokenLenError> for XlsError {
+    fn from(e: TokenLenError) -> Self {
+        XlsError::Len {
+            typ: e.typ,
+            expected: e.expected,
+            found: e.found,
+        }
+    }
+}
+
 impl std::fmt::Display for XlsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -186,7 +196,7 @@ fn cfb_err(e: std::io::Error) -> XlsError {
 }
 
 /// Options to perform specialized parsing.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct XlsOptions {
     /// Force a spreadsheet to be interpreted using a particular code page.
@@ -200,6 +210,24 @@ pub struct XlsOptions {
     pub force_codepage: Option<u16>,
     /// Row to use as header
     pub header_row: HeaderRow,
+    /// Maximum number of cells in the worksheet and formula ranges of all the
+    /// sheets, including empty cells in each range. Defaults to [`MAX_CELLS`].
+    ///
+    /// `Xls` reads every sheet when the file is opened, so a small file with
+    /// cells far apart on several sheets could otherwise use a large amount of
+    /// memory. Opening a workbook with more cells returns
+    /// [`XlsError::CellLimitExceeded`].
+    pub max_cells: usize,
+}
+
+impl Default for XlsOptions {
+    fn default() -> Self {
+        XlsOptions {
+            force_codepage: None,
+            header_row: HeaderRow::default(),
+            max_cells: MAX_CELLS,
+        }
+    }
 }
 
 struct SheetData {
@@ -707,6 +735,7 @@ impl<RS: Read + Seek> Xls<RS> {
         debug!("defined_names: {defined_names:?}");
 
         let mut sheets = BTreeMap::new();
+        let mut total_cells = 0usize;
         let fmla_sheet_names = sheet_names
             .iter()
             .map(|(_, n)| quote_sheet_name(n).into_owned())
@@ -853,6 +882,18 @@ impl<RS: Read + Seek> Xls<RS> {
                     Ok(f) => formulas[index] = Cell::new(pos, f),
                     Err(e) => debug!("{e}"),
                 }
+            }
+
+            // Check the cells of all the sheets so far against the limit
+            // before allocating this sheet's ranges.
+            total_cells = total_cells
+                .saturating_add(sparse_len(&cells))
+                .saturating_add(sparse_len(&formulas));
+            if total_cells > self.options.max_cells {
+                return Err(XlsError::CellLimitExceeded {
+                    requested: total_cells,
+                    max: self.options.max_cells,
+                });
             }
 
             let range = Range::from_sparse(cells)?;
@@ -1479,7 +1520,7 @@ struct Record<'a> {
     cont: Vec<&'a [u8]>,
 }
 
-impl<'a> Record<'a> {
+impl Record<'_> {
     fn continue_record(&mut self) -> bool {
         if self.cont.is_empty() {
             false
@@ -1864,14 +1905,23 @@ fn parse_formula(
     let is_pre_biff8 = matches!(biff, Biff::Biff2 | Biff::Biff3 | Biff::Biff4 | Biff::Biff5);
     let mut stack = Vec::new();
     let mut formula = String::with_capacity(rgce.len());
+    check_token_len("formula", rgce, 2)?;
     let cce = read_u16(rgce) as usize;
-    rgce = &rgce[2..2 + cce];
+    let Some(tokens) = rgce.get(2..2 + cce) else {
+        return Err(XlsError::Len {
+            typ: "formula",
+            expected: 2 + cce,
+            found: rgce.len(),
+        });
+    };
+    rgce = tokens;
     while !rgce.is_empty() {
         let ptg = rgce[0];
         rgce = &rgce[1..];
         match ptg {
             0x3a | 0x5a | 0x7a => {
                 // PtgRef3d
+                check_token_len("PtgRef3d", rgce, 6)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
                 formula.push_str(xti_sheet_name(ixti, xtis, sheets));
@@ -1885,6 +1935,7 @@ fn parse_formula(
             }
             0x3b | 0x5b | 0x7b => {
                 // PtgArea3d
+                check_token_len("PtgArea3d", rgce, 10)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
                 formula.push_str(xti_sheet_name(ixti, xtis, sheets));
@@ -1903,7 +1954,8 @@ fn parse_formula(
                 rgce = &rgce[10..];
             }
             0x3c | 0x5c | 0x7c => {
-                // PtfRefErr3d
+                // PtgRefErr3d
+                check_token_len("PtgRefErr3d", rgce, 6)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
                 formula.push_str(xti_sheet_name(ixti, xtis, sheets));
@@ -1913,6 +1965,7 @@ fn parse_formula(
             }
             0x3d | 0x5d | 0x7d => {
                 // PtgAreaErr3d
+                check_token_len("PtgAreaErr3d", rgce, 10)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
                 formula.push_str(xti_sheet_name(ixti, xtis, sheets));
@@ -2014,26 +2067,35 @@ fn parse_formula(
                 }
             }
             0x18 => {
+                check_token_len("PtgExtended", rgce, 5)?;
                 rgce = &rgce[5..];
             }
             0x19 => {
+                check_token_len("PtgAttr", rgce, 1)?;
                 let etpg = rgce[0];
                 rgce = &rgce[1..];
                 match etpg {
-                    0x01 | 0x02 | 0x08 | 0x20 | 0x21 => rgce = &rgce[2..],
+                    0x01 | 0x02 | 0x08 | 0x20 | 0x21 => {
+                        check_token_len("PtgAttr", rgce, 2)?;
+                        rgce = &rgce[2..];
+                    }
                     0x04 => {
                         // PtgAttrChoose
+                        check_token_len("PtgAttrChoose", rgce, 2)?;
                         let n = read_u16(&rgce[..2]) as usize + 1;
+                        check_token_len("PtgAttrChoose", &rgce[2..], 2 * n)?;
                         rgce = &rgce[2 + 2 * n..]; // ignore
                     }
                     0x10 => {
+                        check_token_len("PtgAttr", rgce, 2)?;
                         rgce = &rgce[2..];
                         let e = *stack.last().ok_or(XlsError::StackLen)?;
                         let e = formula.split_off(e);
                         write!(&mut formula, "SUM({e})").unwrap();
                     }
                     0x40 | 0x41 => {
-                        // PtfAttrSpace
+                        // PtgAttrSpace
+                        check_token_len("PtgAttrSpace", rgce, 2)?;
                         let e = *stack.last().ok_or(XlsError::StackLen)?;
                         let space = match rgce[0] {
                             0x00 | 0x02 | 0x04 | 0x06 => ' ',
@@ -2055,6 +2117,7 @@ fn parse_formula(
                 }
             }
             0x1C => {
+                check_token_len("PtgErr", rgce, 1)?;
                 stack.push(formula.len());
                 let err = rgce[0];
                 rgce = &rgce[1..];
@@ -2076,22 +2139,26 @@ fn parse_formula(
                 }
             }
             0x1D => {
+                check_token_len("PtgBool", rgce, 1)?;
                 stack.push(formula.len());
                 formula.push_str(if rgce[0] == 0 { "FALSE" } else { "TRUE" });
                 rgce = &rgce[1..];
             }
             0x1E => {
+                check_token_len("PtgInt", rgce, 2)?;
                 stack.push(formula.len());
                 write!(&mut formula, "{}", read_u16(rgce)).unwrap();
                 rgce = &rgce[2..];
             }
             0x1F => {
+                check_token_len("PtgNum", rgce, 8)?;
                 stack.push(formula.len());
                 write!(&mut formula, "{}", read_f64(rgce)).unwrap();
                 rgce = &rgce[8..];
             }
             0x20 | 0x40 | 0x60 => {
                 // PtgArray: ignore
+                check_token_len("PtgArray", rgce, 7)?;
                 stack.push(formula.len());
                 formula.push_str("{PtgArray}");
                 rgce = &rgce[7..];
@@ -2099,12 +2166,14 @@ fn parse_formula(
             0x21 | 0x22 | 0x41 | 0x42 | 0x61 | 0x62 => {
                 let (iftab, argc) = match ptg {
                     0x22 | 0x42 | 0x62 => {
+                        check_token_len("PtgFuncVar", rgce, 3)?;
                         let iftab = read_u16(&rgce[1..]) as usize;
                         let argc = rgce[0] as usize;
                         rgce = &rgce[3..];
                         (iftab, argc)
                     }
                     _ => {
+                        check_token_len("PtgFunc", rgce, 2)?;
                         let iftab = read_u16(rgce) as usize;
                         if iftab >= crate::utils::FTAB_LEN {
                             return Err(XlsError::IfTab(iftab));
@@ -2150,9 +2219,13 @@ fn parse_formula(
                 }
             }
             0x23 | 0x43 | 0x63 => {
-                let iname = read_u32(rgce) as usize - 1; // one-based
+                check_token_len("PtgName", rgce, 4)?;
+                // The name index is one-based, so zero refers to no name.
+                let name = (read_u32(rgce) as usize)
+                    .checked_sub(1)
+                    .and_then(|iname| names.get(iname));
                 stack.push(formula.len());
-                formula.push_str(names.get(iname).map_or("#REF!", |n| &*n.0));
+                formula.push_str(name.map_or("#REF!", |n| &*n.0));
                 rgce = &rgce[4..];
             }
             0x2C | 0x4C | 0x6C => {
@@ -2172,6 +2245,7 @@ fn parse_formula(
                 rgce = &rgce[len..];
             }
             0x24 | 0x44 | 0x64 => {
+                check_token_len("PtgRef", rgce, if is_pre_biff8 { 3 } else { 4 })?;
                 stack.push(formula.len());
                 if is_pre_biff8 {
                     // BIFF2-5 PtgRef: rw(2 bytes, 14-bit row + 2 rel flags) + col(1 byte)
@@ -2197,6 +2271,7 @@ fn parse_formula(
                 }
             }
             0x25 | 0x45 | 0x65 => {
+                check_token_len("PtgArea", rgce, if is_pre_biff8 { 6 } else { 8 })?;
                 stack.push(formula.len());
                 if is_pre_biff8 {
                     // BIFF2-5 PtgArea: rwFirst(2) + rwLast(2) + colFirst(1) + colLast(1) = 6 bytes
@@ -2226,17 +2301,20 @@ fn parse_formula(
                 }
             }
             0x2A | 0x4A | 0x6A => {
+                check_token_len("PtgRefErr", rgce, if is_pre_biff8 { 3 } else { 4 })?;
                 stack.push(formula.len());
                 formula.push_str("#REF!");
                 rgce = &rgce[if is_pre_biff8 { 3 } else { 4 }..];
             }
             0x2B | 0x4B | 0x6B => {
+                check_token_len("PtgAreaErr", rgce, if is_pre_biff8 { 6 } else { 8 })?;
                 stack.push(formula.len());
                 formula.push_str("#REF!");
                 rgce = &rgce[if is_pre_biff8 { 6 } else { 8 }..];
             }
             0x39 | 0x59 => {
-                // PfgNameX
+                // PtgNameX
+                check_token_len("PtgNameX", rgce, 6)?;
                 stack.push(formula.len());
                 formula.push_str("[PtgNameX]");
                 rgce = &rgce[6..];
@@ -2461,6 +2539,79 @@ mod tests {
         let mut rgce = vec![5u8, 0, 0x17, 6];
         rgce.extend_from_slice(b"SCH");
         parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff5, (0, 0)).unwrap_err();
+    }
+
+    // Test that a declared token stream length (cce) beyond the end of the
+    // record returns an error instead of panicking.
+    #[test]
+    fn test_xls_formula_cce_past_record() {
+        let enc = XlsEncoding::from_codepage(1252).unwrap();
+        // The declared length is 25, but only 22 bytes follow the length field.
+        let mut rgce = vec![25u8, 0, 0x17, 6];
+        rgce.extend_from_slice(b"SCH");
+        rgce.extend_from_slice(&[0u8; 17]);
+        parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap_err();
+    }
+
+    // Test that a PtgName with the one-based name index 0 resolves to #REF!
+    // instead of panicking.
+    #[test]
+    fn test_xls_formula_name_index_zero() {
+        let enc = XlsEncoding::from_codepage(1252).unwrap();
+        let rgce = cell_formula(&[0x23, 0, 0, 0, 0]);
+        let formula = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(formula, "#REF!");
+    }
+
+    // Test that a well-formed formula still parses to the same text after the
+    // token length checks.
+    #[test]
+    fn test_xls_formula_valid_tokens() {
+        let enc = XlsEncoding::from_codepage(1252).unwrap();
+        // 1+2, then SUM over an absolute area written as an area token and a function token.
+        let rgce = cell_formula(&[0x1E, 1, 0, 0x1E, 2, 0, 0x03]);
+        let formula = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(formula, "1+2");
+        let rgce = cell_formula(&[0x25, 0, 0, 1, 0, 0, 0, 1, 0, 0x22, 1, 4, 0]);
+        let formula = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(formula, "SUM($A$1:$B$2)");
+    }
+
+    // Test that a token whose operand is cut short by the end of the token
+    // stream returns an error instead of panicking.
+    #[test]
+    fn test_xls_formula_truncated_tokens() {
+        let enc = XlsEncoding::from_codepage(1252).unwrap();
+        // Each stream ends in the middle of a token's operand.
+        let streams: &[&[u8]] = &[
+            &[0x3a],                // PtgRef3d with no operand.
+            &[0x3a, 0, 0],          // PtgRef3d, ixti only.
+            &[0x3b, 0, 0, 0, 0, 0], // PtgArea3d cut short.
+            &[0x3c, 0],             // PtgRefErr3d cut short.
+            &[0x3d, 0, 0, 0],       // PtgAreaErr3d cut short.
+            &[0x18, 0, 0],          // PtgExtended cut short.
+            &[0x19],                // PtgAttr with no etpg.
+            &[0x19, 0x04, 1],       // PtgAttrChoose with truncated count.
+            &[0x19, 0x40],          // PtgAttrSpace with no operand.
+            &[0x1C],                // PtgErr with no operand.
+            &[0x1D],                // PtgBool with no operand.
+            &[0x1E, 0],             // PtgInt cut short.
+            &[0x1F, 0, 0, 0],       // PtgNum cut short.
+            &[0x20, 0, 0, 0],       // PtgArray cut short.
+            &[0x22, 1, 0],          // PtgFuncVar cut short.
+            &[0x21, 0],             // PtgFunc cut short.
+            &[0x23, 0, 0],          // PtgName cut short.
+            &[0x24, 0, 0],          // PtgRef cut short.
+            &[0x25, 0, 0, 0, 0, 0], // PtgArea cut short.
+            &[0x2A, 0, 0],          // PtgRefErr cut short.
+            &[0x2B, 0, 0, 0],       // PtgAreaErr cut short.
+            &[0x39, 0, 0],          // PtgNameX cut short.
+        ];
+        for tokens in streams {
+            let rgce = cell_formula(tokens);
+            let result = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0));
+            assert!(result.is_err(), "tokens {tokens:02x?} should error");
+        }
     }
 
     /// Build a `cce`-prefixed formula from a token stream, in the form

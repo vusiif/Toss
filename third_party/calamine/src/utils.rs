@@ -76,6 +76,36 @@ pub(crate) const COL_RELATIVE: u16 = 0x4000;
 /// The bits of a cell reference's column field that hold the column.
 pub(crate) const COLUMN_MASK: u16 = 0x3FFF;
 
+/// The error for a formula token that has fewer operand bytes than its format
+/// requires. The `xls` and `xlsb` error types convert from it.
+#[derive(Debug)]
+pub(crate) struct TokenLenError {
+    /// The name of the token, such as `PtgRefN`.
+    pub(crate) typ: &'static str,
+
+    /// The number of bytes needed.
+    pub(crate) expected: usize,
+
+    /// The number of bytes available.
+    pub(crate) found: usize,
+}
+
+/// Check that a formula token has at least `len` bytes left for its operand.
+pub(crate) fn check_token_len(
+    typ: &'static str,
+    rgce: &[u8],
+    len: usize,
+) -> Result<(), TokenLenError> {
+    if rgce.len() < len {
+        return Err(TokenLenError {
+            typ,
+            expected: len,
+            found: rgce.len(),
+        });
+    }
+    Ok(())
+}
+
 /// Push a cell reference such as `$A1` to a formula.
 ///
 /// `row` is zero-based. `col` is a column field: a 14-bit column followed by
@@ -188,6 +218,16 @@ pub(crate) fn quote_sheet_name(name: &str) -> Cow<'_, str> {
         Cow::Owned(format!("'{}'", name.replace('\'', "''")))
     } else {
         Cow::Borrowed(name)
+    }
+}
+
+/// Write a sheet of another workbook for a formula, such as `[1]Data` or
+/// `'[1]My Sheet'`, quoted with the same rules as [`quote_sheet_name()`].
+pub(crate) fn quote_external_sheet_name(book: usize, name: &str) -> String {
+    if sheet_name_needs_quotes(name) {
+        format!("'[{book}]{}'", name.replace('\'', "''"))
+    } else {
+        format!("[{book}]{name}")
     }
 }
 
@@ -1747,6 +1787,24 @@ mod tests {
 
         for (name, expected) in tests {
             assert_eq!(quote_sheet_name(name), expected, "for name {name:?}");
+        }
+    }
+
+    #[test]
+    fn test_quote_external_sheet_name() {
+        let tests = [
+            ("Data", "[1]Data"),
+            ("My Sheet", "'[1]My Sheet'"),
+            ("Bob's", "'[1]Bob''s'"),
+            ("2024", "'[1]2024'"),
+        ];
+
+        for (name, expected) in tests {
+            assert_eq!(
+                quote_external_sheet_name(1, name),
+                expected,
+                "for name {name:?}"
+            );
         }
     }
 

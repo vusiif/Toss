@@ -178,16 +178,16 @@ spreadsheet, and portable image features.
 
 ### MSI inspection
 
-The `inspect` feature reads MSI compound files with `cfb` 0.16.0 (MIT)
+The `inspect` feature reads MSI compound files with `cfb` 0.17.0 (MIT)
 and decodes property strings with `codepage` 0.1.3 (Apache-2.0 OR MIT) and
-`encoding_rs` 0.8.35 ((Apache-2.0 OR MIT) AND BSD-3-Clause). These versions
+`encoding_rs` 0.8.44 ((Apache-2.0 OR MIT) AND BSD-3-Clause). These versions
 are shared with the spreadsheet dependency tree. The legacy Word reader
 continues to use its existing `cfb` version.
 
 ### Spreadsheet and PDF components
 
 - The `spreadsheet` feature links the internal GPL-3.0-or-later
-  `toss-sheet` library and the vendored MIT-licensed Calamine 0.39.0.
+  `toss-sheet` library and the vendored MIT-licensed Calamine 0.40.0.
   Toss maintains selected code from [xleak 0.2.6](third_party/toss-sheet/ORIGIN.md)
   in `toss-sheet`. Preserve its [GPL license](third_party/toss-sheet/LICENSE)
   and the inherited MIT notices in
@@ -196,7 +196,7 @@ continues to use its existing `cfb` version.
   The local Calamine changes are recorded in
   [calamine/toss.patch](third_party/calamine/toss.patch).
   See [Calamine provenance](third_party/calamine/ORIGIN.md) for upgrade checks.
-- The `pdf` feature links Hayro 0.9.0. Cargo records Hayro and its component
+- The `pdf` feature links Hayro 0.10.0. Cargo records Hayro and its component
   crates as Apache-2.0 OR MIT. Toss uses the MIT option. Include
   [pdf-assets/LICENSE.txt](third_party/pdf-assets/LICENSE.txt) with binary
   distributions for the PDFium fonts and Adobe CMaps (BSD-3-Clause) and the

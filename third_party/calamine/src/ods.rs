@@ -26,8 +26,8 @@ use crate::utils::{picture_extension, zip_entry_by_index};
 use crate::utils::{unescape_entity_to_buffer, zip_entry_by_name};
 use crate::vba::VbaProject;
 use crate::{
-    Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType, SheetVisible,
-    WorkbookProperties, MAX_CELLS,
+    CellErrorType, Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType,
+    SheetVisible, WorkbookProperties, MAX_CELLS,
 };
 use std::marker::PhantomData;
 
@@ -38,6 +38,10 @@ const MAX_ROWS: u32 = 1_048_576;
 
 /// Maximum number of columns allowed in an ODS file (matches XLSX limit).
 const MAX_COLUMNS: u32 = 16_384;
+
+/// Maximum number of spaces that `text:s` elements can add to a cell. This is
+/// the maximum length of a cell string in Excel.
+const MAX_CELL_SPACES: usize = 32_767;
 
 /// Maximum size of the `meta.xml` document properties part.
 const MAX_META_XML_SIZE: u64 = 1024 * 1024;
@@ -742,8 +746,16 @@ where
                 val = Data::Bool(b);
                 is_value_set = true;
             }
-            "office:value-type" if !is_value_set => is_string = value == "string",
-            "calcext:value-type" => is_error = value == "error",
+            "office:value-type" => {
+                if !is_value_set {
+                    is_string = value == "string";
+                }
+                // Excel writes error cells with an "error" value type.
+                is_error |= value == "error";
+            }
+            // LibreOffice writes error cells with a "string" value type and an
+            // "error" extension value type.
+            "calcext:value-type" => is_error |= value == "error",
             "table:formula" => {
                 formula = decode_attr(value)?;
             }
@@ -757,6 +769,8 @@ where
         // also stores error text in the content with an empty string-value.
         let mut s = String::new();
         let mut first_paragraph = true;
+        let mut cell_spaces = 0;
+        let mut spaces_capped = false;
         loop {
             buf.clear();
             match reader.read_event_into(buf) {
@@ -770,7 +784,7 @@ where
                     if e.name() == QName("table:table-cell")
                         || e.name() == QName("table:covered-table-cell") =>
                 {
-                    return Ok((Data::String(s), formula, true));
+                    return Ok((string_or_error(s, is_error), formula, true));
                 }
                 Ok(Event::Start(e)) if e.name() == QName("office:annotation") => loop {
                     match reader.read_event_into(buf) {
@@ -790,13 +804,23 @@ where
                     }
                 }
                 Ok(Event::Start(e)) if e.name() == QName("text:s") => {
-                    let count = match e.raw_attr("text:c")? {
+                    let count: i32 = match e.raw_attr("text:c")? {
                         Some(v) => decode_attr(v)?.parse()?,
                         None => 1,
                     };
-                    for _ in 0..count {
-                        s.push(' ');
+
+                    // Cap the "text:c" spaces so that a large count can't exhaust memory.
+                    let count = usize::try_from(count).unwrap_or(0);
+                    let cap = count.min(MAX_CELL_SPACES - cell_spaces);
+                    if count > cap && !spaces_capped {
+                        spaces_capped = true;
+                        warn!(
+                            "ods space count capped ({count} -> {cap}, max spaces {MAX_CELL_SPACES})"
+                        );
                     }
+
+                    s.extend(std::iter::repeat_n(' ', cap));
+                    cell_spaces += cap;
                 }
                 Ok(Event::Start(e)) if e.name() == QName("text:tab") => s.push('\t'),
                 Ok(Event::Start(e)) if e.name() == QName("text:line-break") => s.push('\n'),
@@ -806,7 +830,23 @@ where
             }
         }
     } else {
+        let val = match val {
+            Data::String(s) => string_or_error(s, is_error),
+            val => val,
+        };
         Ok((val, formula, false))
+    }
+}
+
+/// Returns the text of a cell as a string, or as an error value for an error
+/// cell. ODS stores errors as the text that the application displays, which
+/// can be in the language of the user, so text that isn't a known error value
+/// is returned as `CellErrorType::Other`.
+fn string_or_error(s: String, is_error: bool) -> Data {
+    if is_error {
+        Data::Error(s.parse().unwrap_or(CellErrorType::Other(s)))
+    } else {
+        Data::String(s)
     }
 }
 
