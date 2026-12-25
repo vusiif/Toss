@@ -347,7 +347,7 @@ fn message(text: &[c_char]) -> String {
         .map(|&byte| byte as u8)
         .take_while(|&byte| byte != 0)
         .collect();
-    String::from_utf8_lossy(&bytes).into_owned()
+    String::from_utf8_lossy_owned(bytes)
 }
 
 /// Why decoding ended early.

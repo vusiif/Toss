@@ -2,3 +2,9 @@
 # Windows system APIs remain dynamic; the C runtime is part of the EXE.
 [target.'cfg(all(target_os = "windows", target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Skip crate versions published in the last week, so a hijacked release has time
+# to be noticed. Versions already in Cargo.lock are kept. For an urgent fix, set
+# CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow for that one update.
+[registry]
+global-min-publish-age = "7 days"

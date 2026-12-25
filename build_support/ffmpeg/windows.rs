@@ -146,6 +146,14 @@ pub(super) fn build(manifest: &Path, out: &Path) {
     shell.arg("-c").arg(&script);
     shell.envs(&env_map);
     shell.env("PATH", &path);
+    // FFmpeg's asserts embed `__FILE__`. Keep the builder's own directories
+    // out of the program. cl reads `CL` itself, so no shell or makefile has to
+    // quote this path, and it stays out of FFmpeg's recorded configuration.
+    let inherited = env_map.get("CL").map(String::as_str).unwrap_or("");
+    shell.env(
+        "CL",
+        format!("{inherited} \"-d1trimfile:{}\"", build.display()),
+    );
     run(&mut shell, "FFmpeg configure + make");
 
     // Build-time license invariant (THIRD_PARTY_NOTICES.md §2): GPL

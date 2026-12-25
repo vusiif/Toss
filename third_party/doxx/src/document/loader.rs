@@ -501,18 +501,12 @@ fn detect_list_from_paragraph_numbering(para: &wordml::Paragraph) -> Option<List
 
 /// Word parts may be UTF-8 or UTF-16.
 fn part_text(xml: &[u8]) -> Result<Cow<'_, str>> {
-    let unit = match xml {
-        [0xff, 0xfe, ..] => u16::from_le_bytes,
-        [0xfe, 0xff, ..] => u16::from_be_bytes,
+    let text = match xml {
+        [0xff, 0xfe, text @ ..] => String::from_utf16le(text)?,
+        [0xfe, 0xff, text @ ..] => String::from_utf16be(text)?,
         [0xef, 0xbb, 0xbf, text @ ..] => return Ok(Cow::Borrowed(std::str::from_utf8(text)?)),
         _ => return Ok(Cow::Borrowed(std::str::from_utf8(xml)?)),
     };
-    anyhow::ensure!(xml.len() % 2 == 0, "incomplete UTF-16 text");
-    let units: Vec<u16> = xml[2..]
-        .chunks_exact(2)
-        .map(|pair| unit([pair[0], pair[1]]))
-        .collect();
-    let text = String::from_utf16(&units)?;
     // The declaration still names UTF-16.
     let body = match text.split_once("?>") {
         Some((start, body)) if start.starts_with("<?xml ") => body.to_owned(),
