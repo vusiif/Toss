@@ -9,9 +9,9 @@ The specifically approved Rust adaptations below are explicit exceptions.
 
 | Library | Version | License | Role |
 |---|---|---|---|
-| [libarchive](https://www.libarchive.org/) | **3.8.11** | BSD-2-Clause-form primary notice (per-file exceptions listed in its COPYING) | archive reader and writer behind `ArchiveBackend` |
+| [libarchive](https://www.libarchive.org/) | **3.8.12** | BSD-2-Clause-form primary notice (per-file exceptions listed in its COPYING) | archive reader and writer behind `ArchiveBackend` |
 | [zlib](https://zlib.net/) | **1.4** | zlib license (permissive) | Deflate, so ZIP entries can be read |
-| [xz / liblzma](https://tukaani.org/xz/) | **5.8.4** | **0BSD** for liblzma | LZMA / LZMA2, so 7z entries can be read and written |
+| [xz / liblzma](https://tukaani.org/xz/) | **5.8.5** | **0BSD** for liblzma | LZMA / LZMA2, so 7z entries can be read and written |
 | [unrarun](https://github.com/vusiif/unrarun) | **0.2.1** | **GPL-3.0-or-later** | RAR 1.5 to 7 decoder for encrypted archives, which libarchive cannot decrypt |
 | [FFmpeg](https://ffmpeg.org/) | **9.1** | **LGPL-2.1-or-later** (GPL components *not* enabled, see below) | software HEVC decode + BGRA conversion behind the `media` feature |
 | [xml-rs](https://github.com/kornelski/xml-rs) | **0.8.29** | **MIT** | Existing Word XML reader; default-off namespace snapshot optimization (xml-rs/ORIGIN.md) |
@@ -33,9 +33,9 @@ tools, which Toss does not build.
 
 | | Source | SHA-256 of release tarball | Extracted |
 |---|---|---|---|
-| libarchive | `https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz` | `a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2` | 28,484,306 B / 1,796 files |
+| libarchive | `https://github.com/libarchive/libarchive/releases/download/v3.8.12/libarchive-3.8.12.tar.xz` | `eee4c0cd98fd69ca77fa1d8aaca8fc5ecbb93551f3f577ab4fa81cee86faa950` | 28,889,416 B / 1,846 files |
 | zlib | `https://zlib.net/zlib-1.4.tar.gz` | `02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584` | 3,613,567 B / 263 files |
-| xz | `https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz` | `0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9` | 11,947,792 B / 655 files |
+| xz | `https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz` | `7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789` | 13,046,307 B / 688 files |
 | FFmpeg | `https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz` | `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433` | 93,638,336 B / 11,025 files |
 | doxx | `https://crates.io/api/v1/crates/doxx/0.1.4/download` | `5eb8c750f34bb9a8756fea542618521e8cf0138681f50e9073abbd1a24f4ea6b` | See `third_party/doxx/ORIGIN.md` |
 

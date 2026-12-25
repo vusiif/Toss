@@ -111,7 +111,7 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 
 ### Rust crates (Cargo.toml / Cargo.lock)
 
-- The `archive` feature uses flate2 1.1.10 (MIT OR Apache-2.0) to decode
+- The `archive` feature uses flate2 1.1.11 (MIT OR Apache-2.0) to decode
   gzip streams and verify their trailers before publishing TAR results.
 - unrarun 0.2.1 (GPL-3.0-or-later) decodes encrypted RAR archives behind the
   `archive` feature on 64-bit targets. It is C++ source vendored in
@@ -209,9 +209,9 @@ Provenance and tarball hashes: `third_party/UPSTREAM.md`.
 
 | Library | Version | Upstream license | Role | Compatible |
 |---|---|---|---|---|
-| libarchive | 3.8.11 | **BSD-2-Clause-form primary notice** (2 conditions: retain / reproduce in docs) with per-file exceptions documented in its `COPYING` (3-clause UC Regents for two files, public domain for one, CC0/OpenSSL/Apache-2.0 for the BLAKE2 files) | archive read/write behind `ArchiveBackend` | YES |
+| libarchive | 3.8.12 | **BSD-2-Clause-form primary notice** (2 conditions: retain / reproduce in docs) with per-file exceptions documented in its `COPYING` (3-clause UC Regents for two files, public domain for one, CC0/OpenSSL/Apache-2.0 for the BLAKE2 files) | archive read/write behind `ArchiveBackend` | YES |
 | zlib | 1.4 | zlib license (permissive) | Deflate for ZIP entries | YES |
-| xz / liblzma | 5.8.4 | 0BSD (liblzma only; the xz *tools* are GPL and are not built) | LZMA/LZMA2 for 7z entries and memory-limited XZ decoding for TAR | YES |
+| xz / liblzma | 5.8.5 | 0BSD (liblzma only; the xz *tools* are GPL and are not built) | LZMA/LZMA2 for 7z entries and memory-limited XZ decoding for TAR | YES |
 
 > Correction 2026-10-11 (bounded audit): the libarchive label used to
 > read "BSD-3-Clause"; the tree's own `third_party/libarchive/COPYING`
