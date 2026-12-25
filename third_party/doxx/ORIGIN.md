@@ -49,6 +49,9 @@ the same file. Windows behaviour is unchanged.
   nesting beyond 256 levels are errors. Missing attributes no longer panic.
   UTF-16 parts are converted to UTF-8 first. `styles.xml` was never shown and
   is no longer read.
+- Links, tracked insertions and content controls show their text in place.
+  `b`, `i`, `u`, `strike` and `dstrike` honour their off values. Lines of a
+  table of contents are not guessed to be headings.
 - Packages are read with zip 9, which merges members of the same name, so the
   package reader asks `has_duplicate_names` before it lists them.
 
@@ -62,8 +65,10 @@ the same file. Windows behaviour is unchanged.
   Existing eager `App::new` remains available for library compatibility and
   explicit admission tests; it is not the interactive product path.
 
-- Equation extraction reuses the validated document XML and skips equation
-  scans when OMML is absent. Unknown OMML content advances by UTF-8 characters
+- Equation extraction reuses the validated document XML and skips the equation
+  scan when OMML is absent. The reader puts each equation where it stands, also
+  in table cells. Matching by paragraph number could replace the text of
+  another paragraph. Unknown OMML content advances by UTF-8 characters
   to preserve valid string-slice boundaries.
 
 - Document pictures use the existing package extractor, `image 0.25` preview

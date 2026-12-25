@@ -10,18 +10,8 @@ use super::super::wordml;
 pub(crate) fn extract_paragraph_text(para: &wordml::Paragraph) -> String {
     let mut text = String::new();
 
-    for child in &para.children {
-        match child {
-            wordml::ParagraphChild::Run(run) => {
-                text.push_str(&extract_run_text(run));
-            }
-            wordml::ParagraphChild::Insert(insert) => {
-                // Handle insertions (track changes) - simplified approach
-                for run in insert {
-                    text.push_str(&extract_run_text(run));
-                }
-            }
-        }
+    for run in &para.runs {
+        text.push_str(&extract_run_text(run));
     }
 
     text.trim().to_string()
@@ -44,6 +34,9 @@ pub(crate) fn extract_run_text(run: &wordml::Run) -> String {
             }
             wordml::RunChild::Drawing(_) => {
                 text.push_str("[Image]");
+            }
+            wordml::RunChild::Equation(equation) => {
+                text.push_str(&format!("${}$", equation.latex));
             }
         }
     }

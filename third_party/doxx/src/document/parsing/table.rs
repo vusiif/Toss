@@ -13,33 +13,19 @@ fn extract_paragraph_cell_text(
     cell_formatting: &mut TextFormatting,
 ) -> String {
     let mut text = String::new();
-    for para_child in &para.children {
-        match para_child {
-            wordml::ParagraphChild::Run(run) => {
-                if !cell_formatting.bold && !cell_formatting.italic {
-                    *cell_formatting = extract_run_formatting(run);
+    for run in &para.runs {
+        if !cell_formatting.bold && !cell_formatting.italic {
+            *cell_formatting = extract_run_formatting(run);
+        }
+        for child in &run.children {
+            match child {
+                wordml::RunChild::Text(content) => text.push_str(content),
+                wordml::RunChild::Tab => text.push('\t'),
+                wordml::RunChild::Break => text.push('\n'),
+                wordml::RunChild::Equation(equation) => {
+                    text.push_str(&format!("${}$", equation.latex));
                 }
-                for run_child in &run.children {
-                    match run_child {
-                        wordml::RunChild::Text(text_elem) => {
-                            text.push_str(text_elem);
-                        }
-                        wordml::RunChild::Tab => {
-                            text.push('\t');
-                        }
-                        wordml::RunChild::Break => {
-                            text.push('\n');
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            wordml::ParagraphChild::Insert(ins) => {
-                for run_child in ins.iter().flat_map(|run| &run.children) {
-                    if let wordml::RunChild::Text(text_elem) = run_child {
-                        text.push_str(text_elem);
-                    }
-                }
+                wordml::RunChild::Drawing(_) => {}
             }
         }
     }
@@ -73,7 +59,6 @@ fn extract_nested_table_text(table: &wordml::Table) -> String {
                             cell_str.push_str(&t);
                         }
                     }
-                    _ => {}
                 }
             }
             row_cells.push(cell_str.trim().to_string());
@@ -121,31 +106,6 @@ pub(crate) fn extract_table_data(table: &wordml::Table) -> Option<DocumentElemen
                                 cell_text.push('\n');
                             }
                             cell_text.push_str(&nested_text);
-                        }
-                    }
-                    CellContent::StructuredDataTag(sdt) => {
-                        for sdt_child in sdt {
-                            match sdt_child {
-                                CellContent::Paragraph(p) => {
-                                    let text = extract_paragraph_cell_text(p, &mut cell_formatting);
-                                    if !text.is_empty() {
-                                        if !cell_text.is_empty() {
-                                            cell_text.push('\n');
-                                        }
-                                        cell_text.push_str(&text);
-                                    }
-                                }
-                                CellContent::Table(t) => {
-                                    let nested_text = extract_nested_table_text(t);
-                                    if !nested_text.is_empty() {
-                                        if !cell_text.is_empty() {
-                                            cell_text.push('\n');
-                                        }
-                                        cell_text.push_str(&nested_text);
-                                    }
-                                }
-                                _ => {}
-                            }
                         }
                     }
                 }

@@ -2,8 +2,10 @@
 //!
 //! Derived from the reader of docx-rs 0.4.22 (MIT, see LICENSE-docx-rs).
 //! Elements are matched by local name wherever they occur, so containers the
-//! viewer does not know, such as `w:smartTag`, show their contents.
+//! viewer does not know, such as `w:hyperlink`, `w:ins` and `w:sdt`, show their
+//! contents.
 
+use super::parsing::equation::EquationInfo;
 use anyhow::{bail, ensure, Result};
 use quick_xml::escape::{resolve_predefined_entity, unescape};
 use quick_xml::events::{BytesStart, Event as XmlEvent};
@@ -27,17 +29,12 @@ pub(crate) enum DocumentChild {
 pub(crate) struct Paragraph {
     pub style: Option<String>,
     pub numbering: Option<NumberingProperty>,
-    pub children: Vec<ParagraphChild>,
+    pub runs: Vec<Run>,
 }
 
 pub(crate) struct NumberingProperty {
     pub id: Option<usize>,
     pub level: Option<usize>,
-}
-
-pub(crate) enum ParagraphChild {
-    Run(Run),
-    Insert(Vec<Run>),
 }
 
 #[derive(Default)]
@@ -60,6 +57,7 @@ pub(crate) enum RunChild {
     Break,
     Tab,
     Drawing(Option<DrawingData>),
+    Equation(EquationInfo),
 }
 
 pub(crate) enum DrawingData {
@@ -82,7 +80,6 @@ pub(crate) struct Table {
 pub(crate) enum CellContent {
     Paragraph(Paragraph),
     Table(Table),
-    StructuredDataTag(Vec<CellContent>),
 }
 
 #[derive(Default)]
@@ -110,17 +107,21 @@ pub(crate) struct Numbering {
 }
 
 impl Document {
-    pub fn parse(xml: &str) -> Result<Self> {
+    /// `equations` holds every `m:oMath` of `xml` in document order.
+    pub fn parse(xml: &str, equations: Vec<EquationInfo>) -> Result<Self> {
         let mut r = Reader::new(xml);
+        r.equations = equations;
         let mut children = Vec::new();
         while let Some(event) = r.next()? {
             if let Event::Start(e) = event {
                 match local(&e) {
                     "p" => children.push(DocumentChild::Paragraph(r.paragraph()?)),
                     "tbl" => children.push(DocumentChild::Table(r.table()?)),
-                    // The viewer does not show block content controls.
-                    "sdt" => drop(r.structured_data_tag()?),
-                    "sectPr" => r.skip()?,
+                    "oMath" => children.push(DocumentChild::Paragraph(Paragraph {
+                        runs: vec![r.equation()?],
+                        ..Default::default()
+                    })),
+                    "sdtPr" | "sectPr" => r.skip()?,
                     _ => {}
                 }
             }
@@ -165,6 +166,9 @@ struct Reader<'a> {
     xml: NsReader<&'a [u8]>,
     depth: usize,
     roots: usize,
+    equations: Vec<EquationInfo>,
+    /// How many `m:oMath` start tags have been read, skipped ones included.
+    equations_read: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -175,6 +179,8 @@ impl<'a> Reader<'a> {
             xml,
             depth: 0,
             roots: 0,
+            equations: Vec::new(),
+            equations_read: 0,
         }
     }
 
@@ -185,6 +191,7 @@ impl<'a> Reader<'a> {
                     self.check_names_and_values(&element)?;
                     self.roots += usize::from(self.depth == 0);
                     self.depth += 1;
+                    self.equations_read += usize::from(element.name().as_ref() == "m:oMath");
                     ensure!(self.depth <= MAX_DEPTH, "elements are nested too deeply");
                     Event::Start(element)
                 }
@@ -257,30 +264,29 @@ impl<'a> Reader<'a> {
         while let Some(event) = self.next_in("p")? {
             let Event::Start(e) = event else { continue };
             match local(&e) {
-                "r" => paragraph.children.push(ParagraphChild::Run(self.run()?)),
-                "ins" => paragraph
-                    .children
-                    .push(ParagraphChild::Insert(self.inserted_runs()?)),
+                "r" => paragraph.runs.push(self.run()?),
+                "oMath" => paragraph.runs.push(self.equation()?),
                 "pPr" => (paragraph.style, paragraph.numbering) = self.paragraph_property()?,
-                // The viewer does not show these.
-                "hyperlink" | "del" | "moveFrom" => self.skip()?,
+                "del" | "moveFrom" | "sdtPr" => self.skip()?,
                 _ => {}
             }
         }
         Ok(paragraph)
     }
 
-    fn inserted_runs(&mut self) -> Result<Vec<Run>> {
-        let mut runs = Vec::new();
-        while let Some(event) = self.next_in("ins")? {
-            let Event::Start(e) = event else { continue };
-            match local(&e) {
-                "r" => runs.push(self.run()?),
-                "del" | "moveFrom" => self.skip()?,
-                _ => {}
-            }
-        }
-        Ok(runs)
+    /// A run with only the equation whose start tag was read last.
+    fn equation(&mut self) -> Result<Run> {
+        let index = self.equations_read.wrapping_sub(1);
+        self.skip()?;
+        let equation = self.equations.get(index).filter(|e| !e.latex.is_empty());
+        Ok(Run {
+            children: equation
+                .cloned()
+                .map(RunChild::Equation)
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        })
     }
 
     fn paragraph_property(&mut self) -> Result<(Option<String>, Option<NumberingProperty>)> {
@@ -347,10 +353,10 @@ impl<'a> Reader<'a> {
         while let Some(event) = self.next_in("rPr")? {
             let Event::Start(e) = event else { continue };
             match local(&e) {
-                "b" => property.bold = true,
-                "i" => property.italic = true,
-                "u" => property.underline = true,
-                "strike" | "dstrike" => property.strike = true,
+                "b" => property.bold = is_on(&e)?,
+                "i" => property.italic = is_on(&e)?,
+                "u" => property.underline = value(&e)?.as_deref() != Some("none"),
+                "strike" | "dstrike" => property.strike |= is_on(&e)?,
                 "color" => {
                     property.color = Some(attribute(&e, "val")?.unwrap_or_else(|| "auto".into()))
                 }
@@ -406,7 +412,7 @@ impl<'a> Reader<'a> {
             let Event::Start(e) = event else { continue };
             match local(&e) {
                 "p" => paragraphs.push(self.paragraph()?),
-                "tbl" => self.skip()?,
+                "tbl" | "sdtPr" => self.skip()?,
                 _ => {}
             }
         }
@@ -419,7 +425,7 @@ impl<'a> Reader<'a> {
             let Event::Start(e) = event else { continue };
             match local(&e) {
                 "tr" => rows.push(self.table_row()?),
-                "tblPr" | "tblGrid" => self.skip()?,
+                "tblPr" | "tblGrid" | "sdtPr" => self.skip()?,
                 _ => {}
             }
         }
@@ -431,30 +437,22 @@ impl<'a> Reader<'a> {
         while let Some(event) = self.next_in("tr")? {
             let Event::Start(e) = event else { continue };
             match local(&e) {
-                "tc" => cells.push(self.cell_content("tc")?),
-                "trPr" => self.skip()?,
+                "tc" => cells.push(self.cell_content()?),
+                "trPr" | "sdtPr" => self.skip()?,
                 _ => {}
             }
         }
         Ok(cells)
     }
 
-    fn structured_data_tag(&mut self) -> Result<Vec<CellContent>> {
-        self.cell_content("sdt")
-    }
-
-    fn cell_content(&mut self, parent: &str) -> Result<Vec<CellContent>> {
+    fn cell_content(&mut self) -> Result<Vec<CellContent>> {
         let mut content = Vec::new();
-        while let Some(event) = self.next_in(parent)? {
+        while let Some(event) = self.next_in("tc")? {
             let Event::Start(e) = event else { continue };
             match local(&e) {
                 "p" => content.push(CellContent::Paragraph(self.paragraph()?)),
                 "tbl" => content.push(CellContent::Table(self.table()?)),
-                "sdt" if parent == "tc" => {
-                    content.push(CellContent::StructuredDataTag(self.structured_data_tag()?))
-                }
                 "tcPr" | "sdtPr" => self.skip()?,
-                "r" if parent == "sdt" => drop(self.run()?),
                 _ => {}
             }
         }
@@ -543,6 +541,14 @@ fn attribute(element: &BytesStart, name: &str) -> Result<Option<String>> {
 /// `w:val`
 fn value(element: &BytesStart) -> Result<Option<String>> {
     attribute(element, "val")
+}
+
+/// Whether an on/off property such as `w:b` is on. It is when there is no value.
+fn is_on(element: &BytesStart) -> Result<bool> {
+    Ok(!matches!(
+        value(element)?.as_deref(),
+        Some("0" | "false" | "off")
+    ))
 }
 
 /// Zero when the attribute is missing.

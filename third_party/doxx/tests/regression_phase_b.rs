@@ -805,3 +805,147 @@ fn text_metadata_loader_keeps_image_markers_without_a_temp_session() {
             .any(|e| matches!(e, DocumentElement::Image { .. }))
     );
 }
+
+/// The text of every element, one line each.
+fn shown(body: &str) -> Vec<String> {
+    let xml = format!(
+        r#"<w:document xmlns:w="w" xmlns:m="m" xmlns:r="r"><w:body>{body}</w:body></w:document>"#
+    );
+    let join = |runs: &[FormattedRun]| runs.iter().map(|run| run.text.as_str()).collect();
+    load_document_xml(xml.as_bytes())
+        .unwrap()
+        .elements
+        .iter()
+        .map(|element| match element {
+            DocumentElement::Paragraph { runs } => join(runs),
+            DocumentElement::Heading { text, .. } => format!("# {text}"),
+            DocumentElement::Equation { latex, .. } => format!("= {latex}"),
+            DocumentElement::Table { table } => table
+                .headers
+                .iter()
+                .chain(table.rows.iter().flatten())
+                .map(|cell| cell.content.as_str())
+                .collect::<Vec<_>>()
+                .join("|"),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+fn text(text: &str) -> String {
+    format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+}
+
+#[test]
+fn links_insertions_and_content_controls_show_their_text() {
+    let paragraph = format!(
+        r#"<w:p>{}<w:hyperlink r:id="x">{}</w:hyperlink>{}<w:ins>{}<w:del>{}</w:del></w:ins>{}<w:sdt><w:sdtPr/><w:sdtContent>{}</w:sdtContent></w:sdt>{}</w:p>"#,
+        text("See "),
+        text("the link"),
+        text(", then "),
+        text("the addition"),
+        text("GONE"),
+        text(", and "),
+        text("the choice"),
+        text("."),
+    );
+    let line = "See the link, then the addition, and the choice.";
+    assert_eq!(shown(&paragraph), [line]);
+    // In order, inside one or more block content controls.
+    let control = |inside: &str| {
+        format!("<w:sdt><w:sdtPr><w:alias/></w:sdtPr><w:sdtContent>{inside}</w:sdtContent></w:sdt>")
+    };
+    let cell = |inside: &str| format!("<w:tbl><w:tr><w:tc>{inside}</w:tc></w:tr></w:tbl>");
+    let before = format!("<w:p>{}</w:p>", text("Before, a sentence."));
+    assert_eq!(
+        shown(&(before + &control(&(control(&paragraph) + &cell(&paragraph))))),
+        ["Before, a sentence.", line, line]
+    );
+    assert_eq!(shown(&cell(&control(&control(&paragraph)))), [line]);
+}
+
+#[test]
+fn switched_off_formatting_is_off() {
+    let formatting = |properties: &str| {
+        let xml = format!(
+            r#"<w:document xmlns:w="w"><w:p><w:r><w:rPr>{properties}</w:rPr><w:t>A sentence, really.</w:t></w:r></w:p></w:document>"#
+        );
+        match &load_document_xml(xml.as_bytes()).unwrap().elements[..] {
+            [DocumentElement::Paragraph { runs }] => {
+                let f = &runs[0].formatting;
+                [f.bold, f.italic, f.underline, f.strikethrough]
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    for off in ["0", "false", "off"] {
+        let properties = format!(
+            r#"<w:b w:val="{off}"/><w:i w:val="{off}"/><w:u w:val="none"/><w:strike w:val="{off}"/><w:dstrike w:val="{off}"/>"#
+        );
+        assert_eq!(formatting(&properties), [false; 4], "{off}");
+    }
+    assert_eq!(
+        formatting(
+            r#"<w:b/><w:i w:val="1"/><w:u w:val="single"/><w:strike/><w:dstrike w:val="0"/>"#
+        ),
+        [true; 4]
+    );
+}
+
+#[test]
+fn equations_stay_in_their_own_paragraph() {
+    let math = |text: &str| format!("<m:oMath><m:r><m:t>{text}</m:t></m:r></m:oMath>");
+    let plain = |line: &str| format!("<w:p>{}</w:p>", text(line));
+    let body = [
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Title</w:t></w:r></w:p>"#
+            .to_owned(),
+        "<w:p/><m:oMath/>".into(),
+        plain("One, a sentence."),
+        format!(
+            "<w:p>{}{}{}</w:p>",
+            text("Where "),
+            math("a"),
+            text(" is small.")
+        ),
+        plain("Two, a sentence."),
+        format!("<w:p><m:oMathPara>{}</m:oMathPara></w:p>", math("b")),
+        plain("Three, a sentence."),
+        format!(
+            "<w:tbl><w:tr><w:tc><w:p>{}</w:p></w:tc></w:tr></w:tbl>",
+            math("c")
+        ),
+        plain("Four, a sentence."),
+    ]
+    .concat();
+    assert_eq!(
+        shown(&body),
+        [
+            "# Title",
+            "One, a sentence.",
+            "Where $a$ is small.",
+            "Two, a sentence.",
+            "= b",
+            "Three, a sentence.",
+            "$c$",
+            "Four, a sentence.",
+        ]
+    );
+}
+
+#[test]
+fn contents_entries_are_not_headings() {
+    let line = |style: &str, page: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:hyperlink><w:r><w:rPr><w:b/></w:rPr><w:t>Closed Issues</w:t>{page}</w:r></w:hyperlink></w:p>"#
+        )
+    };
+    assert_eq!(shown(&line("Normal", "")), ["# Closed Issues"]);
+    assert_eq!(shown(&line("TOC1", "")), ["Closed Issues"]);
+    for page in ["12", "IX"] {
+        let page_xml = format!("<w:tab/><w:t>{page}</w:t>");
+        assert_eq!(
+            shown(&line("Obsah1", &page_xml)),
+            [format!("Closed Issues\t{page}")]
+        );
+    }
+}

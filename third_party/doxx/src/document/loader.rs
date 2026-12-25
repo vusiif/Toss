@@ -12,7 +12,7 @@ use std::path::Path;
 use super::models::*;
 use super::wordml;
 // Import I/O functions
-use super::io::{merge_display_equations, validate_docx_file};
+use super::io::validate_docx_file;
 // Import cleanup functions
 use super::cleanup::{clean_word_list_markers, estimate_page_count};
 // Import numbering management
@@ -28,9 +28,7 @@ use super::parsing::heading::{detect_heading_from_text, detect_heading_with_numb
 // Import table extraction
 use super::parsing::table::extract_table_data;
 // Import equation processing
-use super::parsing::equation::{
-    extract_equations_from_xml, extract_inline_equation_positions_from_xml, ParagraphContent,
-};
+use super::parsing::equation::extract_equations_from_xml;
 
 /// Main document loading function that orchestrates the entire parsing process
 ///
@@ -84,7 +82,13 @@ fn load_document_inner(
     // Parse DOCX XML directly from safe, bounded in-memory package parts
     let failure = |e| anyhow::anyhow!("Failed to parse document XML: {e}");
     let document_xml = part_text(&package.document_xml).map_err(failure)?;
-    let document = wordml::Document::parse(&document_xml).map_err(failure)?;
+    // Skip the extra pass when there are no equations.
+    let equations = if document_xml.contains("<m:oMath") {
+        extract_equations_from_xml(&document_xml).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let document = wordml::Document::parse(&document_xml, equations).map_err(failure)?;
     let numberings = package
         .numbering_xml
         .as_deref()
@@ -128,55 +132,51 @@ fn load_document_inner(
                 let list_info = detect_list_from_paragraph_numbering(para);
 
                 // Check for images in this paragraph with stable relationship ID lookup
-                for child in &para.children {
-                    if let wordml::ParagraphChild::Run(run) = child {
-                        for run_child in &run.children {
-                            if let wordml::RunChild::Drawing(drawing) = run_child {
-                                if image_options.enabled {
-                                    let (rel_id, width, height) = match drawing {
-                                        Some(wordml::DrawingData::Pic(pic)) => {
-                                            let w = if pic.size.0 > 0 {
-                                                Some(pic.size.0 / 9525)
-                                            } else {
-                                                None
-                                            };
-                                            let h = if pic.size.1 > 0 {
-                                                Some(pic.size.1 / 9525)
-                                            } else {
-                                                None
-                                            };
-                                            (Some(pic.id.clone()), w, h)
-                                        }
-                                        _ => (None, None, None),
-                                    };
-
-                                    let image_path = rel_id
-                                        .as_ref()
-                                        .and_then(|rid| {
-                                            image_extractor.as_ref()?.get_image_path(rid)
-                                        })
-                                        .cloned();
-                                    let has_media = image_path.is_some()
-                                        || (!materialize_images
-                                            && rel_id
-                                                .as_ref()
-                                                .and_then(|rid| package.document_rels.get(rid))
-                                                .is_some_and(|rel| {
-                                                    !rel.is_external
-                                                        && package.media_names.contains(&rel.target)
-                                                }));
-                                    if has_media {
-                                        elements.push(DocumentElement::Image {
-                                            description: format!(
-                                                "Image ({})",
-                                                rel_id.as_deref().unwrap_or("inline")
-                                            ),
-                                            width,
-                                            height,
-                                            relationship_id: rel_id,
-                                            image_path,
-                                        });
+                for run in &para.runs {
+                    for run_child in &run.children {
+                        if let wordml::RunChild::Drawing(drawing) = run_child {
+                            if image_options.enabled {
+                                let (rel_id, width, height) = match drawing {
+                                    Some(wordml::DrawingData::Pic(pic)) => {
+                                        let w = if pic.size.0 > 0 {
+                                            Some(pic.size.0 / 9525)
+                                        } else {
+                                            None
+                                        };
+                                        let h = if pic.size.1 > 0 {
+                                            Some(pic.size.1 / 9525)
+                                        } else {
+                                            None
+                                        };
+                                        (Some(pic.id.clone()), w, h)
                                     }
+                                    _ => (None, None, None),
+                                };
+
+                                let image_path = rel_id
+                                    .as_ref()
+                                    .and_then(|rid| image_extractor.as_ref()?.get_image_path(rid))
+                                    .cloned();
+                                let has_media = image_path.is_some()
+                                    || (!materialize_images
+                                        && rel_id
+                                            .as_ref()
+                                            .and_then(|rid| package.document_rels.get(rid))
+                                            .is_some_and(|rel| {
+                                                !rel.is_external
+                                                    && package.media_names.contains(&rel.target)
+                                            }));
+                                if has_media {
+                                    elements.push(DocumentElement::Image {
+                                        description: format!(
+                                            "Image ({})",
+                                            rel_id.as_deref().unwrap_or("inline")
+                                        ),
+                                        width,
+                                        height,
+                                        relationship_id: rel_id,
+                                        image_path,
+                                    });
                                 }
                             }
                         }
@@ -192,47 +192,56 @@ fn load_document_inner(
                 // are always emitted as plain paragraphs regardless of the parent style.
                 let mut formatted_runs = Vec::new();
                 let mut textbox_groups: Vec<Vec<String>> = Vec::new();
+                let mut display_equations = Vec::new();
+                let mut has_inline_equation = false;
 
-                for child in &para.children {
-                    if let wordml::ParagraphChild::Run(run) = child {
-                        let run_formatting = extract_run_formatting(run);
-                        let mut run_text = String::new();
+                for run in &para.runs {
+                    let run_formatting = extract_run_formatting(run);
+                    let mut run_text = String::new();
 
-                        for child in &run.children {
-                            match child {
-                                wordml::RunChild::Text(text_elem) => {
-                                    run_text.push_str(text_elem);
-                                }
-                                wordml::RunChild::Break => {
-                                    run_text.push('\n');
-                                }
-                                wordml::RunChild::Tab => {
-                                    run_text.push('\t');
-                                }
-                                wordml::RunChild::Drawing(drawing) => {
-                                    if let Some(wordml::DrawingData::TextBox(paragraphs)) = drawing
-                                    {
-                                        let mut group = Vec::new();
-                                        for para in paragraphs {
-                                            let text = extract_paragraph_text(para);
-                                            if !text.is_empty() {
-                                                group.push(text);
-                                            }
+                    for child in &run.children {
+                        match child {
+                            wordml::RunChild::Text(text_elem) => {
+                                run_text.push_str(text_elem);
+                            }
+                            wordml::RunChild::Break => {
+                                run_text.push('\n');
+                            }
+                            wordml::RunChild::Tab => {
+                                run_text.push('\t');
+                            }
+                            wordml::RunChild::Equation(equation) if equation.is_inline => {
+                                has_inline_equation = true;
+                                run_text.push_str(&format!("${}$", equation.latex));
+                            }
+                            wordml::RunChild::Equation(equation) => {
+                                display_equations.push(DocumentElement::Equation {
+                                    latex: equation.latex.clone(),
+                                    fallback: equation.fallback.clone(),
+                                });
+                            }
+                            wordml::RunChild::Drawing(drawing) => {
+                                if let Some(wordml::DrawingData::TextBox(paragraphs)) = drawing {
+                                    let mut group = Vec::new();
+                                    for para in paragraphs {
+                                        let text = extract_paragraph_text(para);
+                                        if !text.is_empty() {
+                                            group.push(text);
                                         }
-                                        if !group.is_empty() {
-                                            textbox_groups.push(group);
-                                        }
+                                    }
+                                    if !group.is_empty() {
+                                        textbox_groups.push(group);
                                     }
                                 }
                             }
                         }
+                    }
 
-                        if !run_text.is_empty() {
-                            formatted_runs.push(FormattedRun {
-                                text: run_text,
-                                formatting: run_formatting,
-                            });
-                        }
+                    if !run_text.is_empty() {
+                        formatted_runs.push(FormattedRun {
+                            text: run_text,
+                            formatting: run_formatting,
+                        });
                     }
                 }
 
@@ -314,7 +323,13 @@ fn load_document_inner(
                                 &TextFormatting::default()
                             };
 
-                            let level = detect_heading_from_text(&total_text, first_formatting);
+                            let level = if has_inline_equation
+                                || is_contents_entry(para_style, &total_text)
+                            {
+                                None
+                            } else {
+                                detect_heading_from_text(&total_text, first_formatting)
+                            };
                             if let Some(level) = level {
                                 elements.push(DocumentElement::Heading {
                                     level,
@@ -332,6 +347,8 @@ fn load_document_inner(
                         }
                     }
                 }
+
+                elements.extend(display_equations);
 
                 // Emit each text box as a distinct TextBox element (one per shape)
                 for group in textbox_groups {
@@ -351,117 +368,12 @@ fn load_document_inner(
         }
     }
 
-    // Reuse the bounded, validated package bytes. Avoid reopening/decompressing
-    // the ZIP, and skip both full XML equation passes when no OMML is present.
-    let equation_xml = Some(document_xml.as_ref()).filter(|xml| xml.contains("<m:oMath"));
-    let inline_paragraphs = equation_xml
-        .map(|xml| extract_inline_equation_positions_from_xml(xml).unwrap_or_default())
-        .unwrap_or_default();
-    let equation_infos = equation_xml
-        .map(|xml| extract_equations_from_xml(xml).unwrap_or_default())
-        .unwrap_or_default();
-
-    // Create a map of paragraph index -> display equations
-    let mut display_equations_by_para: std::collections::HashMap<usize, Vec<DocumentElement>> =
-        std::collections::HashMap::new();
-
-    for eq in equation_infos.iter() {
-        if !eq.is_inline {
-            display_equations_by_para
-                .entry(eq.paragraph_index)
-                .or_default()
-                .push(DocumentElement::Equation {
-                    latex: eq.latex.clone(),
-                    fallback: eq.fallback.clone(),
-                });
-        }
-    }
-
-    // Integrate inline equations into paragraphs and insert display equations at correct positions
-    let mut elements_with_equations = Vec::new();
-    let mut para_index = 0;
-
-    for element in elements {
-        match element {
-            DocumentElement::Paragraph { runs } => {
-                para_index += 1;
-
-                // Check if this paragraph has inline equations
-                if let Some(content_items) = inline_paragraphs.get(&para_index) {
-                    // Check if there are actually any inline equations in this paragraph
-                    let has_actual_equations = content_items
-                        .iter()
-                        .any(|item| matches!(item, ParagraphContent::InlineEquation { .. }));
-
-                    if has_actual_equations {
-                        // Reconstruct paragraph with inline equations in correct positions
-                        let mut new_runs = Vec::new();
-                        let mut accumulated_text = String::new();
-
-                        for content in content_items {
-                            match content {
-                                ParagraphContent::Text(text) => {
-                                    accumulated_text.push_str(text);
-                                }
-                                ParagraphContent::InlineEquation { latex, fallback: _ } => {
-                                    // Flush accumulated text before equation
-                                    if !accumulated_text.is_empty() {
-                                        new_runs.push(FormattedRun {
-                                            text: accumulated_text.clone(),
-                                            formatting: TextFormatting::default(),
-                                        });
-                                        accumulated_text.clear();
-                                    }
-                                    // Add inline equation with $ delimiters
-                                    new_runs.push(FormattedRun {
-                                        text: format!("${latex}$"),
-                                        formatting: TextFormatting::default(),
-                                    });
-                                }
-                            }
-                        }
-
-                        // Flush any remaining text
-                        if !accumulated_text.is_empty() {
-                            new_runs.push(FormattedRun {
-                                text: accumulated_text,
-                                formatting: TextFormatting::default(),
-                            });
-                        }
-
-                        elements_with_equations.push(DocumentElement::Paragraph { runs: new_runs });
-                    } else {
-                        // No actual equations, preserve original runs with formatting
-                        elements_with_equations.push(DocumentElement::Paragraph { runs });
-                    }
-                } else {
-                    // Check if this paragraph is actually a display equation
-                    if let Some(display_eqs) = display_equations_by_para.get(&para_index) {
-                        // This paragraph contains display equation(s)
-                        for eq in display_eqs {
-                            elements_with_equations.push(eq.clone());
-                        }
-                    } else {
-                        // Regular paragraph without equations
-                        elements_with_equations.push(DocumentElement::Paragraph { runs });
-                    }
-                }
-            }
-            _ => {
-                elements_with_equations.push(element);
-            }
-        }
-    }
-
     // Post-process to group consecutive list items (only for text-based lists)
     // Word numbering-based lists are already properly formatted
-    let elements = group_list_items(elements_with_equations);
+    let elements = group_list_items(elements);
 
     // Clean up Word list markers
     let elements = clean_word_list_markers(elements);
-
-    // Merge display equations into the final element list at correct positions
-    let elements = merge_display_equations(elements, display_equations_by_para);
 
     let metadata = DocumentMetadata {
         file_path: file_path.to_string_lossy().to_string(),
@@ -479,6 +391,21 @@ fn load_document_inner(
         elements,
         image_options,
         image_session: image_extractor,
+    })
+}
+
+/// Whether a paragraph is a line of a table of contents. Style names differ
+/// between languages, so a page number after a tab counts too.
+fn is_contents_entry(style: &str, text: &str) -> bool {
+    let toc = style.split_at_checked(3).is_some_and(|(name, level)| {
+        name.eq_ignore_ascii_case("toc")
+            && level.trim_start().starts_with(|c: char| c.is_ascii_digit())
+    });
+    toc || text.trim_end().rsplit_once('\t').is_some_and(|(_, page)| {
+        !page.is_empty()
+            && page
+                .chars()
+                .all(|c| c.is_ascii_digit() || "ivxlcIVXLC".contains(c))
     })
 }
 
