@@ -137,10 +137,12 @@ fn read_book(
     if read_part(&mut zip, "mimetype", 32)? != b"application/epub+zip" {
         return Err("invalid EPUB mimetype".into());
     }
-    if zip
-        .file_names()
-        .any(|name| matches!(name, "META-INF/encryption.xml" | "META-INF/rights.xml"))
-    {
+    if zip.file_names().any(|name| {
+        matches!(
+            name.as_deref(),
+            Ok("META-INF/encryption.xml" | "META-INF/rights.xml")
+        )
+    }) {
         return Err(BookError::Encrypted(
             "encrypted, obfuscated or DRM-protected EPUBs are not supported".into(),
         ));

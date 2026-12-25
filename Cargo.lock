@@ -122,15 +122,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arbitrary"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
-dependencies = [
- "derive_arbitrary",
-]
-
-[[package]]
 name = "arboard"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -360,7 +351,7 @@ dependencies = [
  "log",
  "quick-xml 0.42.0",
  "serde",
- "zip 9.9.0",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -814,17 +805,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
-name = "derive_arbitrary"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "derive_more"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -919,7 +899,7 @@ dependencies = [
 [[package]]
 name = "docxide-pdf"
 version = "0.19.0"
-source = "git+https://github.com/vusiif/WorDF.git?rev=550fb3b929e7efcaf415027e7996597a6795df4e#550fb3b929e7efcaf415027e7996597a6795df4e"
+source = "git+https://github.com/vusiif/WorDF.git?rev=1e24d1065e51f32dc95f673a9afa8cb848ef796c#1e24d1065e51f32dc95f673a9afa8cb848ef796c"
 dependencies = [
  "image",
  "log",
@@ -931,7 +911,7 @@ dependencies = [
  "subsetter",
  "ttf-parser",
  "unicode-linebreak",
- "zip 8.6.0",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -1695,7 +1675,7 @@ dependencies = [
  "cfb 0.10.0",
  "flate2",
  "quick-xml 0.42.0",
- "zip 9.9.0",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -3177,9 +3157,9 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rwml"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc7ff1edeccc921f1af47501d71ec41e5a7ff92fc71f4c9757ae93cd27d26122"
+checksum = "620ee710f5ba70a6d7a8930961b11ca1623ceac0876ec7f910626fc6ba109aeb"
 dependencies = [
  "cfb 0.10.0",
  "encoding_rs",
@@ -3187,7 +3167,7 @@ dependencies = [
  "quick-xml 0.41.0",
  "thiserror 2.0.24",
  "wasm-bindgen",
- "zip 2.6.1",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -3900,7 +3880,7 @@ dependencies = [
  "windows-sys 0.101.0",
  "winit",
  "wordf",
- "zip 8.6.0",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -3919,7 +3899,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "zip 9.9.0",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -3943,12 +3923,6 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
-
-[[package]]
-name = "typed-path"
-version = "0.12.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54ec2755506471f54baf5e4bb5499d8e510cc1caf271270e778a736bd2d7336c"
 
 [[package]]
 name = "typed-path"
@@ -4809,13 +4783,13 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 [[package]]
 name = "wordf"
 version = "1.1.0"
-source = "git+https://github.com/vusiif/WorDF.git?rev=550fb3b929e7efcaf415027e7996597a6795df4e#550fb3b929e7efcaf415027e7996597a6795df4e"
+source = "git+https://github.com/vusiif/WorDF.git?rev=1e24d1065e51f32dc95f673a9afa8cb848ef796c#1e24d1065e51f32dc95f673a9afa8cb848ef796c"
 dependencies = [
  "cfb 0.10.0",
  "docxide-pdf",
  "imagesize",
  "rwml",
- "zip 2.6.1",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -4999,38 +4973,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "2.6.1"
+version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
-dependencies = [
- "arbitrary",
- "crc32fast",
- "crossbeam-utils",
- "flate2",
- "indexmap",
- "memchr",
- "zopfli",
-]
-
-[[package]]
-name = "zip"
-version = "8.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
-dependencies = [
- "crc32fast",
- "flate2",
- "indexmap",
- "memchr",
- "typed-path 0.12.4",
- "zopfli",
-]
-
-[[package]]
-name = "zip"
-version = "9.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
@@ -5040,8 +4985,8 @@ dependencies = [
  "libc",
  "memchr",
  "nix 0.32.0",
- "typed-path 0.13.0",
- "windows-sys 0.61.2",
+ "typed-path",
+ "windows-sys 0.101.0",
  "zeroize",
  "zopfli",
 ]

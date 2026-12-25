@@ -126,10 +126,10 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 - WorDF 1.1.0 (GPL-3.0-or-later) provides DOC and DOCX preview when
   `word-pdf` is enabled on Windows or Linux. The library and its patched
   docxide-pdf 0.19.0 renderer (Apache-2.0) are pinned to commit
-  `550fb3b929e7efcaf415027e7996597a6795df4e` from
+  `1e24d1065e51f32dc95f673a9afa8cb848ef796c` from
   <https://github.com/vusiif/WorDF>. Toss uses the system fonts and leaves
   WorDF's optional bundled CJK font disabled. The preview worker runs as
-  a child of the Toss executable. Package checks use the direct `zip` 8.6.0
+  a child of the Toss executable. Package checks use the direct `zip` 9.10.1
   dependency. Refresh the dependency inventory and notices for each release.
 
 | Crate | License | Role | GPL-3.0-or-later compatible |
@@ -153,7 +153,7 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 |---|---|---|---|---|
 | `doxx` | 0.1.4 (adapted) | MIT | Terminal document viewer & document model (`third_party/doxx`) | YES |
 | `docx-rs` | 0.4.18 | MIT | Word OpenXML parser | YES |
-| `rwml` | 0.1.4 | MIT | Legacy Word reader with default features disabled | YES |
+| `rwml` | 0.1.5 | MIT | Legacy Word reader with default features disabled | YES |
 | `cfb` | 0.10.0 | MIT | Compound file access for legacy Word documents | YES |
 | `ratatui` | 0.30.2 | MIT | Terminal UI framework for document viewer | YES |
 | `crossterm` | 0.29.0 | MIT | Terminal manipulation and event handling | YES |

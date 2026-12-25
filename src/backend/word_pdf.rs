@@ -65,7 +65,7 @@ fn validate_package(bytes: &[u8]) -> Result<(), TossError> {
     let mut names = std::collections::HashSet::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(invalid)?;
-        let name = doxx::document::package::sanitize_zip_path(entry.name())
+        let name = doxx::document::package::sanitize_zip_path(&entry.name().map_err(invalid)?)
             .map_err(|e| TossError::other(e.to_string()))?
             .to_ascii_lowercase();
         let limit = if name == "word/document.xml" {
