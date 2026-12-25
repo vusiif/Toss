@@ -575,26 +575,20 @@ sample. Avoid posting private documents.
 
 Toss uses libarchive/zlib/liblzma for archives, Windows imaging and Media
 Foundation APIs, and a narrowly configured FFmpeg HEVC fallback. Word terminal
-reading adapts **doxx 0.1.4** (MIT, Brandon Greenwell), using docx-rs, and uses
+reading adapts **doxx 0.1.4** (MIT, Brandon Greenwell), using **docx-rs 0.4.22**, and uses
 **rwml 0.1.5** for binary DOC. PDF rendering uses **Hayro 0.10.0**. Word-to-PDF
 preview uses WorDF and its **docxide-pdf 0.19.0** backend. The internal
 **toss-sheet** viewer selectively adapts xleak 0.2.6 and uses the vendored
 Calamine 0.40.0. File type detection uses **KindProbe 0.2.1**, and WebP images
 use **image-webp 0.2.5**. Exact dependency versions are in `Cargo.lock`.
 
-The local **xml-rs 0.8.29** adaptation adds a default-off
-`toss-omit-namespace-maps` feature, enabled only for the audited Word reader.
-It omits unused namespace snapshots while retaining qualified-name validation;
-other consumers must not enable it without review. The upstream crate archive
-SHA256 is `e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7`.
 The doxx 0.1.4 crate archive SHA256 is
 `5eb8c750f34bb9a8756fea542618521e8cf0138681f50e9073abbd1a24f4ea6b`.
 Vendored doxx contains Toss-specific loader, rendering, resource-budget and UI
 adaptations; it is not an unmodified upstream distribution.
 
 Original licence texts are retained with vendored sources, including
-[the doxx licence](third_party/doxx/LICENSE),
-[the xml-rs licence](third_party/xml-rs/LICENSE), and
+[the doxx licence](third_party/doxx/LICENSE) and
 [PDF asset licensing](third_party/pdf-assets/LICENSE.txt).
 The three binary DOC test fixtures come from rwml 0.1.4's repository-owned
 synthetic benchmark corpus, exported with LibreOffice's Word 97 filter;

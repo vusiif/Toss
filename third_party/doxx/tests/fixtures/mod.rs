@@ -1,5 +1,5 @@
 use doxx::zip::ZipWriter;
-use doxx::zip::write::FileOptions;
+use doxx::zip::write::SimpleFileOptions;
 use std::io::{Cursor, Write};
 
 pub struct SyntheticDocx {
@@ -100,8 +100,8 @@ impl SyntheticDocx {
         let mut buffer = Vec::new();
         {
             let mut zip = ZipWriter::new(Cursor::new(&mut buffer));
-            let options =
-                FileOptions::default().compression_method(doxx::zip::CompressionMethod::Deflated);
+            let options = SimpleFileOptions::default()
+                .compression_method(doxx::zip::CompressionMethod::Deflated);
 
             // [Content_Types].xml
             zip.start_file("[Content_Types].xml", options).unwrap();

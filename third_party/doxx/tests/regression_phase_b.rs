@@ -11,7 +11,7 @@ use doxx::{
     image,
     ui::{App, AppOptions},
     zip::ZipWriter,
-    zip::write::FileOptions,
+    zip::write::SimpleFileOptions,
 };
 use fixtures::SyntheticDocx;
 use std::io::{Cursor, Write};
@@ -142,7 +142,8 @@ fn test_missing_and_duplicate_main_document() {
     let mut buffer = Vec::new();
     {
         let mut zip = ZipWriter::new(Cursor::new(&mut buffer));
-        let opt = FileOptions::default().compression_method(doxx::zip::CompressionMethod::Deflated);
+        let opt =
+            SimpleFileOptions::default().compression_method(doxx::zip::CompressionMethod::Deflated);
         zip.start_file("[Content_Types].xml", opt).unwrap();
         zip.write_all(b"<Types/>").unwrap();
         zip.finish().unwrap();
@@ -164,6 +165,56 @@ fn test_missing_and_duplicate_main_document() {
         "Package with duplicate main document entries must return DuplicateMainDocument, got: {:?}",
         err_dup
     );
+
+    // The same name twice, which the ZIP reader would merge into one entry
+    let mut same = SyntheticDocx::new("<w:p/>")
+        .with_extra_entry("word/documenX.xml", b"<w:document/>")
+        .build_bytes();
+    for at in 0..same.len() - 17 {
+        if &same[at..at + 17] == b"word/documenX.xml" {
+            same[at + 12] = b't';
+        }
+    }
+    let err_same = DocxPackage::from_bytes(&same).unwrap_err();
+    assert!(err_same.to_string().contains("Duplicate"), "{err_same}");
+}
+
+fn load_document_xml(xml: &[u8]) -> Result<Document, String> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("word/document.xml", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(xml).unwrap();
+    let mut file = tempfile::Builder::new().suffix(".docx").tempfile().unwrap();
+    file.write_all(&zip.finish().unwrap().into_inner()).unwrap();
+    load_document(file.path(), ImageOptions::default()).map_err(|err| err.to_string())
+}
+
+const FALLBACK: &str = r#"<w:document xmlns:w="w" xmlns:mc="mc"><w:body><w:p><w:r><w:t>BODY</w:t>
+<mc:AlternateContent><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent></w:r></w:p></w:body></w:document>"#;
+
+#[test]
+fn a_document_cut_off_anywhere_is_an_error() {
+    assert!(load_document_xml(FALLBACK.as_bytes()).is_ok());
+    for end in 0..FALLBACK.len() {
+        load_document_xml(&FALLBACK.as_bytes()[..end]).unwrap_err();
+    }
+    let damaged = FALLBACK.replace("<w:pict/>", "&unknown;");
+    load_document_xml(damaged.as_bytes()).unwrap_err();
+}
+
+#[test]
+fn utf16_documents_are_read() {
+    let xml = format!(r#"<?xml version="1.0" encoding="UTF-16"?>{FALLBACK}"#);
+    let little: Vec<u8> = xml.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let big: Vec<u8> = xml.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    for bytes in [
+        [&b"\xff\xfe"[..], &little].concat(),
+        [&b"\xfe\xff"[..], &big].concat(),
+    ] {
+        let document = load_document_xml(&bytes).unwrap();
+        assert!(format!("{:?}", document.elements).contains("BODY"));
+        load_document_xml(&bytes[..bytes.len() - 1]).unwrap_err();
+    }
 }
 
 #[test]

@@ -9,7 +9,7 @@
 - **Author**: Brandon Greenwell <greenwell.brandon@gmail.com>
 - **License**: MIT (see [LICENSE](LICENSE))
 - **SHA-256 of `.crate` tarball**: `5EB8C750F34BB9A8756FEA542618521E8CF0138681F50E9073ABBD1A24F4EA6B`
-- **Underlying Parser**: `docx-rs 0.4.18` (SHA-256 `3F21BE13B97BD2924F30323D674F5A8DB382964972825ABD93F30D08F21DAD98`)
+- **Underlying Parser**: `docx-rs 0.4.22` (SHA-256 `7FDF00E8AF6D0B3E92D4BBF9B76F773D8B84EA80F310324AD16CBDC2E653E02C`)
 
 ## Role in Toss
 
@@ -42,10 +42,12 @@ the same file. Windows behaviour is unchanged.
   preventing orphan-name collisions, and shares dimensions for aliased targets.
   Legacy DOC handling is unchanged.
 
-- The Word dependency activates the audited default-off xml-rs 0.8.29 local
-  patch to omit unused StartElement namespace snapshots. QName resolution and
-  namespace validation remain upstream behavior. See ../xml-rs/ORIGIN.md;
-  re-audit this optimization whenever the reader dependency is upgraded.
+- `check_well_formed` in the loader runs before docx-rs 0.4.22, whose skipping
+  loops never end on damaged or cut-off XML. It also rejects undeclared
+  prefixes and unknown entities. UTF-16 parts are converted to UTF-8 first.
+  Toss calls only `FromXML`, so the zip 8 that docx-rs brings is never used.
+  Packages are read with zip 9, which merges members of the same name, so the
+  package reader asks `has_duplicate_names` before it lists them.
 
 - Interactive viewer entry points use `App::new_lazy`: image decode occurs when
   paging reaches an image, with an eight-protocol LRU and existing decoded-byte

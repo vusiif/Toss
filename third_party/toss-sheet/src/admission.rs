@@ -88,13 +88,13 @@ fn preflight_mode(bytes: &[u8], strict_worksheets: bool) -> Result<()> {
     if archive.len() > MAX_ENTRIES {
         bail!("workbook ZIP has too many members");
     }
+    // The archive keeps only one of several members with the same name.
+    if archive.has_duplicate_names() {
+        bail!("duplicate workbook ZIP member");
+    }
     let mut declared = 0u64;
-    let mut names = HashSet::new();
     for i in 0..archive.len() {
         let file = archive.by_index(i)?;
-        if !names.insert(file.name()?.into_owned()) {
-            bail!("duplicate workbook ZIP member");
-        }
         if file.size() > MAX_MEMBER {
             bail!("declared workbook member exceeds 64 MiB expansion limit");
         }
@@ -360,6 +360,17 @@ mod tests {
             zip.write_all(text.as_bytes()).unwrap();
         }
         zip.finish().unwrap().into_inner()
+    }
+    #[test]
+    fn repeated_member_names_are_rejected() {
+        let mut bytes = zip(&[("a.xml", "<a/>"), ("b.xml", "<a/>")]);
+        for at in 0..bytes.len() - 5 {
+            if &bytes[at..at + 5] == b"b.xml" {
+                bytes[at] = b'a';
+            }
+        }
+        let error = preflight(&bytes).unwrap_err().to_string();
+        assert!(error.contains("duplicate"), "{error}");
     }
     #[test]
     fn central_directory_count_is_checked_before_indexing() {

@@ -14,7 +14,6 @@ The specifically approved Rust adaptations below are explicit exceptions.
 | [xz / liblzma](https://tukaani.org/xz/) | **5.8.5** | **0BSD** for liblzma | LZMA / LZMA2, so 7z entries can be read and written |
 | [unrarun](https://github.com/vusiif/unrarun) | **0.2.1** | **GPL-3.0-or-later** | RAR 1.5 to 7 decoder for encrypted archives, which libarchive cannot decrypt |
 | [FFmpeg](https://ffmpeg.org/) | **9.1** | **LGPL-2.1-or-later** (GPL components *not* enabled, see below) | software HEVC decode + BGRA conversion behind the `media` feature |
-| [xml-rs](https://github.com/kornelski/xml-rs) | **0.8.29** | **MIT** | Existing Word XML reader; default-off namespace snapshot optimization (xml-rs/ORIGIN.md) |
 | [calamine](https://github.com/tafia/calamine) | **0.40.0** | **MIT** | XLSX reader with worksheet path and cell line break fixes ([origin](calamine/ORIGIN.md)) |
 | [doxx](https://github.com/bgreenwell/doxx) | **0.1.4** | **MIT** | Terminal Word viewer adapted as internal crate (WORD_VIEWER.md §2) |
 
@@ -85,14 +84,9 @@ the feature-admission test exists to stop (Toss_AGENTS.md §49).
 
 ## Approved Rust adaptations
 
-The maintainer has authorized the existing doxx internal adapter and, on
-2026-10-27, the narrow xml-rs optimization documented in `xml-rs/ORIGIN.md`.
-xml-rs comes from the verified 0.8.29 published crate (archive SHA256
-`e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7`).
-Its default behavior is unchanged; only the Word dependency activates omission
-of the unused event namespace snapshot. Preserve QName validation, provenance,
-original license, patch contract and tests for both feature states. This is
-not permission to patch other vendored components or enable new codecs.
+The maintainer has authorized the existing doxx internal adapter. The xml-rs
+adaptation of 2026-10-27 was removed when docx-rs 0.4.22 moved to quick-xml.
+This is not permission to patch other vendored components or enable new codecs.
 
 ## Spreadsheet adaptations approved 2026-11-03
 

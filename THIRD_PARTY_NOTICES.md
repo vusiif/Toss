@@ -152,7 +152,7 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 | Crate / Component | Version | Upstream License | Role | GPL-3.0-or-later compatible |
 |---|---|---|---|---|
 | `doxx` | 0.1.4 (adapted) | MIT | Terminal document viewer & document model (`third_party/doxx`) | YES |
-| `docx-rs` | 0.4.18 | MIT | Word OpenXML parser | YES |
+| `docx-rs` | 0.4.22 | MIT | Word OpenXML parser | YES |
 | `rwml` | 0.1.5 | MIT | Legacy Word reader with default features disabled | YES |
 | `cfb` | 0.10.0 | MIT | Compound file access for legacy Word documents | YES |
 | `ratatui` | 0.30.2 | MIT | Terminal UI framework for document viewer | YES |
@@ -160,18 +160,12 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 | `quick-xml` | 0.42.0 | MIT | XML parser for OOXML relationships and equations | YES |
 | `image` | 0.25.10 | MIT OR Apache-2.0 | Pure-Rust image decoding (PNG, JPEG) for document images | YES |
 | `ratatui-image` | 11.1.0 | MIT | Terminal image widget and graphics protocol detection | YES |
-| `xml-rs` | 0.8.29 (adapted) | MIT | XML parser used by docx-rs | YES |
-| `zip` | 0.6.6 | MIT | Bounded ZIP reader for docx packages | YES |
+| `zip` | 9.10.1 | MIT | Bounded ZIP reader for docx packages | YES |
 | `tempfile` | 3 | MIT OR Apache-2.0 | RAII per-session temporary directory for image extraction | YES |
 | `regex`, `serde`, `serde_json`, `thiserror`, `anyhow`, `unicode-width`, `unicode-segmentation` | diverse | MIT OR Apache-2.0 | Support libraries for parsing, layout and error reporting | YES |
 
 Keep the [legacy DOC fixture license](tests/fixtures/word-legacy/LICENSE-rwml)
 and [origin record](tests/fixtures/word-legacy/ORIGIN.md) with the samples.
-The adapted `xml-rs` retains its [MIT license](third_party/xml-rs/LICENSE).
-The `doxx` dependency enables a patch that skips unused per-element
-namespace snapshots while retaining qualified name resolution and validation.
-Review the [patch contract](third_party/xml-rs/ORIGIN.md) before changing
-consumers or upgrading the parser.
 
 Toss also uses parts of the terminal and document stack through its EPUB,
 spreadsheet, and portable image features.

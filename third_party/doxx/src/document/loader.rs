@@ -5,6 +5,7 @@
 //! modules to transform a DOCX file into our internal Document representation.
 
 use anyhow::Result;
+use std::borrow::Cow;
 use std::path::Path;
 
 // Import types from the models module
@@ -80,24 +81,20 @@ fn load_document_inner(
     let file_size = std::fs::metadata(file_path).map(|m| m.len()).unwrap_or(0);
 
     // Parse DOCX XML directly from safe, bounded in-memory package parts
-    use docx_rs::FromXML;
-
-    let doc_bytes = strip_bom(&package.document_xml);
-    let document = docx_rs::Document::from_xml(doc_bytes)
-        .map_err(|e| anyhow::anyhow!("Failed to parse document XML: {e}"))?;
+    let failure = |e| anyhow::anyhow!("Failed to parse document XML: {e}");
+    let document_xml = part_text(&package.document_xml).map_err(failure)?;
+    let document = parse_part(&document_xml).map_err(failure)?;
 
     let mut docx = docx_rs::Docx::new().document(document);
 
-    if let Some(ref num_bytes) = package.numbering_xml {
-        let num_slice = strip_bom(num_bytes);
-        if let Ok(nums) = docx_rs::Numberings::from_xml(num_slice) {
-            docx = docx.numberings(nums);
+    if let Some(ref bytes) = package.numbering_xml {
+        if let Ok(numberings) = part_text(bytes).and_then(|xml| parse_part(&xml)) {
+            docx = docx.numberings(numberings);
         }
     }
 
-    if let Some(ref style_bytes) = package.styles_xml {
-        let style_slice = strip_bom(style_bytes);
-        if let Ok(styles) = docx_rs::Styles::from_xml(style_slice) {
+    if let Some(ref bytes) = package.styles_xml {
+        if let Ok(styles) = part_text(bytes).and_then(|xml| parse_part(&xml)) {
             docx = docx.styles(styles);
         }
     }
@@ -378,9 +375,7 @@ fn load_document_inner(
 
     // Reuse the bounded, validated package bytes. Avoid reopening/decompressing
     // the ZIP, and skip both full XML equation passes when no OMML is present.
-    let equation_xml = std::str::from_utf8(doc_bytes)
-        .ok()
-        .filter(|xml| xml.contains("<m:oMath"));
+    let equation_xml = Some(document_xml.as_ref()).filter(|xml| xml.contains("<m:oMath"));
     let inline_paragraphs = equation_xml
         .map(|xml| extract_inline_equation_positions_from_xml(xml).unwrap_or_default())
         .unwrap_or_default();
@@ -516,6 +511,49 @@ struct ListInfo {
     num_id: Option<i32>, // Word's numbering definition ID
 }
 
+fn parse_part<T: docx_rs::FromXML>(xml: &str) -> Result<T> {
+    check_well_formed(xml)?;
+    Ok(T::from_xml(xml.as_bytes())?)
+}
+
+/// docx-rs ignores errors and the end of the input while it skips an element,
+/// so it never returns from a document that is cut off or damaged there.
+fn check_well_formed(xml: &str) -> Result<()> {
+    use quick_xml::{events::Event, name::ResolveResult};
+
+    let mut reader = quick_xml::NsReader::from_str(xml);
+    let (mut depth, mut roots) = (0usize, 0usize);
+    loop {
+        let event = reader.read_event()?;
+        let known = |namespace| !matches!(namespace, ResolveResult::Unknown(_));
+        match &event {
+            Event::Start(element) | Event::Empty(element) => {
+                let mut bound = known(reader.resolver().resolve_element(element.name()).0);
+                for attribute in element.attributes() {
+                    let attribute = attribute?;
+                    bound &= known(reader.resolver().resolve_attribute(attribute.key).0);
+                    let value = attribute.value;
+                    if value.contains('&') {
+                        quick_xml::escape::unescape(&value)?;
+                    }
+                }
+                anyhow::ensure!(bound, "undeclared namespace prefix");
+                roots += usize::from(depth == 0);
+                depth += usize::from(matches!(event, Event::Start(_)));
+            }
+            // The reader has already compared the names.
+            Event::End(_) => depth -= 1,
+            Event::GeneralRef(name) => {
+                quick_xml::escape::unescape(&format!("&{};", name.as_ref()))?;
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    anyhow::ensure!(depth == 0 && roots == 1, "unexpected end of the document");
+    Ok(())
+}
+
 /// Detect list properties from paragraph numbering metadata
 fn detect_list_from_paragraph_numbering(para: &docx_rs::Paragraph) -> Option<ListInfo> {
     if let Some(num_pr) = &para.property.numbering_property {
@@ -526,11 +564,24 @@ fn detect_list_from_paragraph_numbering(para: &docx_rs::Paragraph) -> Option<Lis
     None
 }
 
-/// Strip UTF-8 Byte Order Mark (BOM) if present
-fn strip_bom(data: &[u8]) -> &[u8] {
-    if data.starts_with(&[0xef, 0xbb, 0xbf]) {
-        &data[3..]
-    } else {
-        data
-    }
+/// Word parts may be UTF-8 or UTF-16.
+fn part_text(xml: &[u8]) -> Result<Cow<'_, str>> {
+    let unit = match xml {
+        [0xff, 0xfe, ..] => u16::from_le_bytes,
+        [0xfe, 0xff, ..] => u16::from_be_bytes,
+        [0xef, 0xbb, 0xbf, text @ ..] => return Ok(Cow::Borrowed(std::str::from_utf8(text)?)),
+        _ => return Ok(Cow::Borrowed(std::str::from_utf8(xml)?)),
+    };
+    anyhow::ensure!(xml.len() % 2 == 0, "incomplete UTF-16 text");
+    let units: Vec<u16> = xml[2..]
+        .chunks_exact(2)
+        .map(|pair| unit([pair[0], pair[1]]))
+        .collect();
+    let text = String::from_utf16(&units)?;
+    // The declaration still names UTF-16.
+    let body = match text.split_once("?>") {
+        Some((start, body)) if start.starts_with("<?xml ") => body.to_owned(),
+        _ => text,
+    };
+    Ok(Cow::Owned(body))
 }

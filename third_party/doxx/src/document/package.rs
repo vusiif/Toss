@@ -197,6 +197,13 @@ impl DocxPackage {
             )));
         }
 
+        // The archive keeps only one of several members with the same name.
+        if archive.has_duplicate_names() {
+            return Err(PackageError::ZipError(
+                "Duplicate entry name in package".to_string(),
+            ));
+        }
+
         // Pass 1: Catalog entries, validate paths, and detect duplicate/malicious targets
         let mut entry_names = Vec::with_capacity(archive.len());
         let mut seen_names = HashMap::new();
@@ -205,7 +212,10 @@ impl DocxPackage {
         for i in 0..archive.len() {
             let raw_name = {
                 let file = archive.by_index(i).map_err(PackageError::from)?;
-                file.name().to_string()
+                match file.name() {
+                    Ok(name) => name.into_owned(),
+                    Err(_) => String::from_utf8_lossy(file.name_raw()).into_owned(),
+                }
             };
 
             let sanitized = sanitize_zip_path(&raw_name)?;

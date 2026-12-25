@@ -50,6 +50,8 @@ pub fn worker(path: &Path) -> Result<(), TossError> {
         .map_err(|e| TossError::from_io(path, e))
 }
 
+const DUPLICATE_PARTS: &str = "DOCX conversion package has duplicate part names";
+
 // Check every part, including charts/embedded fonts not read by the terminal
 // loader. Stream to EOF for real byte/CRC accounting before the converter reads
 // the same immutable bytes. Never extract member paths to disk.
@@ -60,6 +62,10 @@ fn validate_package(bytes: &[u8]) -> Result<(), TossError> {
         return Err(TossError::other(
             "DOCX conversion exceeds 10000 package parts",
         ));
+    }
+    // The archive keeps only one of several members with the same name.
+    if archive.has_duplicate_names() {
+        return Err(TossError::other(DUPLICATE_PARTS));
     }
     let mut total = 0u64;
     let mut names = std::collections::HashSet::new();
@@ -76,9 +82,7 @@ fn validate_package(bytes: &[u8]) -> Result<(), TossError> {
             20 * 1024 * 1024
         };
         if !names.insert(name) {
-            return Err(TossError::other(
-                "DOCX conversion package has duplicate part names",
-            ));
+            return Err(TossError::other(DUPLICATE_PARTS));
         }
         let remaining = (64 * 1024 * 1024u64).saturating_sub(total);
         let count = std::io::copy(
@@ -219,7 +223,7 @@ mod tests {
             writer
                 .start_file(
                     *name,
-                    doxx::zip::write::FileOptions::default()
+                    doxx::zip::write::SimpleFileOptions::default()
                         .compression_method(doxx::zip::CompressionMethod::Deflated),
                 )
                 .unwrap();
@@ -253,6 +257,13 @@ mod tests {
             ]))
             .is_err()
         );
+        let mut same = package(&[("word/document.xml", body), ("word/documenX.xml", body)]);
+        for at in 0..same.len() - 17 {
+            if &same[at..at + 17] == b"word/documenX.xml" {
+                same[at + 12] = b't';
+            }
+        }
+        assert!(validate_package(&same).is_err());
     }
 
     #[test]

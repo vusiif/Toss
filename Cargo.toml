@@ -86,7 +86,7 @@ toss-sheet.opt-level = 3
 vello_common.opt-level = 3
 vello_cpu.opt-level = 3
 vsimd.opt-level = 3
-xml-rs.opt-level = 3
+docx-rs.opt-level = 3
 zip.opt-level = 3
 zlib-rs.opt-level = 3
 zune-core.opt-level = 3
@@ -290,9 +290,7 @@ undocumented_unsafe_blocks = "warn"
 # Keep the existing writer on 32-bit targets. sevenz-rust2 uses usize for stream sizes.
 sevenz-rust2 = { version = "=0.30.0", default-features = false, features = ["aes256", "compress", "ppmd"], optional = true }
 
-# Audited Word reader: retain QName validation, omit unused namespace snapshots.
 [patch.crates-io]
-xml-rs = { path = "third_party/xml-rs" }
 # Cargo applies patches from the root manifest. Use WorDF's own renderer
 # snapshot so DOC/DOCX conversion has the same layout fixes as WorDF itself.
 docxide-pdf = { git = "https://github.com/vusiif/WorDF.git", rev = "1e24d1065e51f32dc95f673a9afa8cb848ef796c" }

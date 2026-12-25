@@ -12,9 +12,7 @@ name = "doxx"
 path = "src/lib.rs"
 
 [dependencies]
-docx-rs = { version = "=0.4.18", default-features = false }
-# Activate only for the audited docx-rs reader; it ignores StartElement.namespace.
-xml-rs = { version = "=0.8.29", features = ["toss-omit-namespace-maps"] }
+docx-rs = { version = "=0.4.22", default-features = false }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache", "underline-color"] }
 crossterm = "0.29"
 unicode-width = "0.2.0"
@@ -27,7 +25,7 @@ thiserror = "1.0"
 anyhow = "1.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ratatui-image = { version = "11.1", default-features = false, features = ["crossterm"] }
-zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate"] }
 tempfile = "3"
 
 # Bounded terminal capability queries (src/picker.rs).
@@ -39,7 +37,3 @@ rustix = { version = "1.1", features = ["pty"] }
 
 [target.'cfg(windows)'.dependencies]
 crossterm_winapi = "0.9"
-
-# Use the audited parser when building this library independently of Toss.
-[patch.crates-io]
-xml-rs = { path = "../xml-rs" }
