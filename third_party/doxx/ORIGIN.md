@@ -152,3 +152,7 @@ No docxide-pdf source is vendored or patched here.
 ## Reliability/search adaptation (2026-11-02)
 
 Literal Unicode simple-case-insensitive search now enumerates all non-overlapping hits using original UTF-8 byte offsets. Repeated hits share Arc<str>; retained search text/result/query limits are reported. Paragraph rendering uses byte ranges and distinguishes the selected occurrence, with wrapped-line navigation; list and table results carry segment identity and table navigation targets the row. Table-cell highlighting remains unsupported. Tests exercise run boundaries, Chinese/emoji/case-fold expansion prefixes, repeated matches, limits and actual TestBackend navigation. No upstream XML/parser limits were relaxed.
+
+## Help window over pictures (2026-12-26)
+
+The help window marks its cells `AlwaysUpdate` so that a sixel or iTerm2 picture drawn behind it cannot paint over it, and closing it repaints the screen. Repaints go through `Terminal::resize`, because `Terminal::clear` asks for the cursor position and fails on a terminal that does not answer.

@@ -8,6 +8,7 @@ use crossterm::{
 };
 use ratatui::{
     backend::CrosstermBackend,
+    buffer::CellDiffOption,
     layout::{Constraint, Direction, Layout, Margin, Rect},
     style::{Color, Modifier, Style},
     widgets::{
@@ -674,6 +675,7 @@ pub fn run_toss_viewer_with_previews(
     loop {
         terminal.draw(|f| ui(f, &mut app))?;
 
+        let help_was_open = app.show_help;
         match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 if app.handle_key_event(key) {
@@ -717,11 +719,16 @@ pub fn run_toss_viewer_with_previews(
             Event::Resize(_, _) => {}
             _ => {}
         }
+        if help_was_open && !app.show_help {
+            // A sixel or iTerm2 picture is sent whole from its first cell, so the
+            // cell diff cannot restore just the part the help window covered.
+            repaint_all(&mut terminal)?;
+        }
         if let Some(request) = app.take_image_request() {
             drop(guard);
             let result = open_image(&request);
             guard = TerminalGuard::enter()?;
-            terminal.clear()?;
+            repaint_all(&mut terminal)?;
             app.status_message = Some(match result {
                 Ok(()) => "Returned from original image — reading position preserved".into(),
                 Err(error) => format!("Cannot open original image: {error}"),
@@ -737,7 +744,7 @@ pub fn run_toss_viewer_with_previews(
                 None => Err(io::Error::other("PDF preview is unavailable")),
             };
             guard = TerminalGuard::enter()?;
-            terminal.clear()?;
+            repaint_all(&mut terminal)?;
             app.status_message = Some(match result {
                 Ok(()) => "Returned from PDF — reading position preserved".into(),
                 Err(error) => format!("Cannot preview PDF: {error}"),
@@ -747,6 +754,15 @@ pub fn run_toss_viewer_with_previews(
 
     drop(guard);
     Ok(())
+}
+
+/// Clear the screen and send every cell again on the next draw.
+///
+/// `Terminal::clear` would first ask the terminal where the cursor is, which
+/// fails on one that does not answer. A resize to the same size does not ask.
+fn repaint_all(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
+    let size = terminal.size()?;
+    terminal.resize(size.into())
 }
 
 /// Returns true if the app should quit.
@@ -1186,6 +1202,12 @@ fn render_help_overlay(f: &mut Frame, app: &App) {
     let area = centered_rect(60, 70, f.area());
     f.render_widget(Clear, area);
     render_help(f, area, app);
+    // A sixel or iTerm2 picture drawn behind the window paints over it, blanks
+    // included, so send the whole window after it every time.
+    let area = area.intersection(f.area());
+    for position in area.positions() {
+        f.buffer_mut()[position].set_diff_option(CellDiffOption::AlwaysUpdate);
+    }
 }
 
 fn render_status_bar(f: &mut Frame, area: Rect, app: &App) {
