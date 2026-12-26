@@ -180,7 +180,7 @@ flate2 = { version = "1.1.10", optional = true }
 sha2 = { version = "0.11", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
-kindprobe = { git = "https://github.com/vusiif/KindProbe.git", rev = "2233899a8a71c0ad14505cf7fe69d895bc444209", default-features = false, features = ["toss-core"], optional = true }
+kindprobe = { git = "https://github.com/vusiif/KindProbe.git", rev = "9ee799558f1f95fb25b299bd57b3257e40418a62", default-features = false, features = ["toss-core"], optional = true }
 toss-sheet = { path = "third_party/toss-sheet", optional = true }
 tempfile = { version = "3", optional = true }
 doxx = { path = "third_party/doxx", optional = true }
@@ -237,7 +237,7 @@ windows = { version = "0.101", optional = true, features = [
 ] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-wordf = { git = "https://github.com/vusiif/WorDF.git", rev = "faa53a28316b80b411b58670738bfb5814a9e8fb", default-features = false, features = ["toss-preview"], optional = true }
+wordf = { git = "https://github.com/vusiif/WorDF.git", rev = "64bc518559e8467c074d518df4df047fd79ce962", default-features = false, features = ["toss-preview"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
@@ -292,4 +292,4 @@ sevenz-rust2 = { version = "=0.30.0", default-features = false, features = ["aes
 rwml = { path = "third_party/rwml" }
 # Cargo applies patches from the root manifest. Use WorDF's own renderer
 # snapshot so DOC/DOCX conversion has the same layout fixes as WorDF itself.
-docxide-pdf = { git = "https://github.com/vusiif/WorDF.git", rev = "faa53a28316b80b411b58670738bfb5814a9e8fb" }
+docxide-pdf = { git = "https://github.com/vusiif/WorDF.git", rev = "64bc518559e8467c074d518df4df047fd79ce962" }

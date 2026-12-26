@@ -344,7 +344,7 @@ version = "0.40.0"
 dependencies = [
  "atoi_simd",
  "byteorder",
- "cfb 0.17.0",
+ "cfb",
  "chrono",
  "codepage",
  "encoding_rs",
@@ -409,17 +409,6 @@ dependencies = [
  "jobserver",
  "libc",
  "shlex",
-]
-
-[[package]]
-name = "cfb"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8a4f8e55be323b378facfcf1f06aa97f6ec17cf4ac84fb17325093aaf62da41"
-dependencies = [
- "byteorder",
- "fnv",
- "uuid",
 ]
 
 [[package]]
@@ -886,7 +875,7 @@ dependencies = [
 [[package]]
 name = "docxide-pdf"
 version = "0.19.0"
-source = "git+https://github.com/vusiif/WorDF.git?rev=faa53a28316b80b411b58670738bfb5814a9e8fb#faa53a28316b80b411b58670738bfb5814a9e8fb"
+source = "git+https://github.com/vusiif/WorDF.git?rev=64bc518559e8467c074d518df4df047fd79ce962#64bc518559e8467c074d518df4df047fd79ce962"
 dependencies = [
  "image",
  "log",
@@ -1655,9 +1644,9 @@ dependencies = [
 [[package]]
 name = "kindprobe"
 version = "0.2.1"
-source = "git+https://github.com/vusiif/KindProbe.git?rev=2233899a8a71c0ad14505cf7fe69d895bc444209#2233899a8a71c0ad14505cf7fe69d895bc444209"
+source = "git+https://github.com/vusiif/KindProbe.git?rev=9ee799558f1f95fb25b299bd57b3257e40418a62#9ee799558f1f95fb25b299bd57b3257e40418a62"
 dependencies = [
- "cfb 0.10.0",
+ "cfb",
  "flate2",
  "quick-xml 0.42.0",
  "zip",
@@ -3144,7 +3133,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "rwml"
 version = "0.1.5"
 dependencies = [
- "cfb 0.17.0",
+ "cfb",
  "encoding_rs",
  "flate2",
  "thiserror 2.0.24",
@@ -3828,7 +3817,7 @@ name = "toss"
 version = "0.1.5"
 dependencies = [
  "aes",
- "cfb 0.17.0",
+ "cfb",
  "codepage",
  "doxx",
  "encoding_rs",
@@ -4763,9 +4752,9 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 [[package]]
 name = "wordf"
 version = "1.1.0"
-source = "git+https://github.com/vusiif/WorDF.git?rev=faa53a28316b80b411b58670738bfb5814a9e8fb#faa53a28316b80b411b58670738bfb5814a9e8fb"
+source = "git+https://github.com/vusiif/WorDF.git?rev=64bc518559e8467c074d518df4df047fd79ce962#64bc518559e8467c074d518df4df047fd79ce962"
 dependencies = [
- "cfb 0.10.0",
+ "cfb",
  "docxide-pdf",
  "imagesize",
  "rwml",

@@ -121,12 +121,12 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
   from and accompanies every binary release. On Linux the GCC C++ runtime is
   linked statically (GPL-3.0 with the GCC Runtime Library Exception).
 - KindProbe 0.2.1 (GPL-3.0-or-later) is linked when `content-detection` is
-  enabled. Source is pinned to commit `2233899a8a71c0ad14505cf7fe69d895bc444209`
+  enabled. Source is pinned to commit `9ee799558f1f95fb25b299bd57b3257e40418a62`
   from <https://github.com/vusiif/KindProbe>.
 - WorDF 1.1.0 (GPL-3.0-or-later) provides DOC and DOCX preview when
   `word-pdf` is enabled on Windows or Linux. The library and its patched
   docxide-pdf 0.19.0 renderer (Apache-2.0) are pinned to commit
-  `faa53a28316b80b411b58670738bfb5814a9e8fb` from
+  `64bc518559e8467c074d518df4df047fd79ce962` from
   <https://github.com/vusiif/WorDF>. Toss uses the system fonts and leaves
   WorDF's optional bundled CJK font disabled. The preview worker runs as
   a child of the Toss executable. Package checks use the direct `zip` 9.10.1
@@ -154,7 +154,7 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 | `doxx` | 0.1.4 (adapted) | MIT | Terminal document viewer & document model (`third_party/doxx`) | YES |
 | `docx-rs` | 0.4.22 (derived) | MIT | Word OpenXML reader ([license](third_party/doxx/LICENSE-docx-rs)) | YES |
 | `rwml` | 0.1.5 (reduced) | MIT | Legacy Word reader and DOCX writer ([origin](third_party/rwml/ORIGIN.md), [license](third_party/rwml/LICENSE)) | YES |
-| `cfb` | 0.17.0 (0.10.0 in WorDF) | MIT | Compound file access for legacy Word documents | YES |
+| `cfb` | 0.17.0 | MIT | Compound file access for legacy Word documents | YES |
 | `ratatui` | 0.30.2 | MIT | Terminal UI framework for document viewer | YES |
 | `crossterm` | 0.29.0 | MIT | Terminal manipulation and event handling | YES |
 | `quick-xml` | 0.42.0 | MIT | XML parser for OOXML relationships and equations | YES |
@@ -176,7 +176,7 @@ The `inspect` feature reads MSI compound files with `cfb` 0.17.0 (MIT)
 and decodes property strings with `codepage` 0.1.3 (Apache-2.0 OR MIT) and
 `encoding_rs` 0.8.44 ((Apache-2.0 OR MIT) AND BSD-3-Clause). These versions
 are shared with the spreadsheet dependency tree, and `cfb` with the legacy
-Word reader. KindProbe and WorDF still use `cfb` 0.10.0 (MIT).
+Word reader, KindProbe and WorDF.
 
 ### Spreadsheet and PDF components
 
