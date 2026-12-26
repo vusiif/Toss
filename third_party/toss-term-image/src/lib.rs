@@ -5,7 +5,7 @@
 
 use std::cmp::{max, min};
 
-use image::{DynamicImage, ImageBuffer, Rgba, imageops, imageops::FilterType};
+use image::{DynamicImage, GenericImageView, ImageBuffer, Rgba, imageops, imageops::FilterType};
 use ratatui::{
     buffer::Buffer,
     layout::{Rect, Size},
@@ -130,8 +130,8 @@ pub(crate) fn fit_size(image: &DynamicImage, font_size: FontSize, available: Siz
     Size::new(cols, rows)
 }
 
-/// Resizes `image` with nearest-neighbour filtering to fit `size` cells at
-/// `font_size`, padding any remaining margin with transparent pixels.
+/// Resizes `image` to fit `size` cells at `font_size`, padding any remaining
+/// margin with transparent pixels.
 pub(crate) fn resize_fit(
     image: &DynamicImage,
     font_size: FontSize,
@@ -153,7 +153,12 @@ pub(crate) fn resize_fit(
         return None;
     }
 
-    let mut resized = image.resize(width, height, FilterType::Nearest);
+    let mut resized = if width >= image.width() && height >= image.height() {
+        // At most the rounding up to whole cells: keep the pixels sharp.
+        image.resize(width, height, FilterType::Nearest)
+    } else {
+        shrink(image, width, height)
+    };
     if resized.width() != width || resized.height() != height {
         let mut bg: DynamicImage =
             ImageBuffer::from_pixel(width, height, DEFAULT_BACKGROUND).into();
@@ -161,6 +166,33 @@ pub(crate) fn resize_fit(
         resized = bg;
     }
     Some(resized)
+}
+
+/// Scales down by averaging, so thin lines and small text fade rather than
+/// drop out. Colours count by their opacity, or whatever hides in transparent
+/// pixels would show up along the edges.
+fn shrink(image: &DynamicImage, width: u32, height: u32) -> DynamicImage {
+    let translucent =
+        image.color().has_alpha() && image.pixels().any(|(_, _, pixel)| pixel[3] != 255);
+    if !translucent {
+        return image.resize(width, height, FilterType::Triangle);
+    }
+    let mut premultiplied = image.to_rgba8();
+    for Rgba([r, g, b, a]) in premultiplied.pixels_mut() {
+        for channel in [r, g, b] {
+            *channel = ((u32::from(*channel) * u32::from(*a) + 127) / 255) as u8;
+        }
+    }
+    let mut resized = DynamicImage::from(premultiplied)
+        .resize(width, height, FilterType::Triangle)
+        .into_rgba8();
+    for Rgba([r, g, b, a]) in resized.pixels_mut() {
+        let alpha = u32::from(*a).max(1);
+        for channel in [r, g, b] {
+            *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+        }
+    }
+    resized.into()
 }
 
 fn round_cells(pixels: u32, cell: u32) -> u16 {
@@ -229,6 +261,54 @@ mod tests {
             fit_size(&solid(100, 100, [255, 0, 0, 255]), fs, Size::new(15, 15)),
             Size::new(10, 10)
         );
+    }
+
+    #[test]
+    fn shrinking_keeps_every_thin_line() {
+        // One black column in eight. Taking every other pixel would miss them all.
+        let lines = ImageBuffer::from_fn(160, 20, |x, _| {
+            Rgba(if x % 8 == 0 {
+                [0u8, 0, 0, 255]
+            } else {
+                [255; 4]
+            })
+        });
+        let small = resize_fit(&lines.into(), FontSize::new(10, 10), Size::new(8, 1))
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(small.dimensions(), (80, 10));
+        for line in 0..20 {
+            let darkest = (0..4).map(|x| small.get_pixel(line * 4 + x, 5)[0]).min();
+            assert!(darkest < Some(200), "line {line}: {darkest:?}");
+        }
+    }
+
+    #[test]
+    fn shrinking_does_not_bleed_colour_out_of_transparent_pixels() {
+        let half = ImageBuffer::from_fn(90, 30, |x, _| {
+            Rgba(if x < 44 { [220u8, 40, 40, 255] } else { [0; 4] })
+        });
+        let small = resize_fit(&half.into(), FontSize::new(10, 10), Size::new(3, 1))
+            .unwrap()
+            .to_rgba8();
+        let edges = small.pixels().filter(|p| (32..255).contains(&p[3]));
+        assert!(edges.clone().count() > 0);
+        for &Rgba([r, g, b, _]) in edges {
+            assert!(r.abs_diff(220) < 6 && g.abs_diff(40) < 6 && b.abs_diff(40) < 6);
+        }
+    }
+
+    #[test]
+    fn a_picture_that_fits_is_not_resampled() {
+        let image = ImageBuffer::from_fn(20, 10, |x, y| {
+            Rgba([(x * 12) as u8, (y * 25) as u8, 7, 255])
+        });
+        let same = resize_fit(
+            &image.clone().into(),
+            FontSize::new(10, 10),
+            Size::new(2, 1),
+        );
+        assert_eq!(same.unwrap().to_rgba8(), image);
     }
 
     #[test]

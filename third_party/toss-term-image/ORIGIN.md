@@ -20,7 +20,7 @@ releases.
   protocol selection, and `new_resize_protocol`).
 - `cap_parser::Parser` for building the Kitty/Sixel/cell-size/DSR probe query
   and parsing terminal replies.
-- `StatefulImage` and `StatefulProtocol` with `Fit` (nearest-neighbour resize
+- `StatefulImage` and `StatefulProtocol` with `Fit` (resize
   and transparent padding) for Halfblocks, Kitty (unicode placeholders, inline
   base64, transmit-once), iTerm2 (inline PNG), and Sixel, with and without tmux
   passthrough.
@@ -39,6 +39,8 @@ releases.
   colours, a 3D Wu variance-minimizing quantizer (32x32x32 bins) with
   Floyd-Steinberg error diffusion for larger palettes, and span-trimmed RLE
   band output using `P1=9;P2=1;P3=0` square pixels and transparent background.
+- Pictures are shrunk with the `Triangle` filter, weighted by opacity. Upstream
+  takes the nearest pixel by default, which drops thin lines.
 - Geometry and allocation paths guard against zero dimensions, zero cell sizes,
   coordinate overflow, and oversized encode targets.
 
