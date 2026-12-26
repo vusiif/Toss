@@ -224,6 +224,9 @@ impl ApplicationHandler for App {
                     Logical::Named(NamedKey::ArrowRight | NamedKey::PageDown) => Key::Next,
                     Logical::Named(NamedKey::ArrowLeft | NamedKey::PageUp) => Key::Previous,
                     Logical::Named(NamedKey::Escape) => Key::Close,
+                    // The main row counts with and without Shift.
+                    Logical::Character("+" | "=") => Key::ZoomIn,
+                    Logical::Character("-" | "_") => Key::ZoomOut,
                     Logical::Character("f" | "F") => Key::Fit,
                     Logical::Character("1") => Key::ActualSize,
                     _ => return,

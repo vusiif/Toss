@@ -119,7 +119,6 @@ pub(crate) fn summary(path: &Path, image: &Decoded, bytes: Option<u64>) -> Strin
 /// The keys every viewer *window* answers to.
 pub(crate) const WINDOW_CONTROLS: &[(&str, &str)] = &[
     ("Wheel", "Zoom around cursor"),
-    #[cfg(windows)]
     ("+ / -", "Zoom in / out"),
     ("Left drag", "Pan"),
     ("Left/Right", "Previous / next image"),
@@ -167,10 +166,8 @@ fn picture_status(path: &Path, image: &Decoded, bytes: Option<u64>) -> String {
 /// smaller set the terminal fallback does (`window == false`).
 #[cfg(feature = "pdf")]
 pub(crate) fn pdf_summary(path: &Path, pages: usize, window: bool) -> String {
-    let controls = if window && cfg!(windows) {
+    let controls = if window {
         "←/→ or PgUp/PgDn: page | wheel or +/-: zoom | drag: pan | F: auto-fit | 1: 144 dpi | Esc: close"
-    } else if window {
-        "←/→ or PgUp/PgDn: page | wheel: zoom | drag: pan | F: auto-fit | 1: 144 dpi | Esc: close"
     } else {
         "←/→ or PgUp/PgDn: page | Esc or q: close"
     };
@@ -417,7 +414,7 @@ mod tests {
         let controls_start = text.find("Controls").expect("has controls section");
         let controls = &text[controls_start..];
 
-        for key in ["Wheel", "Left drag", "Left/Right", "F", "1", "Esc"] {
+        for key in ["Wheel", "+ / -", "Left drag", "Left/Right", "F", "1", "Esc"] {
             let key_pattern = format!("  {key}");
             let at = controls
                 .find(&key_pattern)
@@ -428,8 +425,6 @@ mod tests {
                 "{key:?} is not padded before its action: {after:?}"
             );
         }
-        // Only the Windows window answers to the zoom keys.
-        assert_eq!(controls.contains("  + / -  "), cfg!(windows), "{text}");
     }
 
     #[test]

@@ -2,9 +2,10 @@
 //!
 //! This is the portable twin of the Windows window procedure's arms: the
 //! same answers to the same inputs — wheel zoom around the cursor, drag to
-//! pan, arrows and PgUp/PgDn to browse, F to fit, 1 for 100% — all built on
-//! the Toss-owned rules in `platform::image` (`zoom`, `pan`, `nav`). Keeping
-//! it free of winit types is what lets every rule be tested headless.
+//! pan, arrows and PgUp/PgDn to browse, + and - to zoom, F to fit, 1 for
+//! 100% — all built on the Toss-owned rules in `platform::image` (`zoom`,
+//! `pan`, `nav`). Keeping it free of winit types is what lets every rule be
+//! tested headless.
 
 use crate::core::error::TossError;
 use crate::platform::image::{pan, zoom};
@@ -17,6 +18,8 @@ use super::paint::{Pyramid, drawn_size, paint};
 pub(super) enum Key {
     Next,
     Previous,
+    ZoomIn,
+    ZoomOut,
     Fit,
     ActualSize,
     Close,
@@ -157,6 +160,8 @@ impl View {
             Key::Next => self.browse(true),
             Key::Previous => self.browse(false),
             Key::Close => Ok(Effect::Close),
+            Key::ZoomIn => Ok(self.zoom_step(120)),
+            Key::ZoomOut => Ok(self.zoom_step(-120)),
             Key::Fit => {
                 self.auto_fit = true;
                 self.resize(self.client);
@@ -173,6 +178,11 @@ impl View {
                 Ok(Effect::Redraw)
             }
         }
+    }
+
+    /// One wheel notch (`delta` = ±120) around the middle of the window.
+    fn zoom_step(&mut self, delta: i16) -> Effect {
+        self.wheel(delta, (self.client.0 / 2, self.client.1 / 2))
     }
 
     /// Pixels, index, zoom and title change together, and only on success.
@@ -236,6 +246,25 @@ mod tests {
         assert!(view.zoom < 1.0, "a manual zoom survives a resize");
         assert_eq!(view.key(Key::Fit).unwrap(), Effect::Redraw);
         assert_eq!(view.zoom, 1.0);
+    }
+
+    #[test]
+    fn zoom_keys_act_like_one_wheel_notch_in_the_middle() {
+        for (key, delta) in [(Key::ZoomIn, 120), (Key::ZoomOut, -120)] {
+            let mut keyed = view(&["panel.png"]);
+            let mut wheeled = view(&["panel.png"]);
+            for view in [&mut keyed, &mut wheeled] {
+                view.key(Key::ActualSize).unwrap();
+            }
+            assert_eq!(keyed.key(key).unwrap(), Effect::Redraw);
+            wheeled.wheel(delta, (80, 50));
+            assert_eq!((keyed.zoom, keyed.origin), (wheeled.zoom, wheeled.origin));
+            assert_eq!(keyed.zoom > 1.0, delta > 0);
+            assert!(!keyed.auto_fit);
+
+            // Holding the key stops at the limit instead of redrawing forever.
+            while keyed.key(key).unwrap() == Effect::Redraw {}
+        }
     }
 
     #[test]

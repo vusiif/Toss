@@ -10,7 +10,8 @@ Switching images or turning a page keeps the window size and restores fit.
 Wheel zoom uses the cursor as its anchor within the pan limits. One wheel
 step (120 units) multiplies the scale by 1.12 when zooming in or divides
 it by 1.12 when zooming out. Partial steps use the same exponential curve.
-Changing the zoom with the wheel or pressing `1` (100%) leaves fit mode.
+The `+` and `-` keys zoom by one wheel step around the middle of the window.
+Changing the zoom or pressing `1` (100%) leaves fit mode.
 Resizing then preserves the scale and keeps panning within bounds. Press
 `F` to restore automatic fit.
 
