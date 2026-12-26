@@ -17,7 +17,7 @@ docx = []
 render = []
 
 [dependencies]
-cfb = "0.10"
+cfb = "0.17"
 encoding_rs = "0.8"
 # Selects the Deflate implementation zip uses.
 flate2 = "1.0"

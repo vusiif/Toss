@@ -25,9 +25,11 @@ so it needs no helpers from the parent test crate.
 ## Terminal picture query (2026-12-22)
 
 `src/picker.rs` replaces `Picker::from_query_stdio`. When the terminal does not
-answer, the library leaves a thread waiting on stdin, which swallows the next
-key and then restores the terminal mode it had saved. The replacement waits
-with a deadline on the calling thread. Toss's terminal image viewer compiles
+answer, ratatui-image 11 left a thread waiting on stdin, which swallowed the
+next key and then restored the terminal mode it had saved. Version 12 (checked
+2026-12-26) has no such thread, but returns on a timeout without restoring the
+mode and drops keys typed right behind the replies. The replacement waits with
+a deadline and always restores the mode. Toss's terminal image viewer compiles
 the same file. Windows behaviour is unchanged.
 
 ## Direct maintenance (2026-10-27)

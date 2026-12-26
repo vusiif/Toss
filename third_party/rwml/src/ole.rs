@@ -41,3 +41,39 @@ impl Container {
         self.stream(name)?.ok_or(Error::MissingStream(name))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    /// A stream whose sector chain is cut short by a damaged FAT entry must not
+    /// be read as if it were complete.
+    #[test]
+    fn a_cut_stream_is_an_error() {
+        let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        file.create_stream("/WordDocument")
+            .unwrap()
+            .write_all(&[7; 40_000])
+            .unwrap();
+        let mut bytes = file.into_inner().into_inner();
+        let mut whole = Container::open(&bytes).unwrap();
+        assert_eq!(whole.required("WordDocument").unwrap().len(), 40_000);
+
+        // The FAT is the sector named first in the header's list. Point the
+        // fifth sector of the stream past the end of the file.
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let sector = 1usize << u16::from_le_bytes([bytes[30], bytes[31]]);
+        let fat = (word(76) + 1) * sector;
+        let link = (0..sector / 4)
+            .map(|entry| fat + entry * 4)
+            .filter(|&at| word(at) == (at - fat) / 4 + 1)
+            .nth(4)
+            .unwrap();
+        bytes[link..link + 4].copy_from_slice(&0x00FF_FFFFu32.to_le_bytes());
+
+        let cut = Container::open(&bytes).and_then(|mut c| c.required("WordDocument"));
+        assert!(cut.is_err(), "read {} bytes", cut.unwrap().len());
+    }
+}

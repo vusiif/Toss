@@ -1,11 +1,10 @@
 //! Asking the terminal which picture protocol it speaks.
 //!
-//! `Picker::from_query_stdio` reads the replies on a second thread. When the
-//! terminal stays silent it gives up on that thread but cannot stop it: the
-//! thread keeps waiting for input, swallows the user's next key, and then puts
-//! back the line-buffered mode it had saved, so later keys wait for Enter.
-//! This asks the same questions but waits with a deadline on the calling
-//! thread, so nothing is left behind.
+//! When the terminal stays silent, `Picker::from_query_stdio` (ratatui-image
+//! 12.0) returns without putting the terminal mode back, so the user's shell no
+//! longer shows what is typed. It also reads 64 bytes at a time and drops keys
+//! typed right behind the replies. This asks the same questions, always
+//! restores the mode, and leaves those keys in the terminal.
 //!
 //! Toss's terminal image viewer compiles this same file.
 

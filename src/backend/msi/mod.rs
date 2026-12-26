@@ -4,7 +4,7 @@
 mod compat;
 mod summary;
 
-use msi_cfb::CompoundFile;
+use cfb::CompoundFile;
 use std::fmt::Write;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -106,7 +106,7 @@ pub(super) fn inspect(
     if &clsid != PACKAGE {
         return None;
     }
-    let options = || msi_cfb::OpenOptions::new().strict().max_buffer_size(MIB);
+    let options = || cfb::OpenOptions::new().strict().max_buffer_size(MIB);
     let mut db = match options().open_with(&mut source) {
         Ok(db) => db,
         Err(e) if e.kind() == io::ErrorKind::InvalidData => {

@@ -154,12 +154,12 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 | `doxx` | 0.1.4 (adapted) | MIT | Terminal document viewer & document model (`third_party/doxx`) | YES |
 | `docx-rs` | 0.4.22 (derived) | MIT | Word OpenXML reader ([license](third_party/doxx/LICENSE-docx-rs)) | YES |
 | `rwml` | 0.1.5 (reduced) | MIT | Legacy Word reader and DOCX writer ([origin](third_party/rwml/ORIGIN.md), [license](third_party/rwml/LICENSE)) | YES |
-| `cfb` | 0.10.0 | MIT | Compound file access for legacy Word documents | YES |
+| `cfb` | 0.17.0 (0.10.0 in WorDF) | MIT | Compound file access for legacy Word documents | YES |
 | `ratatui` | 0.30.2 | MIT | Terminal UI framework for document viewer | YES |
 | `crossterm` | 0.29.0 | MIT | Terminal manipulation and event handling | YES |
 | `quick-xml` | 0.42.0 | MIT | XML parser for OOXML relationships and equations | YES |
 | `image` | 0.25.10 | MIT OR Apache-2.0 | Pure-Rust image decoding (PNG, JPEG) for document images | YES |
-| `ratatui-image` | 11.1.0 | MIT | Terminal image widget and graphics protocol detection | YES |
+| `ratatui-image` | 12.0.0 | MIT | Terminal image widget and graphics protocol detection | YES |
 | `zip` | 9.10.1 | MIT | Bounded ZIP reader for docx packages | YES |
 | `tempfile` | 3 | MIT OR Apache-2.0 | RAII per-session temporary directory for image extraction | YES |
 | `regex`, `serde`, `serde_json`, `thiserror`, `anyhow`, `unicode-width`, `unicode-segmentation` | diverse | MIT OR Apache-2.0 | Support libraries for parsing, layout and error reporting | YES |
@@ -175,8 +175,8 @@ spreadsheet, and portable image features.
 The `inspect` feature reads MSI compound files with `cfb` 0.17.0 (MIT)
 and decodes property strings with `codepage` 0.1.3 (Apache-2.0 OR MIT) and
 `encoding_rs` 0.8.44 ((Apache-2.0 OR MIT) AND BSD-3-Clause). These versions
-are shared with the spreadsheet dependency tree. The legacy Word reader
-continues to use its existing `cfb` version.
+are shared with the spreadsheet dependency tree, and `cfb` with the legacy
+Word reader. KindProbe and WorDF still use `cfb` 0.10.0 (MIT).
 
 ### Spreadsheet and PDF components
 

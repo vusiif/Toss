@@ -2907,9 +2907,9 @@ dependencies = [
 
 [[package]]
 name = "ratatui-image"
-version = "11.1.0"
+version = "12.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9593d10c61ec2007f429d1fafc4f4a19fecdbae4d06b531a2d505227fb82f5ea"
+checksum = "0be0d5b279af3c6d1b269feeaa9a8faddb36a85944c6881b0b509a103e6953d7"
 dependencies = [
  "base64-simd",
  "flate2",
@@ -3144,7 +3144,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "rwml"
 version = "0.1.5"
 dependencies = [
- "cfb 0.10.0",
+ "cfb 0.17.0",
  "encoding_rs",
  "flate2",
  "thiserror 2.0.24",
@@ -3828,7 +3828,6 @@ name = "toss"
 version = "0.1.5"
 dependencies = [
  "aes",
- "cfb 0.10.0",
  "cfb 0.17.0",
  "codepage",
  "doxx",

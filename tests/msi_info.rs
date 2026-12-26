@@ -39,7 +39,7 @@ fn a_suffix_and_a_compound_file_header_are_not_a_package() {
 #[cfg(feature = "inspect")]
 mod inspect {
     use super::*;
-    use msi_cfb::{CompoundFile, Version};
+    use cfb::{CompoundFile, Version};
     use std::io::{Cursor, Write};
 
     const ID: &str = "{12345678-0000-0000-0000-000000000001}";

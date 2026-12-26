@@ -43,3 +43,13 @@ cargo test --manifest-path third_party/rwml/Cargo.toml --locked --target-dir tar
 
 After a change that should not alter output, compare the text and the PDF of a
 set of real `.doc` files before and after.
+
+## Changes on 2026-12-26
+
+- `cfb` 0.10 became 0.17, the version the rest of Toss uses. It opens some
+  damaged files that 0.10 refused. A stream that is itself cut short is still an
+  error; a test in `src/ole.rs` checks this.
+- Upstream 0.1.7 limits how deeply field formulas may nest, because crafted files
+  could crash its field evaluation and PDF renderer. That is not ported: the
+  renderer is not in this copy, and only tests supply the writer hints that lead
+  to formula evaluation. Port the limits before making either reachable.
