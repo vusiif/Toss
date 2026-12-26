@@ -5,10 +5,9 @@ use crossterm::{
     },
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
-    tty::IsTty,
 };
 use ratatui::{
-    backend::{Backend, CrosstermBackend},
+    backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout, Margin, Rect},
     style::{Color, Modifier, Style},
     widgets::{
@@ -77,7 +76,7 @@ pub struct App {
     pub keymap: Keymap,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub enum ViewMode {
     #[default]
     Document,
@@ -360,17 +359,6 @@ impl App {
         }
     }
 
-    pub fn page_up(&mut self, page_size: usize) {
-        self.reset_page_anchor();
-        self.scroll_offset = self.scroll_offset.saturating_sub(page_size);
-    }
-
-    pub fn page_down(&mut self, page_size: usize) {
-        self.reset_page_anchor();
-        let max_offset = self.document.elements.len().saturating_sub(1);
-        self.scroll_offset = std::cmp::min(self.scroll_offset + page_size, max_offset);
-    }
-
     fn reset_page_anchor(&mut self) {
         self.page_line_offset = 0;
         self.next_page_position = None;
@@ -570,87 +558,6 @@ impl App {
     }
 }
 
-pub fn run_non_interactive(document: Document, options: &AppOptions) -> Result<()> {
-    let app = App::new(document, options);
-
-    match app.current_view {
-        ViewMode::Outline => {
-            // Show outline
-            let outline = crate::document::generate_outline(&app.document);
-            println!("Document Outline:");
-            println!("================");
-            for item in outline {
-                let indent = "  ".repeat((item.level.saturating_sub(1)) as usize);
-                println!("{}{}", indent, item.title);
-            }
-        }
-        ViewMode::Search => {
-            // Show search results
-            println!("Search Results for '{}':", app.search_query);
-            println!("==============================");
-            for (i, result) in app.search_results.iter().enumerate() {
-                println!("{}. {}", i + 1, result.text.trim());
-                println!();
-            }
-            if app.search_results.is_empty() {
-                println!("No results found.");
-            }
-        }
-        _ => {
-            // Default: show basic document info and content preview
-            println!("Document: {}", app.document.title);
-            println!("Pages: {}", app.document.metadata.page_count);
-            println!("Words: {}", app.document.metadata.word_count);
-            println!();
-            println!("Content Preview:");
-            println!("================");
-
-            let preview_count = std::cmp::min(app.document.elements.len(), 20);
-            for element in &app.document.elements[0..preview_count] {
-                let lines = crate::widgets::document::render_element_to_text(element, 80);
-                for line in lines {
-                    println!("{line}");
-                }
-                println!();
-            }
-
-            if app.document.elements.len() > preview_count {
-                println!(
-                    "... and {} more elements",
-                    app.document.elements.len() - preview_count
-                );
-                println!();
-            }
-        }
-    }
-
-    Ok(())
-}
-
-/// Save the current app state to disk
-fn save_app_state(app: &App) {
-    use crate::state::{DocumentState, StateManager};
-    use std::path::PathBuf;
-
-    // Load existing state manager
-    let mut manager = StateManager::load().unwrap_or_default();
-
-    // Create state for this document
-    let doc_path = PathBuf::from(&app.document.metadata.file_path);
-    let state = DocumentState {
-        scroll_offset: app.scroll_offset,
-        last_search: app.search_query.clone(),
-        view_mode: app.current_view.clone(),
-        last_accessed: std::time::SystemTime::now(),
-    };
-
-    // Update and save
-    manager.set_state(&doc_path, state);
-
-    // Ignore errors when saving state (don't crash the app on exit)
-    let _ = manager.save();
-}
-
 /// RAII guard to safely manage terminal raw mode, alternate screen, and mouse capture.
 /// Guarantees restoration of the terminal on Drop even on errors, early exits, or panics.
 pub struct TerminalGuard {
@@ -732,19 +639,6 @@ pub fn print_document_plain(document: &Document) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Dedicated runner for Toss:
-/// - If stdout is not a terminal (redirected or piped), outputs complete plain text and exits immediately.
-/// - If stdout is a terminal, manages raw mode and alternate screen via RAII TerminalGuard.
-/// - Zero disk configuration files created, zero history files, no clipboard touches.
-pub fn run_toss_viewer(document: Document, options: &AppOptions) -> io::Result<()> {
-    run_toss_viewer_with_images(document, options, |_| {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Original-image viewing is unavailable in this build",
-        ))
-    })
 }
 
 /// The host owns native windows. Keep the document and its temporary image
@@ -855,108 +749,6 @@ pub fn run_toss_viewer_with_previews(
     Ok(())
 }
 
-pub fn run_viewer(document: Document, options: &AppOptions) -> Result<()> {
-    // Check if we're in an interactive terminal
-    if !IsTty::is_tty(&io::stdout()) {
-        // Fallback for non-interactive environments
-        return run_non_interactive(document, options);
-    }
-
-    // Setup terminal
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
-
-    // Create app
-    let mut app = App::new_lazy(document, options);
-
-    // Run the app
-    let res = run_app(&mut terminal, &mut app);
-
-    // Save state before exiting
-    save_app_state(&app);
-
-    // Restore terminal
-    disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture
-    )?;
-    terminal.show_cursor()?;
-
-    if let Err(err) = res {
-        println!("{err:?}");
-    }
-
-    Ok(())
-}
-
-fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()>
-where
-    B::Error: Send + Sync + 'static,
-{
-    loop {
-        terminal.draw(|f| ui(f, app))?;
-
-        match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
-                if app.handle_key_event(key) {
-                    break;
-                }
-            }
-            Event::Mouse(mouse) => {
-                match mouse.kind {
-                    MouseEventKind::ScrollUp => {
-                        match app.current_view {
-                            ViewMode::Document => {
-                                // Scroll up 3 lines for smooth mouse wheel experience
-                                for _ in 0..3 {
-                                    app.scroll_up();
-                                }
-                            }
-                            ViewMode::Outline => {
-                                let selected = app.outline_state.selected().unwrap_or(0);
-                                if selected > 0 {
-                                    app.outline_state.select(Some(selected - 1));
-                                }
-                            }
-                            ViewMode::Search => app.prev_search_result(),
-                            _ => {}
-                        }
-                    }
-                    MouseEventKind::ScrollDown => {
-                        match app.current_view {
-                            ViewMode::Document => {
-                                // Scroll down 3 lines for smooth mouse wheel experience
-                                for _ in 0..3 {
-                                    app.scroll_down();
-                                }
-                            }
-                            ViewMode::Outline => {
-                                let selected = app.outline_state.selected().unwrap_or(0);
-                                if selected + 1
-                                    < crate::document::generate_outline(&app.document).len()
-                                {
-                                    app.outline_state.select(Some(selected + 1));
-                                }
-                            }
-                            ViewMode::Search => app.next_search_result(),
-                            _ => {}
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            _ => {}
-        }
-    }
-
-    Ok(())
-}
-
 /// Returns true if the app should quit.
 fn handle_action(app: &mut App, action: Action) -> bool {
     match action {
@@ -984,8 +776,6 @@ fn handle_action(app: &mut App, action: Action) -> bool {
         Action::ScrollDown => app.scroll_down(),
         Action::PageUp => app.turn_page(false),
         Action::PageDown => app.turn_page(true),
-        Action::HalfPageUp => app.page_up(5),
-        Action::HalfPageDown => app.page_down(5),
         Action::GotoStart => app.scroll_offset = 0,
         Action::GotoEnd => {
             app.scroll_offset = app.document.elements.len().saturating_sub(1);
@@ -1024,11 +814,6 @@ fn handle_action(app: &mut App, action: Action) -> bool {
             app.search_query.pop();
             app.refresh_search();
             app.current_search_index = 0;
-        }
-        Action::SearchSubmit => {
-            if !app.search_results.is_empty() {
-                app.next_search_result();
-            }
         }
     }
     false
@@ -1329,8 +1114,6 @@ fn render_help(f: &mut Frame, area: Rect, app: &App) {
         (Action::ScrollDown, "Scroll down"),
         (Action::PageUp, "Page up"),
         (Action::PageDown, "Page down"),
-        (Action::HalfPageUp, "Half-page up"),
-        (Action::HalfPageDown, "Half-page down"),
         (Action::GotoStart, "Go to start"),
         (Action::GotoEnd, "Go to end"),
     ];

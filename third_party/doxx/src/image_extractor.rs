@@ -9,7 +9,6 @@ use crate::document::package::DocxPackage;
 
 // Type aliases to simplify complex return types
 type ImageList<'a> = Vec<(&'a String, &'a PathBuf)>;
-type ExtractedImages = Vec<(String, PathBuf)>;
 
 /// Manages extraction and lifecycle of images from DOCX files.
 /// Backed by an isolated RAII temporary directory that is automatically
@@ -41,16 +40,6 @@ impl ImageFormat {
             "bmp" => Some(Self::Bmp),
             "tiff" | "tif" => Some(Self::Tiff),
             _ => None,
-        }
-    }
-
-    pub fn to_extension(&self) -> &'static str {
-        match self {
-            Self::Png => "png",
-            Self::Jpeg => "jpg",
-            Self::Gif => "gif",
-            Self::Bmp => "bmp",
-            Self::Tiff => "tiff",
         }
     }
 }
@@ -189,18 +178,6 @@ impl ImageExtractor {
         Ok(extractor)
     }
 
-    /// Extract all images from a DOCX file using DocxPackage
-    pub fn extract_images_from_docx(&mut self, docx_path: &Path) -> Result<()> {
-        let pkg = DocxPackage::open(docx_path)?;
-        let extracted = Self::from_package(&pkg)?;
-
-        self.extracted_images = extracted.extracted_images;
-        self.dimensions = extracted.dimensions;
-        self.temp_dir = extracted.temp_dir;
-
-        Ok(())
-    }
-
     /// Path to this session's isolated temporary directory
     pub fn temp_dir(&self) -> &Path {
         self.temp_dir.path()
@@ -230,26 +207,6 @@ impl ImageExtractor {
         self.extracted_images.iter().collect()
     }
 
-    /// Get all extracted images as a vector of (rel_id, path) pairs
-    pub fn get_extracted_images(&self) -> ExtractedImages {
-        self.extracted_images
-            .iter()
-            .map(|(rel_id, path)| (rel_id.clone(), path.clone()))
-            .collect()
-    }
-
-    /// Get all extracted images sorted by key for consistent ordering
-    pub fn get_extracted_images_sorted(&self) -> ExtractedImages {
-        let mut images: ExtractedImages = self
-            .extracted_images
-            .iter()
-            .map(|(rel_id, path)| (rel_id.clone(), path.clone()))
-            .collect();
-
-        images.sort_by(|a, b| a.0.cmp(&b.0));
-        images
-    }
-
     /// Clean up temporary files (normally handled automatically on Drop)
     pub fn cleanup(&mut self) -> Result<()> {
         let path = self.temp_dir.path().to_path_buf();
@@ -257,11 +214,6 @@ impl ImageExtractor {
             let _ = fs::remove_dir_all(&path);
         }
         Ok(())
-    }
-
-    /// Check if a file is an image based on its extension
-    pub fn is_image_file(&self, filename: &str) -> bool {
-        ImageFormat::from_filename(filename).is_some()
     }
 }
 

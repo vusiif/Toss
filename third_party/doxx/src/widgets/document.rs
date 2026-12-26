@@ -401,19 +401,6 @@ impl<'a> DocumentWidget<'a> {
         None
     }
 
-    pub fn previous_page_position(
-        elements: &[DocumentElement],
-        index: usize,
-        line: usize,
-        width: u16,
-        height: u16,
-        protocols: &HashMap<usize, StatefulProtocol>,
-    ) -> (usize, usize) {
-        Self::previous_page_position_with_images(elements, index, line, width, height, |key| {
-            protocols.contains_key(&key)
-        })
-    }
-
     /// Paging geometry must survive eviction of an off-screen image protocol.
     pub fn previous_page_position_with_images<F>(
         elements: &[DocumentElement],

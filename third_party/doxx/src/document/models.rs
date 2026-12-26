@@ -3,8 +3,6 @@
 //! This module defines all the public types used to represent a parsed document,
 //! including elements, formatting, tables, and metadata.
 
-use serde::{Deserialize, Serialize};
-
 // Type aliases for convenience
 pub type TableRows = Vec<Vec<TableCell>>;
 pub type NumberingInfo = (i32, u8);
@@ -18,18 +16,16 @@ pub struct ImageOptions {
     pub scale: Option<f32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Document {
     pub title: String,
     pub metadata: DocumentMetadata,
     pub elements: Vec<DocumentElement>,
-    #[serde(skip)]
     pub image_options: ImageOptions,
-    #[serde(skip)]
     pub image_session: Option<std::sync::Arc<crate::image_extractor::ImageExtractor>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct DocumentMetadata {
     pub file_path: String,
     pub file_size: u64,
@@ -40,7 +36,7 @@ pub struct DocumentMetadata {
     pub author: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub enum DocumentElement {
     Heading {
         level: u8,
@@ -77,7 +73,7 @@ pub enum DocumentElement {
     PageBreak,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct TextFormatting {
     pub bold: bool,
     pub italic: bool,
@@ -87,7 +83,7 @@ pub struct TextFormatting {
     pub color: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct FormattedRun {
     pub text: String,
     pub formatting: TextFormatting,
@@ -121,20 +117,20 @@ impl FormattedRun {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ListItem {
     pub runs: Vec<FormattedRun>,
     pub level: u8,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct TableData {
     pub headers: Vec<TableCell>,
     pub rows: Vec<Vec<TableCell>>,
     pub metadata: TableMetadata,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct TableCell {
     pub content: String,
     pub alignment: TextAlignment,
@@ -142,7 +138,7 @@ pub struct TableCell {
     pub data_type: CellDataType,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct TableMetadata {
     pub column_count: usize,
     pub row_count: usize,
@@ -152,7 +148,7 @@ pub struct TableMetadata {
     pub title: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum TextAlignment {
     #[default]
     Left,
@@ -161,7 +157,7 @@ pub enum TextAlignment {
     Justify,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum CellDataType {
     #[default]
     Text,
@@ -184,7 +180,7 @@ pub struct SearchResult {
     pub end_pos: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct OutlineItem {
     pub title: String,
     pub level: u8,

@@ -32,6 +32,14 @@ mode and drops keys typed right behind the replies. The replacement waits with
 a deadline and always restores the mode. Toss's terminal image viewer compiles
 the same file. Windows behaviour is unchanged.
 
+## Unused code removed (2026-12-26)
+
+Toss never called these parts of upstream, so they are gone: the Markdown,
+text, CSV, JSON and ANSI exports, citation extraction, the configuration file,
+the vim and less key sets with their half-page keys, the saved reading state
+(its load and save did nothing), the old picture renderer, and upstream's own
+viewer loop. `serde` and `serde_json` went with them.
+
 ## Direct maintenance (2026-10-27)
 
 - Media validation is independent of retention: product viewing keeps internal

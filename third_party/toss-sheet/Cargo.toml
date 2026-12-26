@@ -8,7 +8,7 @@ description = "Toss internal read-only spreadsheet viewer, selectively adapted f
 publish = false
 
 [dependencies]
-calamine = { path = "../calamine", features = ["dates"] }
+calamine = { path = "../calamine" }
 csv = "1.3"
 encoding_rs = "0.8.44"
 regex = "1"
@@ -17,7 +17,6 @@ quick-xml = "=0.42.0"
 anyhow = "1.0"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache", "underline-color"] }
 crossterm = "0.29"
-chrono = "0.4"
 arboard = "3.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

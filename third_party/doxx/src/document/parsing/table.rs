@@ -222,22 +222,6 @@ impl TableData {
             metadata,
         }
     }
-
-    pub fn _get_column_width(&self, column_index: usize) -> usize {
-        self.metadata
-            .column_widths
-            .get(column_index)
-            .copied()
-            .unwrap_or(10)
-    }
-
-    pub fn _get_column_alignment(&self, column_index: usize) -> TextAlignment {
-        self.metadata
-            .column_alignments
-            .get(column_index)
-            .copied()
-            .unwrap_or(TextAlignment::Left)
-    }
 }
 
 impl TableCell {
@@ -251,11 +235,6 @@ impl TableCell {
             formatting: TextFormatting::default(),
             data_type,
         }
-    }
-
-    pub fn _with_alignment(mut self, alignment: TextAlignment) -> Self {
-        self.alignment = alignment;
-        self
     }
 
     pub fn with_formatting(mut self, formatting: TextFormatting) -> Self {

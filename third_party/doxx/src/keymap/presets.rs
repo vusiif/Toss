@@ -4,22 +4,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::{actions::Action, bindings::KeyBinding};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeymapPreset {
-    Default,
-    Vim,
-    Less,
-}
-
-pub fn create_keymap(preset: KeymapPreset) -> HashMap<KeyBinding, Action> {
-    match preset {
-        KeymapPreset::Default => create_default(),
-        KeymapPreset::Vim => create_vim(),
-        KeymapPreset::Less => create_less(),
-    }
-}
-
-fn create_default() -> HashMap<KeyBinding, Action> {
+pub fn create_default() -> HashMap<KeyBinding, Action> {
     let mut m = HashMap::new();
 
     // Navigation
@@ -86,54 +71,6 @@ fn create_default() -> HashMap<KeyBinding, Action> {
         KeyBinding::new(KeyCode::F(2), KeyModifiers::NONE),
         Action::Copy,
     );
-
-    m
-}
-
-fn create_vim() -> HashMap<KeyBinding, Action> {
-    let mut m = create_default();
-
-    // Half-page navigation
-    m.insert(KeyBinding::char('u'), Action::HalfPageUp);
-    m.insert(KeyBinding::ctrl('u'), Action::HalfPageUp);
-    m.insert(KeyBinding::char('d'), Action::HalfPageDown);
-    m.insert(KeyBinding::ctrl('d'), Action::HalfPageDown);
-
-    // Home/End aliases
-    m.insert(KeyBinding::char('H'), Action::GotoStart);
-    m.insert(KeyBinding::char('L'), Action::GotoEnd);
-    m.insert(KeyBinding::char('g'), Action::GotoStart);
-    m.insert(KeyBinding::char('G'), Action::GotoEnd);
-
-    // / for search (vim-style), N for previous; remove default 's' and 'p' bindings
-    m.insert(KeyBinding::char('/'), Action::EnterSearch);
-    m.insert(KeyBinding::char('N'), Action::SearchPrevious);
-    m.remove(&KeyBinding::char('s'));
-    m.remove(&KeyBinding::char('p'));
-
-    m
-}
-
-fn create_less() -> HashMap<KeyBinding, Action> {
-    let mut m = create_default();
-
-    // / for search; remove default 's' and 'p' bindings
-    m.insert(KeyBinding::char('/'), Action::EnterSearch);
-    m.insert(KeyBinding::char('N'), Action::SearchPrevious);
-    m.remove(&KeyBinding::char('s'));
-    m.remove(&KeyBinding::char('p'));
-
-    // Half-page navigation
-    m.insert(KeyBinding::char('u'), Action::HalfPageUp);
-    m.insert(KeyBinding::ctrl('u'), Action::HalfPageUp);
-    m.insert(KeyBinding::char('d'), Action::HalfPageDown);
-    m.insert(KeyBinding::ctrl('d'), Action::HalfPageDown);
-
-    // less uses g/G for start/end, space for page down, b for page up
-    m.insert(KeyBinding::char('g'), Action::GotoStart);
-    m.insert(KeyBinding::char('G'), Action::GotoEnd);
-    m.insert(KeyBinding::char('b'), Action::PageUp);
-    m.insert(KeyBinding::char(' '), Action::PageDown);
 
     m
 }

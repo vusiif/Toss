@@ -1,6 +1,9 @@
 //! Toss-owned workbook access; UI conventions derive from xleak.
 use anyhow::{Context, Result, anyhow};
-use calamine::{Data, ExcelDateTime, Range, Reader, Sheets, Table, open_workbook_auto_from_rs};
+use calamine::{
+    Data, ExcelDateTime, ExcelDateTimeType, Range, Reader, Sheets, Table,
+    open_workbook_auto_from_rs,
+};
 use std::{io::Cursor, path::Path, sync::Arc};
 #[path = "model.rs"]
 mod model;
@@ -437,29 +440,60 @@ fn format_datetime(value: &ExcelDateTime) -> String {
     if !raw.is_finite() || raw.abs() > 4_000_000.0 {
         return format!("Date[{raw}]");
     }
+    const DAY_MS: f64 = 86_400_000.0;
     if value.is_duration() {
-        if let Some(duration) = value.as_duration() {
-            let ms = duration.num_milliseconds();
-            let sign = if ms < 0 { "-" } else { "" };
-            let abs = ms.unsigned_abs();
-            return format!(
-                "{sign}{}:{:02}:{:02}.{:03}",
-                abs / 3_600_000,
-                (abs / 60_000) % 60,
-                (abs / 1000) % 60,
-                abs % 1000
-            );
-        }
-    } else if let Some(dt) = value.as_datetime() {
-        return if dt.time() == chrono::NaiveTime::MIN {
-            dt.format("%Y-%m-%d").to_string()
-        } else if dt.and_utc().timestamp_subsec_millis() == 0 {
-            dt.format("%Y-%m-%d %H:%M:%S").to_string()
-        } else {
-            dt.format("%Y-%m-%d %H:%M:%S%.3f").to_string()
-        };
+        let ms = (raw * DAY_MS).round() as i64;
+        let sign = if ms < 0 { "-" } else { "" };
+        let ms = ms.unsigned_abs();
+        return format!(
+            "{sign}{}:{:02}:{:02}.{:03}",
+            ms / 3_600_000,
+            ms / 60_000 % 60,
+            ms / 1000 % 60,
+            ms % 1000
+        );
     }
-    format!("Date[{raw}]")
+    // The epoch has no accessor, but it takes part in the comparison.
+    let is_1904 = *value == ExcelDateTime::new(raw, ExcelDateTimeType::DateTime, true);
+    let serial = if is_1904 { raw + 1462.0 } else { raw };
+    // Excel counts a 29 February 1900 that never was.
+    let serial = if serial >= 60.0 { serial } else { serial + 1.0 };
+    let ms = (serial * DAY_MS).round() as i64;
+    let date = civil_date(ms.div_euclid(DAY_MS as i64));
+    let time = ms.rem_euclid(DAY_MS as i64);
+    if time == 0 {
+        return date;
+    }
+    let (hours, minutes, seconds) = (time / 3_600_000, time / 60_000 % 60, time / 1000 % 60);
+    match time % 1000 {
+        0 => format!("{date} {hours:02}:{minutes:02}:{seconds:02}"),
+        millis => format!("{date} {hours:02}:{minutes:02}:{seconds:02}.{millis:03}"),
+    }
+}
+
+/// The Gregorian date that many days after 1899-12-30, as `YYYY-MM-DD`.
+fn civil_date(days: i64) -> String {
+    // Count from 0000-03-01, so that a leap day ends its year. A 400-year era
+    // always has 146,097 days.
+    let days = days + 693_899;
+    let era = days.div_euclid(146_097);
+    let day = days.rem_euclid(146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    // Months from March on follow a 153-day pattern of five.
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let (month, next_year) = if month < 10 {
+        (month + 3, 0)
+    } else {
+        (month - 9, 1)
+    };
+    let year = era * 400 + year + next_year;
+    if (0..=9999).contains(&year) {
+        format!("{year:04}-{month:02}-{day:02}")
+    } else {
+        format!("{year:+05}-{month:02}-{day:02}")
+    }
 }
 
 #[cfg(test)]
@@ -585,6 +619,38 @@ mod tests {
         assert!(CellValue::Float(123.45).is_numeric());
         assert!(!CellValue::String("123".to_string()).is_numeric());
         assert!(!CellValue::Empty.is_numeric());
+    }
+
+    #[test]
+    fn dates_around_leap_days_and_epochs() {
+        let show = |value, kind, is_1904| {
+            super::format_datetime(&ExcelDateTime::new(value, kind, is_1904))
+        };
+        for (value, is_1904, expected) in [
+            (0.0, false, "1899-12-31"),
+            (59.0, false, "1900-02-28"),
+            // Excel's 29 February 1900 does not exist.
+            (60.0, false, "1900-02-28"),
+            (61.0, false, "1900-03-01"),
+            (36_585.0, false, "2000-02-29"),
+            (73_110.0, false, "2100-03-01"),
+            (45_943.5, false, "2025-10-13 12:00:00"),
+            (45_943.541, false, "2025-10-13 12:59:02.400"),
+            (45_943.999_999_999_9, false, "2025-10-14"),
+            (2_958_465.0, false, "9999-12-31"),
+            (2_958_466.0, false, "+10000-01-01"),
+            (-1.25, false, "1899-12-29 18:00:00"),
+            (-693_960.0, false, "0000-01-01"),
+            (-693_961.0, false, "-0001-12-31"),
+            (0.0, true, "1904-01-01"),
+            (59.0, true, "1904-02-29"),
+        ] {
+            let shown = show(value, ExcelDateTimeType::DateTime, is_1904);
+            assert_eq!(shown, expected, "{value} {is_1904}");
+        }
+        for (value, expected) in [(0.25, "6:00:00.000"), (-1.5, "-36:00:00.000")] {
+            assert_eq!(show(value, ExcelDateTimeType::TimeDelta, false), expected);
+        }
     }
 
     #[test]

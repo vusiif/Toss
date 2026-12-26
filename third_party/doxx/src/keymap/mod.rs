@@ -6,23 +6,12 @@ use std::collections::HashMap;
 
 pub use actions::Action;
 pub use bindings::KeyBinding;
-pub use presets::KeymapPreset;
 
 pub struct Keymap {
     bindings: HashMap<KeyBinding, Action>,
 }
 
 impl Keymap {
-    pub fn from_preset(preset: KeymapPreset) -> Self {
-        Self {
-            bindings: presets::create_keymap(preset),
-        }
-    }
-
-    pub fn bind(&mut self, key: KeyBinding, action: Action) {
-        self.bindings.insert(key, action);
-    }
-
     pub fn get_action(&self, key: &KeyBinding) -> Option<Action> {
         self.bindings.get(key).copied()
     }
@@ -51,7 +40,9 @@ impl Keymap {
 
 impl Default for Keymap {
     fn default() -> Self {
-        Self::from_preset(KeymapPreset::Default)
+        Self {
+            bindings: presets::create_default(),
+        }
     }
 }
 
@@ -66,37 +57,6 @@ mod tests {
         assert_eq!(
             km.get_action(&KeyBinding::char('s')),
             Some(Action::EnterSearch)
-        );
-    }
-
-    #[test]
-    fn test_vim_preset() {
-        let km = Keymap::from_preset(KeymapPreset::Vim);
-        assert_eq!(
-            km.get_action(&KeyBinding::char('/')),
-            Some(Action::EnterSearch)
-        );
-        assert_eq!(
-            km.get_action(&KeyBinding::ctrl('d')),
-            Some(Action::HalfPageDown)
-        );
-        assert_eq!(
-            km.get_action(&KeyBinding::ctrl('u')),
-            Some(Action::HalfPageUp)
-        );
-        assert_eq!(
-            km.get_action(&KeyBinding::char('N')),
-            Some(Action::SearchPrevious)
-        );
-    }
-
-    #[test]
-    fn test_custom_override() {
-        let mut km = Keymap::from_preset(KeymapPreset::Default);
-        km.bind(KeyBinding::char('s'), Action::ToggleHelp);
-        assert_eq!(
-            km.get_action(&KeyBinding::char('s')),
-            Some(Action::ToggleHelp)
         );
     }
 }
