@@ -20,7 +20,7 @@ quick-xml = "=0.42.0"
 regex = "1.10"
 thiserror = "1.0"
 anyhow = "1.0"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 toss-term-image = { path = "../toss-term-image" }
 zip = { version = "=9.10.1", default-features = false, features = ["deflate"] }
 tempfile = "3"

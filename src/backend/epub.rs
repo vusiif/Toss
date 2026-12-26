@@ -376,7 +376,10 @@ impl Images<'_> {
             return None;
         }
         let extension = member.rsplit_once('.')?.1.to_ascii_lowercase();
-        if !matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "gif" | "bmp") {
+        if !matches!(
+            extension.as_str(),
+            "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp"
+        ) {
             return None;
         }
         let bytes = read_part(zip, &member, IMAGE_BYTES.min(self.remaining)).ok()?;
@@ -385,5 +388,345 @@ impl Images<'_> {
         fs::write(&output, bytes).ok()?;
         self.files.insert(member, output.clone());
         Some(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use doxx::image_budget::ImageBudgetPolicy;
+    use doxx::ratatui::Terminal;
+    use doxx::ratatui::backend::TestBackend;
+    use doxx::ratatui::style::Color;
+    use doxx::ui::{App, AppOptions};
+    use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
+
+    use super::*;
+
+    fn corpus_webp(name: &str) -> Vec<u8> {
+        fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/corpus/image")
+                .join(name),
+        )
+        .unwrap()
+    }
+
+    fn write_epub(path: &Path, body: &str, assets: &[(&str, &[u8])]) {
+        let mut zip = ZipWriter::new(File::create(path).unwrap());
+        zip.start_file(
+            "mimetype",
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+        )
+        .unwrap();
+        zip.write_all(b"application/epub+zip").unwrap();
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let container = r#"<?xml version="1.0"?>
+            <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
+              <rootfiles><rootfile full-path="OPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles>
+            </container>"#;
+        let package = r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>WebP EPUB</dc:title></metadata>
+              <manifest><item id="ch1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+              <spine><itemref idref="ch1"/></spine>
+            </package>"#;
+        let chapter = format!(
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Pictures</title></head><body>{body}</body></html>"#
+        );
+        for (name, bytes) in [
+            ("META-INF/container.xml", container.as_bytes()),
+            ("OPS/package.opf", package.as_bytes()),
+            ("OPS/text/ch1.xhtml", chapter.as_bytes()),
+        ] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        for (name, bytes) in assets {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    fn render_page(app: &mut App, terminal: &mut Terminal<TestBackend>) -> String {
+        terminal
+            .draw(|frame| doxx::ui::render_document(frame, frame.area(), app))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let mut out = String::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn has_image_cell(terminal: &Terminal<TestBackend>, pred: impl Fn(Color) -> bool) -> bool {
+        terminal.backend().buffer().content.iter().any(|cell| {
+            matches!(cell.symbol(), "▀" | "▄" | " ") && (pred(cell.fg) || pred(cell.bg))
+        })
+    }
+
+    #[test]
+    fn stages_previews_and_admits_webp_including_uppercase_and_animated_first_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let epub_path = dir.path().join("pictures.epub");
+        let staging = dir.path().join("staged");
+        fs::create_dir(&staging).unwrap();
+
+        let odd = corpus_webp("odd.webp");
+        let alpha = corpus_webp("alpha.webp");
+        let animated = corpus_webp("animated.webp");
+        let panel = corpus_webp("panel.webp");
+
+        let body = r#"
+            <img src="../images/odd.webp" alt="Lossless"/>
+            <img src="../images/UPPER.WEBP" alt="Uppercase"/>
+            <img src="../images/animated.webp" alt="Animated"/>
+            <img src="../images/panel.webp" alt="Lossy"/>
+        "#;
+        write_epub(
+            &epub_path,
+            body,
+            &[
+                ("OPS/images/odd.webp", &odd),
+                ("OPS/images/UPPER.WEBP", &alpha),
+                ("OPS/images/animated.webp", &animated),
+                ("OPS/images/panel.webp", &panel),
+            ],
+        );
+
+        let doc = load(&epub_path, Some(&staging)).unwrap();
+        let staged: Vec<PathBuf> = doc
+            .elements
+            .iter()
+            .filter_map(|el| match el {
+                DocumentElement::Image { image_path, .. } => image_path.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(staged.len(), 4);
+        assert!(
+            staged
+                .iter()
+                .all(|p| p.extension().and_then(|e| e.to_str()) == Some("webp"))
+        );
+        assert_eq!(fs::read(&staged[0]).unwrap(), odd);
+        assert_eq!(fs::read(&staged[1]).unwrap(), alpha);
+        assert_eq!(fs::read(&staged[2]).unwrap(), animated);
+        assert_eq!(fs::read(&staged[3]).unwrap(), panel);
+
+        #[cfg(feature = "image")]
+        {
+            // Verify Toss's original-image WebP decoder opens the staged files,
+            // including the one from an uppercase .WEBP member and animated first frame.
+            let decoded_upper = crate::platform::raster::webp::decode(&staged[1])
+                .unwrap()
+                .expect("WebP header");
+            assert_eq!((decoded_upper.width, decoded_upper.height), (3, 1));
+            let decoded_anim = crate::platform::raster::webp::decode(&staged[2])
+                .unwrap()
+                .expect("WebP header");
+            assert_eq!((decoded_anim.width, decoded_anim.height), (6, 4));
+            assert_eq!(decoded_anim.pixels, [10, 60, 200, 255].repeat(24));
+        }
+
+        let mut app = App::new_lazy(
+            doc,
+            &AppOptions {
+                images: true,
+                epub: true,
+                ..AppOptions::default()
+            },
+        );
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+
+        // Scroll to each image (element 0 is the chapter heading).
+        for idx in 1..=4 {
+            app.scroll_offset = idx;
+            render_page(&mut app, &mut terminal);
+            assert!(
+                app.image_protocols.contains_key(&idx),
+                "WebP element {idx} should decode for terminal preview"
+            );
+            assert!(!app.image_placeholders.contains_key(&idx));
+        }
+
+        // Animated WebP (element 3): first frame is (200, 60, 10), second frame is (30, 90, 200).
+        // Verify exact first-frame pixels through doxx's decoder and in the rendered preview cell.
+        let mut tracker = doxx::image_budget::ImageBudgetTracker::default();
+        let decoded_preview = tracker.load_and_decode_element(0, &staged[2]).unwrap();
+        assert_eq!((decoded_preview.width(), decoded_preview.height()), (6, 4));
+        assert_eq!(decoded_preview.to_rgb8().get_pixel(0, 0).0, [200, 60, 10]);
+
+        app.scroll_offset = 3;
+        render_page(&mut app, &mut terminal);
+        assert!(has_image_cell(&terminal, |c| {
+            matches!(c, Color::Rgb(r, g, b) if r > g && r > b && r >= 20)
+        }));
+        assert!(!has_image_cell(&terminal, |c| {
+            matches!(c, Color::Rgb(r, g, b) if b > r && b > g && b >= 20)
+        }));
+
+        // Pressing Enter admits all four WebPs in reading order for original viewing.
+        app.scroll_offset = 2;
+        app.image_open_requested = true;
+        let request = app.take_image_request().unwrap();
+        assert_eq!(request.images, staged);
+        assert_eq!(request.index, 1);
+    }
+
+    #[test]
+    fn damaged_and_oversized_webp_show_placeholders_and_never_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let epub_path = dir.path().join("bad-webp.epub");
+        let staging = dir.path().join("staged");
+        fs::create_dir(&staging).unwrap();
+
+        let odd = corpus_webp("odd.webp");
+        let truncated = &odd[..16];
+        let mut corrupt = odd.clone();
+        for b in &mut corrupt[24..] {
+            *b ^= 0xff;
+        }
+        // VP8X canvas 40_000 x 1 exceeds the default 8192 width limit before pixel allocation.
+        let mut oversized_dims = corpus_webp("animated.webp");
+        assert_eq!(&oversized_dims[12..16], b"VP8X");
+        oversized_dims[24..27].copy_from_slice(&39_999_u32.to_le_bytes()[..3]);
+
+        // Over EPUB's per-image 8 MiB staging limit (compressible zeros keep the test fast).
+        let mut over_stage_bytes = vec![0u8; IMAGE_BYTES as usize + 1];
+        over_stage_bytes[..odd.len()].copy_from_slice(&odd);
+
+        let body = r#"
+            <img src="../images/truncated.webp" alt="Truncated"/>
+            <img src="../images/corrupt.webp" alt="Corrupt"/>
+            <img src="../images/oversized.webp" alt="Oversized"/>
+            <img src="../images/huge.webp" alt="OverStage"/>
+            <img src="../images/good.webp" alt="Good"/>
+        "#;
+        write_epub(
+            &epub_path,
+            body,
+            &[
+                ("OPS/images/truncated.webp", truncated),
+                ("OPS/images/corrupt.webp", &corrupt),
+                ("OPS/images/oversized.webp", &oversized_dims),
+                ("OPS/images/huge.webp", &over_stage_bytes),
+                ("OPS/images/good.webp", &odd),
+            ],
+        );
+
+        let doc = load(&epub_path, Some(&staging)).unwrap();
+        // Element 4 (huge.webp) must not be staged at all.
+        assert!(matches!(
+            &doc.elements[4],
+            DocumentElement::Image {
+                image_path: None,
+                ..
+            }
+        ));
+        let good_path = match &doc.elements[5] {
+            DocumentElement::Image {
+                image_path: Some(p),
+                ..
+            } => p.clone(),
+            other => panic!("expected staged good.webp, got {other:?}"),
+        };
+
+        let mut app = App::new_lazy(
+            doc,
+            &AppOptions {
+                images: true,
+                epub: true,
+                image_budget: Some(ImageBudgetPolicy::default()),
+                ..AppOptions::default()
+            },
+        );
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+
+        for idx in 1..=4 {
+            app.scroll_offset = idx;
+            let text = render_page(&mut app, &mut terminal);
+            assert!(
+                !app.image_protocols.contains_key(&idx),
+                "bad/oversized WebP {idx} must not enter protocols"
+            );
+            assert!(
+                text.contains("[Image: "),
+                "element {idx} must render placeholder, got:\n{text}"
+            );
+            app.image_open_requested = true;
+            assert!(
+                app.take_image_request().is_none(),
+                "element {idx} must not open as original"
+            );
+        }
+        assert!(
+            app.image_placeholders
+                .get(&3)
+                .unwrap()
+                .contains("dimensions 40000x4 exceed limit 8192x8192")
+        );
+        // Only the valid 7x5 RGB good.webp (element 5, already visible below the 4 placeholders)
+        // may charge the budget; none of the 4 rejected WebPs may consume bytes.
+        assert_eq!(app.budget_tracker.cumulative_bytes_used(), 7 * 5 * 3);
+
+        // Valid WebP after the rejected ones decodes and opens cleanly.
+        app.scroll_offset = 5;
+        render_page(&mut app, &mut terminal);
+        assert!(app.image_protocols.contains_key(&5));
+        assert_eq!(app.budget_tracker.cumulative_bytes_used(), 7 * 5 * 3);
+        app.image_open_requested = true;
+        let request = app.take_image_request().unwrap();
+        assert_eq!(request.images, vec![good_path]);
+        assert_eq!(request.index, 0);
+    }
+
+    #[test]
+    fn webp_respects_epub_staged_image_count_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let epub_path = dir.path().join("many-webp.epub");
+        let staging = dir.path().join("staged");
+        fs::create_dir(&staging).unwrap();
+
+        let odd = corpus_webp("odd.webp");
+        let mut body = String::new();
+        let mut names = Vec::with_capacity(129);
+        for i in 0..129 {
+            body.push_str(&format!(r#"<img src="../images/img-{i:03}.webp"/>"#));
+            names.push(format!("OPS/images/img-{i:03}.webp"));
+        }
+        let assets: Vec<(&str, &[u8])> =
+            names.iter().map(|n| (n.as_str(), odd.as_slice())).collect();
+        write_epub(&epub_path, &body, &assets);
+
+        let doc = load(&epub_path, Some(&staging)).unwrap();
+        let staged_count = doc
+            .elements
+            .iter()
+            .filter(|el| {
+                matches!(
+                    el,
+                    DocumentElement::Image {
+                        image_path: Some(_),
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(staged_count, 128);
+        assert!(matches!(
+            doc.elements.last(),
+            Some(DocumentElement::Image {
+                image_path: None,
+                ..
+            })
+        ));
     }
 }

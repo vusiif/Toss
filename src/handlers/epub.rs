@@ -7,7 +7,7 @@ pub fn view(path: &Path) -> Result<(), TossError> {
     use std::io::IsTerminal;
 
     crate::platform::console::ensure();
-    let images = std::io::stdout().is_terminal() && cfg!(feature = "image");
+    let images = std::io::stdout().is_terminal();
     let assets = images
         .then(|| tempfile::Builder::new().prefix("toss-epub-").tempdir())
         .transpose()

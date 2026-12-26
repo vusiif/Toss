@@ -355,7 +355,7 @@ cargo run --locked --release --example text_reader -- --gb18030 legacy.log
 
 Drop an `.epub` file onto Toss or run `toss view book.epub`. Press `o` for
 the chapter outline in the book's reading order, `s` to search, and `q` to
-quit. Use `<` and `>` to select an embedded JPEG, PNG, GIF or BMP, then
+quit. Use `<` and `>` to select an embedded JPEG, PNG, GIF, BMP or WebP, then
 Enter to open it in builds with an image viewer. Redirect stdout to export
 plain text in reading order.
 

@@ -1,5 +1,17 @@
 # Toss 验收记录
 
+## 2026-12-26 EPUB 内嵌 WebP 图片
+
+EPUB 阅读器支持暂存、终端预览和按 Enter 打开内嵌 WebP 图片，动图显示第一帧，大写 `.WEBP` 扩展名同样有效。[epub.rs](src/backend/epub.rs) 的 `Images::stage` 加入 `webp`，沿用单图 8 MiB、总计 32 MiB 和 128 张上限；[handlers/epub.rs](src/handlers/epub.rs) 不再在仅启用 `epub` 特性时关闭终端预览暂存；`third_party/doxx` 为 `image 0.25.10` 开启 `webp` 特性，复用根 `Cargo.lock` 中已有的 `image-webp 0.2.5`，未新增包或更改版本。因 DOCX 媒体提取不按扩展名过滤，DOCX 内嵌 WebP 也会随之解码显示；旧版 `.doc` 仍仅限 PNG/JPEG。
+
+- Windows x64、Rust 1.101.0（`--locked --offline`）：
+  - `epub` 特性测试 194 项通过、4 项忽略；
+  - `epub,word,image` 特性测试 312 项通过、4 项忽略；
+  - `third_party/doxx` 独立测试 65 项通过；
+  - `epub` 与 `epub,word,image` 全目标严格 Clippy 及 `cargo fmt --check` 通过。
+- 覆盖 EPUB 中的无损、有损、透明、动图首帧、大写 `.WEBP`、截断/损坏数据、超宽头（40000×4）、超过单图 8 MiB 暂存上限和超过 128 张上限，以及 `doxx` 的尺寸、像素、单图与累计解码字节限制。
+- 未验证：Linux 平台构建/测试、全特性发布版构建，以及在真实交互终端或图形窗口中手工打开原图。
+
 ## 2026-12-22 WebP 图片
 
 图片窗口、Linux 终端回退和目录浏览支持 WebP。Windows 和 Linux 共用 [webp.rs](src/platform/raster/webp.rs)，按文件头识别，其余格式仍走原解码器。Windows 自带的 WIC 需要应用商店扩展才能读 WebP，因此不依赖它。新增依赖 `image-webp 0.2.5`，`Cargo.lock` 只多这一个包。支持有损、无损、透明和 EXIF 方向，动图显示第一帧，不应用内嵌色彩配置。EPUB 和 Word 内嵌的 WebP 不在本次范围。

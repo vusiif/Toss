@@ -139,7 +139,7 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 | `object` | Apache-2.0 OR MIT | Read-only PE headers and data structures behind the `inspect` feature | YES |
 | `memchr` | Unlicense OR MIT | Byte searching used by `object` and other crates | YES |
 | `windows` (+ its `windows-*` transitive crates) | MIT OR Apache-2.0 | Win32 bindings, behind the `image`/`media` features | YES |
-| `image-webp` | MIT OR Apache-2.0 | WebP decoding on every platform, behind the `image` feature | YES |
+| `image-webp` | MIT OR Apache-2.0 | WebP decoding on every platform, behind the `image`, `epub` and `word` features | YES |
 | `proc-macro2`, `quote`, `syn`, `unicode-ident` | MIT OR Apache-2.0 (`unicode-ident` **also** carries the Unicode License v3 for its derived identifier data) | build-time only (`windows` crate codegen) | YES |
 
 The default Cargo feature set is empty. The full release build enables all
@@ -158,7 +158,7 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 | `ratatui` | 0.30.2 | MIT | Terminal UI framework for document viewer | YES |
 | `crossterm` | 0.29.0 | MIT | Terminal manipulation and event handling | YES |
 | `quick-xml` | 0.42.0 | MIT | XML parser for OOXML relationships and equations | YES |
-| `image` | 0.25.10 | MIT OR Apache-2.0 | Pure-Rust image decoding (PNG, JPEG) for document images | YES |
+| `image` | 0.25.10 | MIT OR Apache-2.0 | Pure-Rust image decoding (PNG, JPEG, WebP via `image-webp`) for document images | YES |
 | `toss-term-image` (derived from `ratatui-image` 12.0.0) | 0.1.0 (reduced) | MIT | Minimal terminal image widget and protocol encoder ([origin](third_party/toss-term-image/ORIGIN.md), [license](third_party/toss-term-image/LICENSE)) | YES |
 | `zip` | 9.10.1 | MIT | Bounded ZIP reader for docx packages | YES |
 | `tempfile` | 3 | MIT OR Apache-2.0 | RAII per-session temporary directory for image extraction | YES |

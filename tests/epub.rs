@@ -161,3 +161,67 @@ fn rejects_too_many_rendered_blocks() {
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("block budget"));
 }
+
+#[test]
+fn epub_with_valid_uppercase_damaged_and_oversized_webp_exports_cleanly() {
+    let root = scratch();
+    let path = root.path().join("webp-book.epub");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/image");
+    let odd = fs::read(corpus.join("odd.webp")).unwrap();
+    let animated = fs::read(corpus.join("animated.webp")).unwrap();
+    let mut oversized = animated.clone();
+    oversized[24..27].copy_from_slice(&39_999_u32.to_le_bytes()[..3]);
+
+    let mut zip = ZipWriter::new(File::create(&path).unwrap());
+    zip.start_file(
+        "mimetype",
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+    )
+    .unwrap();
+    zip.write_all(b"application/epub+zip").unwrap();
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let container = r#"<?xml version="1.0"?>
+        <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
+          <rootfiles><rootfile full-path="OPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles>
+        </container>"#;
+    let package = r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>WebP Book</dc:title></metadata>
+          <manifest><item id="ch1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+          <spine><itemref idref="ch1"/></spine>
+        </package>"#;
+    let chapter = r#"<html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>WebP Chapter</title></head>
+        <body>
+          <p>Before pictures</p>
+          <img src="../images/odd.webp" alt="Lossless"/>
+          <img src="../images/ANIM.WEBP" alt="Animated"/>
+          <img src="../images/broken.webp" alt="Broken"/>
+          <img src="../images/huge.webp" alt="Oversized"/>
+          <p>After pictures</p>
+        </body></html>"#;
+    for (name, bytes) in [
+        ("META-INF/container.xml", container.as_bytes()),
+        ("OPS/package.opf", package.as_bytes()),
+        ("OPS/text/ch1.xhtml", chapter.as_bytes()),
+        ("OPS/images/odd.webp", odd.as_slice()),
+        ("OPS/images/ANIM.WEBP", animated.as_slice()),
+        ("OPS/images/broken.webp", &odd[..16]),
+        ("OPS/images/huge.webp", oversized.as_slice()),
+    ] {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+
+    let initial = fs::read(&path).unwrap();
+    let auto = run(&path, false);
+    assert!(auto.status.success(), "{auto:?}");
+    assert!(auto.stderr.is_empty(), "{auto:?}");
+    let text = String::from_utf8(auto.stdout).unwrap();
+    assert!(text.contains("WebP Chapter"), "{text}");
+    assert!(text.contains("Before pictures"), "{text}");
+    assert!(text.contains("After pictures"), "{text}");
+    assert_eq!(text.matches("[Image]").count(), 4, "{text}");
+    assert!(!text.contains('\u{1b}'), "{text}");
+    assert_eq!(fs::read(&path).unwrap(), initial);
+}

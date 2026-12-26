@@ -1386,3 +1386,174 @@ fn eager_library_rendering_keeps_existing_capacity_reasons() {
     assert_eq!(app.image_placeholders.get(&1), Some(&reason));
     assert!(buffer_to_string(terminal.backend().buffer()).contains("cumulative budget exceeded"));
 }
+
+// -------------------------------------------------------------------------------------------------
+// 9. WebP Support: Valid, Animated First Frame, Uppercase Extension, Damaged & Budget Limits
+// -------------------------------------------------------------------------------------------------
+
+/// Exact bytes of tests/corpus/image/odd.webp (7x5 lossless RGB, top-left [200, 60, 10]).
+const ODD_WEBP: &[u8] = &[
+    82, 73, 70, 70, 42, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 29, 0, 0, 0, 47, 6, 0, 1, 0, 15,
+    112, 15, 158, 91, 33, 95, 193, 119, 254, 99, 9, 2, 1, 50, 245, 160, 65, 12, 17, 253, 143, 100,
+    1, 0,
+];
+
+/// Exact bytes of tests/corpus/image/alpha.webp (3x1 lossless RGBA).
+const ALPHA_WEBP: &[u8] = &[
+    82, 73, 70, 70, 40, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 27, 0, 0, 0, 47, 2, 0, 0, 16, 23,
+    32, 16, 72, 218, 31, 122, 141, 249, 15, 1, 65, 209, 117, 203, 5, 118, 67, 37, 34, 250, 31, 0,
+];
+
+/// Exact bytes of tests/corpus/image/animated.webp (6x4 RGB, frame 0 = [200, 60, 10], frame 1 = [30, 90, 200]).
+const ANIMATED_WEBP: &[u8] = &[
+    82, 73, 70, 70, 136, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 88, 10, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0,
+    3, 0, 0, 65, 78, 73, 77, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65, 78, 77, 70, 42, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 5, 0, 0, 3, 0, 0, 200, 0, 0, 2, 86, 80, 56, 76, 17, 0, 0, 0, 47, 5, 192, 0, 0, 7, 80,
+    158, 34, 87, 161, 255, 129, 136, 232, 127, 0, 0, 65, 78, 77, 70, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    5, 0, 0, 3, 0, 0, 200, 0, 0, 0, 86, 80, 56, 76, 17, 0, 0, 0, 47, 5, 192, 0, 0, 7, 80, 173, 122,
+    20, 185, 255, 129, 136, 232, 127, 0, 0,
+];
+
+#[test]
+fn test_webp_decode_animated_first_frame_and_budget_boundaries() {
+    let odd_file = create_temp_image_file(ODD_WEBP, ".webp"); // 7x5 RGB = 105 bytes
+    let alpha_file = create_temp_image_file(ALPHA_WEBP, ".WEBP"); // 3x1 RGBA = 12 bytes
+    let anim_file = create_temp_image_file(ANIMATED_WEBP, ".webp"); // 6x4 RGB = 72 bytes
+
+    // Valid lossless, uppercase .WEBP alpha, and animated first frame
+    let mut tracker = ImageBudgetTracker::new(ImageBudgetPolicy::new(10, 10, 100, 200, 200));
+    let odd_img = tracker.load_and_decode_element(0, odd_file.path()).unwrap();
+    assert_eq!((odd_img.width(), odd_img.height()), (7, 5));
+    assert_eq!(odd_img.to_rgb8().get_pixel(0, 0).0, [200, 60, 10]);
+    assert_eq!(tracker.cumulative_bytes_used(), 105);
+
+    let alpha_img = tracker
+        .load_and_decode_element(1, alpha_file.path())
+        .unwrap();
+    assert_eq!((alpha_img.width(), alpha_img.height()), (3, 1));
+    assert_eq!(tracker.cumulative_bytes_used(), 117);
+
+    let anim_img = tracker
+        .load_and_decode_element(2, anim_file.path())
+        .unwrap();
+    assert_eq!((anim_img.width(), anim_img.height()), (6, 4));
+    assert_eq!(
+        anim_img.to_rgb8().get_pixel(0, 0).0,
+        [200, 60, 10],
+        "animated WebP must decode first frame"
+    );
+    assert_eq!(tracker.cumulative_bytes_used(), 189);
+
+    // Dimension limit
+    let mut dim_tracker = ImageBudgetTracker::new(ImageBudgetPolicy::new(6, 5, 100, 200, 200));
+    assert!(matches!(
+        dim_tracker.load_and_decode_element(0, odd_file.path()),
+        Err(ImageRejectionReason::ExceedsDimensions {
+            width: 7,
+            height: 5,
+            max_width: 6,
+            max_height: 5,
+        })
+    ));
+    assert_eq!(dim_tracker.cumulative_bytes_used(), 0);
+
+    // Pixel limit
+    let mut px_tracker = ImageBudgetTracker::new(ImageBudgetPolicy::new(10, 10, 34, 200, 200));
+    assert!(matches!(
+        px_tracker.load_and_decode_element(0, odd_file.path()),
+        Err(ImageRejectionReason::ExceedsPixels {
+            pixels: 35,
+            max_pixels: 34,
+        })
+    ));
+    assert_eq!(px_tracker.cumulative_bytes_used(), 0);
+
+    // Per-image decoded byte limit
+    let mut byte_tracker = ImageBudgetTracker::new(ImageBudgetPolicy::new(10, 10, 100, 104, 200));
+    assert!(matches!(
+        byte_tracker.load_and_decode_element(0, odd_file.path()),
+        Err(ImageRejectionReason::ExceedsBytes {
+            bytes: 105,
+            max_bytes: 104,
+        })
+    ));
+    assert_eq!(byte_tracker.cumulative_bytes_used(), 0);
+
+    // Cumulative decoded byte limit
+    let mut cum_tracker = ImageBudgetTracker::new(ImageBudgetPolicy::new(10, 10, 100, 200, 150));
+    cum_tracker
+        .load_and_decode_element(0, odd_file.path())
+        .unwrap();
+    assert!(matches!(
+        cum_tracker.load_and_decode_element(1, anim_file.path()),
+        Err(ImageRejectionReason::ExceedsCumulativeBudget {
+            required_bytes: 72,
+            remaining_bytes: 45,
+            max_cumulative_bytes: 150,
+        })
+    ));
+    assert_eq!(cum_tracker.cumulative_bytes_used(), 105);
+}
+
+#[test]
+fn test_webp_oversized_header_and_damaged_bytes_show_placeholders_without_charging() {
+    let mut oversized = ANIMATED_WEBP.to_vec();
+    oversized[24..27].copy_from_slice(&39_999_u32.to_le_bytes()[..3]);
+    let oversized_file = create_temp_image_file(&oversized, ".webp");
+    let truncated_file = create_temp_image_file(&ODD_WEBP[..16], ".webp");
+    let mut corrupt = ODD_WEBP.to_vec();
+    for b in &mut corrupt[24..] {
+        *b ^= 0xff;
+    }
+    let corrupt_file = create_temp_image_file(&corrupt, ".webp");
+    let valid_file = create_temp_image_file(ODD_WEBP, ".WEBP");
+
+    let mut app = App::new_lazy(
+        make_synthetic_document(vec![
+            lazy_image(oversized_file.path(), "Oversized WebP"),
+            lazy_image(truncated_file.path(), "Truncated WebP"),
+            lazy_image(corrupt_file.path(), "Corrupt WebP"),
+            DocumentElement::Paragraph {
+                runs: vec![FormattedRun {
+                    text: "Spacer paragraph content. ".repeat(200),
+                    formatting: TextFormatting::default(),
+                }],
+            },
+            lazy_image(valid_file.path(), "Valid WebP"),
+        ]),
+        &AppOptions {
+            images: true,
+            ..Default::default()
+        },
+    );
+    let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+
+    for idx in 0..3 {
+        app.scroll_offset = idx;
+        lazy_frame(&mut terminal, &mut app);
+        assert!(!app.image_protocols.contains_key(&idx));
+        let rendered = buffer_to_string(terminal.backend().buffer());
+        assert!(
+            rendered.contains("[Image: "),
+            "WebP {idx} must render placeholder, got:\n{rendered}"
+        );
+        app.image_open_requested = true;
+        assert!(app.take_image_request().is_none());
+    }
+    assert!(
+        app.image_placeholders
+            .get(&0)
+            .unwrap()
+            .contains("dimensions 40000x4 exceed limit 8192x8192")
+    );
+    assert_eq!(app.budget_tracker.cumulative_bytes_used(), 0);
+
+    app.scroll_offset = 4;
+    lazy_frame(&mut terminal, &mut app);
+    assert!(app.image_protocols.contains_key(&4));
+    assert_eq!(app.budget_tracker.cumulative_bytes_used(), 105);
+    app.image_open_requested = true;
+    let request = app.take_image_request().unwrap();
+    assert_eq!(request.images, vec![valid_file.path().to_path_buf()]);
+    assert_eq!(request.index, 0);
+}

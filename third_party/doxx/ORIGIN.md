@@ -156,3 +156,7 @@ Literal Unicode simple-case-insensitive search now enumerates all non-overlappin
 ## Help window over pictures (2026-12-26)
 
 The help window marks its cells `AlwaysUpdate` so that a sixel or iTerm2 picture drawn behind it cannot paint over it, and closing it repaints the screen. Repaints go through `Terminal::resize`, because `Terminal::clear` asks for the cursor position and fails on a terminal that does not answer.
+
+## WebP preview support (2026-12-26)
+
+The `image 0.25` dependency now enables its `webp` feature, reusing `image-webp 0.2.5` already in Toss's root lockfile. Embedded WebP pictures (including the first frame of animated WebP) pass through the same `ImageBudgetTracker` dimension, pixel, decoded-byte and cumulative limits as PNG and JPEG. Because `DocxPackage` and `ImageExtractor` do not filter `word/media/` by extension, DOCX files referencing embedded WebP pictures also decode through this path as a side effect; legacy `.doc` remains restricted to PNG and JPEG.
