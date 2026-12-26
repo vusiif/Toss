@@ -24,7 +24,7 @@ use crate::{
     keymap::{Action, KeyBinding, Keymap},
     widgets::{DocumentWidget, LayoutCache},
 };
-use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
+use toss_term_image::{picker::Picker, protocol::StatefulProtocol};
 
 pub type ImageProtocols = HashMap<usize, StatefulProtocol>;
 

@@ -19,8 +19,8 @@ use ratatui::crossterm::terminal::{
 };
 use ratatui::layout::{Constraint, Layout};
 use ratatui::widgets::Paragraph;
-use ratatui_image::StatefulImage;
-use ratatui_image::protocol::StatefulProtocol;
+use toss_term_image::StatefulImage;
+use toss_term_image::protocol::StatefulProtocol;
 
 use crate::core::error::TossError;
 use crate::platform::raster::Decoded;

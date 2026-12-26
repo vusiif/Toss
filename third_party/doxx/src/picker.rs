@@ -8,13 +8,9 @@
 //!
 //! Toss's terminal image viewer compiles this same file.
 
-use ratatui_image::picker::Picker;
+use toss_term_image::picker::Picker;
 
 /// Decide how to draw pictures in the terminal on stdin and stdout.
-#[expect(
-    deprecated,
-    reason = "The only constructor that takes a known cell size"
-)]
 pub fn detect() -> Picker {
     #[cfg(unix)]
     if let Ok(picker) = unix::detect() {
@@ -30,11 +26,11 @@ mod unix {
     use std::os::fd::{AsFd, BorrowedFd};
     use std::time::{Duration, Instant};
 
-    use ratatui_image::picker::cap_parser::{Parser, QueryStdioOptions, Response};
-    use ratatui_image::picker::{Picker, ProtocolType};
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::io::Errno;
     use rustix::termios::{self, LocalModes, OptionalActions, Termios};
+    use toss_term_image::picker::cap_parser::{Parser, QueryStdioOptions, Response};
+    use toss_term_image::picker::{Picker, ProtocolType};
 
     /// How long the whole answer may take. Slow remote links need most of it.
     const TIMEOUT: Duration = Duration::from_secs(2);
@@ -58,10 +54,6 @@ mod unix {
         }
     }
 
-    #[expect(
-        deprecated,
-        reason = "The only constructor that takes a known cell size"
-    )]
     pub(super) fn detect() -> io::Result<Picker> {
         // Finds tmux, and lets the query through to the terminal around it.
         let fallback = Picker::halfblocks();
@@ -167,9 +159,9 @@ mod tests {
     use std::os::fd::AsFd;
     use std::time::{Duration, Instant};
 
-    use ratatui_image::picker::ProtocolType;
     use rustix::pty::{OpenptFlags, grantpt, ioctl_tiocgptpeer, openpt, unlockpt};
     use rustix::termios::{LocalModes, tcgetattr};
+    use toss_term_image::picker::ProtocolType;
 
     use super::unix::ask;
 

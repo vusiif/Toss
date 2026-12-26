@@ -17,6 +17,7 @@ The specifically approved Rust adaptations below are explicit exceptions.
 | [calamine](https://github.com/tafia/calamine) | **0.40.0** | **MIT** | XLSX reader with worksheet path and cell line break fixes ([origin](calamine/ORIGIN.md)) |
 | [doxx](https://github.com/bgreenwell/doxx) | **0.1.4** | **MIT** | Terminal Word viewer adapted as internal crate (WORD_VIEWER.md §2) |
 | [rwml](https://github.com/HyunjoJung/rwml) | **0.1.5** | **MIT** | Legacy Word reader and DOCX writer, reduced and maintained here ([origin](rwml/ORIGIN.md)) |
+| [toss-term-image](https://github.com/ratatui/ratatui-image) | **12.0.0** (derived) | **MIT** | Minimal terminal image widget (Halfblocks, Kitty, iTerm2, Sixel), reduced and maintained here ([origin](toss-term-image/ORIGIN.md)) |
 
 The first three are permissive: static linking them into a single
 executable carries no copyleft obligation, which matters because Toss
@@ -39,6 +40,7 @@ tools, which Toss does not build.
 | FFmpeg | `https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz` | `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433` | 93,638,336 B / 11,025 files |
 | doxx | `https://crates.io/api/v1/crates/doxx/0.1.4/download` | `5eb8c750f34bb9a8756fea542618521e8cf0138681f50e9073abbd1a24f4ea6b` | See `third_party/doxx/ORIGIN.md` |
 | rwml | `https://crates.io/api/v1/crates/rwml/0.1.5/download` | `620ee710f5ba70a6d7a8930961b11ca1623ceac0876ec7f910626fc6ba109aeb` | Reduced, see `third_party/rwml/ORIGIN.md` |
+| toss-term-image | `https://crates.io/api/v1/crates/ratatui-image/12.0.0/download` | `0be0d5b279af3c6d1b269feeaa9a8faddb36a85944c6881b0b509a103e6953d7` | Reduced, see `third_party/toss-term-image/ORIGIN.md` |
 
 unrarun has no release tarball. The copy holds 78 files of commit
 `b24a8024287a5a494b897c46f42dc26813455f00`, byte for byte: `CMakeLists.txt`,
@@ -92,6 +94,10 @@ Since 2026-12-25 doxx carries its own Word reader derived from docx-rs 0.4.22,
 so that crate is no longer a dependency.
 On the same day the maintainer approved taking over rwml as a reduced copy.
 `rwml/ORIGIN.md` lists what was kept and changed.
+On 2026-12-26 the maintainer approved replacing `ratatui-image` 12.0.0 with the
+reduced internal crate `third_party/toss-term-image` (including a self-contained
+Sixel quantizer/encoder). `toss-term-image/ORIGIN.md` records what was kept and
+what differs.
 This is not permission to patch other vendored components or enable new codecs.
 
 ## Spreadsheet adaptations approved 2026-11-03

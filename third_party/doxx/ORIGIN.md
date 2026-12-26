@@ -31,6 +31,8 @@ next key and then restored the terminal mode it had saved. Version 12 (checked
 mode and drops keys typed right behind the replies. The replacement waits with
 a deadline and always restores the mode. Toss's terminal image viewer compiles
 the same file. Windows behaviour is unchanged.
+Since 2026-12-26 `doxx` links the reduced internal crate
+`third_party/toss-term-image` instead of the crates.io `ratatui-image` crate.
 
 ## Unused code removed (2026-12-26)
 

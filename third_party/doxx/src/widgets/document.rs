@@ -5,9 +5,9 @@ use ratatui::{
     text::{Line, Span},
     Frame,
 };
-use ratatui_image::{protocol::StatefulProtocol, StatefulImage};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use toss_term_image::{protocol::StatefulProtocol, StatefulImage};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 

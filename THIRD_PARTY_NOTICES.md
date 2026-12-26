@@ -159,7 +159,7 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 | `crossterm` | 0.29.0 | MIT | Terminal manipulation and event handling | YES |
 | `quick-xml` | 0.42.0 | MIT | XML parser for OOXML relationships and equations | YES |
 | `image` | 0.25.10 | MIT OR Apache-2.0 | Pure-Rust image decoding (PNG, JPEG) for document images | YES |
-| `ratatui-image` | 12.0.0 | MIT | Terminal image widget and graphics protocol detection | YES |
+| `toss-term-image` (derived from `ratatui-image` 12.0.0) | 0.1.0 (reduced) | MIT | Minimal terminal image widget and protocol encoder ([origin](third_party/toss-term-image/ORIGIN.md), [license](third_party/toss-term-image/LICENSE)) | YES |
 | `zip` | 9.10.1 | MIT | Bounded ZIP reader for docx packages | YES |
 | `tempfile` | 3 | MIT OR Apache-2.0 | RAII per-session temporary directory for image extraction | YES |
 | `regex`, `serde`, `serde_json`, `thiserror`, `anyhow`, `unicode-width`, `unicode-segmentation` | diverse | MIT OR Apache-2.0 | Support libraries for parsing, layout and error reporting | YES |

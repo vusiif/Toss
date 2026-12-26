@@ -1,0 +1,295 @@
+//! Minimal terminal image widget for Toss, derived from `ratatui-image` 12.0.0.
+//!
+//! Supports Halfblocks, Kitty unicode placeholders, iTerm2 inline images, and
+//! Sixel graphics, with tmux passthrough and proportional fit resizing.
+
+use std::cmp::{max, min};
+
+use image::{DynamicImage, ImageBuffer, Rgba, imageops, imageops::FilterType};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Rect, Size},
+    widgets::StatefulWidget,
+};
+
+mod base64;
+pub mod picker;
+pub mod protocol;
+
+use protocol::StatefulProtocol;
+
+/// Upper bound on encoded pixel count (16 Mi pixels = 64 MiB RGBA) to prevent
+/// unbounded allocations on pathological areas, images, or cell dimensions.
+pub(crate) const MAX_ENCODE_PIXELS: u64 = 16 * 1024 * 1024;
+
+/// Maximum single pixel dimension for resized output.
+const MAX_ENCODE_DIM: u32 = u16::MAX as u32;
+
+const DEFAULT_BACKGROUND: Rgba<u8> = Rgba([0, 0, 0, 0]);
+
+/// The terminal's cell size in pixels `(width, height)`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct FontSize {
+    pub width: u16,
+    pub height: u16,
+}
+
+impl FontSize {
+    pub const fn new(width: u16, height: u16) -> Self {
+        Self { width, height }
+    }
+}
+
+impl From<(u16, u16)> for FontSize {
+    fn from((width, height): (u16, u16)) -> Self {
+        Self::new(width, height)
+    }
+}
+
+/// Resizable image widget backed by a [`StatefulProtocol`].
+#[derive(Default, Clone, Copy, Debug)]
+pub struct StatefulImage;
+
+impl StatefulImage {
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl StatefulWidget for StatefulImage {
+    type State = StatefulProtocol;
+
+    fn render(self, area: Rect, buf: &mut Buffer, state: &mut Self::State) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        state.resize_encode_render(area, buf);
+    }
+}
+
+/// Computes the cell dimensions that proportionally fit `image` inside
+/// `available` cells at `font_size` without upscaling past the source image.
+pub(crate) fn fit_size(image: &DynamicImage, font_size: FontSize, available: Size) -> Size {
+    let img_w = image.width();
+    let img_h = image.height();
+    let fw = u32::from(font_size.width);
+    let fh = u32::from(font_size.height);
+
+    if img_w == 0
+        || img_h == 0
+        || fw == 0
+        || fh == 0
+        || available.width == 0
+        || available.height == 0
+    {
+        return Size::new(0, 0);
+    }
+    if u64::from(fw) * u64::from(fh) > MAX_ENCODE_PIXELS {
+        return Size::new(0, 0);
+    }
+
+    let avail_w = u64::from(available.width) * u64::from(fw);
+    let avail_h = u64::from(available.height) * u64::from(fh);
+    let target_w = min(avail_w, u64::from(img_w)).min(u64::from(MAX_ENCODE_DIM)) as u32;
+    let target_h = min(avail_h, u64::from(img_h)).min(u64::from(MAX_ENCODE_DIM)) as u32;
+
+    let (mut pw, mut ph) = fit_area_proportionally(img_w, img_h, target_w, target_h);
+
+    let mut cols = round_cells(pw, fw).min(available.width);
+    let mut rows = round_cells(ph, fh).min(available.height);
+
+    let px = u64::from(cols) * u64::from(fw) * u64::from(rows) * u64::from(fh);
+    if px > MAX_ENCODE_PIXELS {
+        let scale = (MAX_ENCODE_PIXELS as f64 / px as f64).sqrt();
+        pw = max((f64::from(pw) * scale).floor() as u32, 1);
+        ph = max((f64::from(ph) * scale).floor() as u32, 1);
+        cols = round_cells(pw, fw).min(available.width);
+        rows = round_cells(ph, fh).min(available.height);
+        while cols > 1
+            && rows > 1
+            && u64::from(cols) * u64::from(fw) * u64::from(rows) * u64::from(fh) > MAX_ENCODE_PIXELS
+        {
+            if u64::from(cols) * u64::from(fw) >= u64::from(rows) * u64::from(fh) {
+                cols -= 1;
+            } else {
+                rows -= 1;
+            }
+        }
+        while cols > 1
+            && u64::from(cols) * u64::from(fw) * u64::from(rows) * u64::from(fh) > MAX_ENCODE_PIXELS
+        {
+            cols -= 1;
+        }
+        while rows > 1
+            && u64::from(cols) * u64::from(fw) * u64::from(rows) * u64::from(fh) > MAX_ENCODE_PIXELS
+        {
+            rows -= 1;
+        }
+    }
+
+    Size::new(cols, rows)
+}
+
+/// Resizes `image` with nearest-neighbour filtering to fit `size` cells at
+/// `font_size`, padding any remaining margin with transparent pixels.
+pub(crate) fn resize_fit(
+    image: &DynamicImage,
+    font_size: FontSize,
+    size: Size,
+) -> Option<DynamicImage> {
+    if image.width() == 0
+        || image.height() == 0
+        || font_size.width == 0
+        || font_size.height == 0
+        || size.width == 0
+        || size.height == 0
+    {
+        return None;
+    }
+
+    let width = u32::from(size.width).checked_mul(u32::from(font_size.width))?;
+    let height = u32::from(size.height).checked_mul(u32::from(font_size.height))?;
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_ENCODE_PIXELS {
+        return None;
+    }
+
+    let mut resized = image.resize(width, height, FilterType::Nearest);
+    if resized.width() != width || resized.height() != height {
+        let mut bg: DynamicImage =
+            ImageBuffer::from_pixel(width, height, DEFAULT_BACKGROUND).into();
+        imageops::overlay(&mut bg, &resized, 0, 0);
+        resized = bg;
+    }
+    Some(resized)
+}
+
+fn round_cells(pixels: u32, cell: u32) -> u16 {
+    pixels.div_ceil(cell).min(u32::from(u16::MAX)) as u16
+}
+
+fn fit_area_proportionally(width: u32, height: u32, nwidth: u32, nheight: u32) -> (u32, u32) {
+    let wratio = f64::from(nwidth) / f64::from(width);
+    let hratio = f64::from(nheight) / f64::from(height);
+    let ratio = f64::min(wratio, hratio);
+
+    let nw = max((f64::from(width) * ratio).round() as u64, 1);
+    let nh = max((f64::from(height) * ratio).round() as u64, 1);
+
+    let cap = u64::from(MAX_ENCODE_DIM);
+    if nw > cap {
+        let ratio = cap as f64 / f64::from(width);
+        (
+            MAX_ENCODE_DIM,
+            max((f64::from(height) * ratio).round() as u32, 1),
+        )
+    } else if nh > cap {
+        let ratio = cap as f64 / f64::from(height);
+        (
+            max((f64::from(width) * ratio).round() as u32, 1),
+            MAX_ENCODE_DIM,
+        )
+    } else {
+        (nw as u32, nh as u32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use image::{ImageBuffer, Rgba};
+    use ratatui::buffer::Buffer;
+
+    use crate::picker::{Picker, ProtocolType};
+
+    use super::*;
+
+    fn solid(w: u32, h: u32, rgba: [u8; 4]) -> DynamicImage {
+        ImageBuffer::from_pixel(w, h, Rgba(rgba)).into()
+    }
+
+    #[test]
+    fn fit_size_preserves_aspect_and_does_not_upscale() {
+        let fs = FontSize::new(10, 10);
+        assert_eq!(
+            fit_size(&solid(100, 100, [255, 0, 0, 255]), fs, Size::new(10, 10)),
+            Size::new(10, 10)
+        );
+        assert_eq!(
+            fit_size(&solid(100, 100, [255, 0, 0, 255]), fs, Size::new(8, 10)),
+            Size::new(8, 8)
+        );
+        assert_eq!(
+            fit_size(&solid(100, 50, [255, 0, 0, 255]), fs, Size::new(4, 4)),
+            Size::new(4, 2)
+        );
+        assert_eq!(
+            fit_size(&solid(50, 100, [255, 0, 0, 255]), fs, Size::new(4, 4)),
+            Size::new(2, 4)
+        );
+        assert_eq!(
+            fit_size(&solid(100, 100, [255, 0, 0, 255]), fs, Size::new(15, 15)),
+            Size::new(10, 10)
+        );
+    }
+
+    #[test]
+    fn edge_cases_never_panic_or_allocate_unboundedly() {
+        let protocols = [
+            ProtocolType::Halfblocks,
+            ProtocolType::Kitty,
+            ProtocolType::Iterm2,
+            ProtocolType::Sixel,
+        ];
+        let images = [
+            DynamicImage::new_rgba8(0, 0),
+            DynamicImage::new_rgba8(0, 10),
+            solid(1, 1, [12, 34, 56, 255]),
+            solid(1, 1, [0, 0, 0, 0]),
+            solid(4096, 1, [200, 100, 50, 255]),
+            solid(1, 4096, [50, 100, 200, 255]),
+            solid(17, 13, [80, 160, 240, 128]),
+        ];
+        let font_sizes = [
+            FontSize::new(0, 0),
+            FontSize::new(0, 16),
+            FontSize::new(8, 0),
+            FontSize::new(1, 1),
+            FontSize::new(8, 16),
+            FontSize::new(u16::MAX, u16::MAX),
+        ];
+        let areas = [
+            Rect::new(0, 0, 0, 0),
+            Rect::new(0, 0, 1, 1),
+            Rect::new(0, 0, 20, 10),
+            Rect::new(0, 0, 320, 5),
+        ];
+
+        for &proto in &protocols {
+            for &fs in &font_sizes {
+                let mut picker = Picker::from_fontsize(fs);
+                picker.set_protocol_type(proto);
+                for img in &images {
+                    let mut state = picker.new_resize_protocol(img.clone());
+                    for &area in &areas {
+                        let mut buf = Buffer::empty(area);
+                        StatefulImage::new().render(area, &mut buf, &mut state);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn huge_area_is_bounded_and_never_overflows() {
+        let img = solid(4000, 4000, [10, 20, 30, 255]);
+        let size = fit_size(&img, FontSize::new(8, 16), Size::new(u16::MAX, u16::MAX));
+        assert!(size.width > 0 && size.height > 0);
+        let px = u64::from(size.width) * 8 * u64::from(size.height) * 16;
+        assert!(px <= MAX_ENCODE_PIXELS, "pixels {px} exceeded cap");
+
+        // Zero font size or pathological font size > MAX_ENCODE_PIXELS returns 0x0.
+        assert_eq!(
+            fit_size(&img, FontSize::new(10000, 10000), Size::new(10, 10)),
+            Size::new(0, 0)
+        );
+    }
+}
