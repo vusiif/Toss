@@ -114,3 +114,21 @@ fn search_reports_a_late_decode_error_and_restores_the_terminal() {
     data.push(0xff);
     view(&data, Some(b"/missing\r"), 6);
 }
+
+#[test]
+fn odd_length_large_utf16_is_refused_before_entering_the_viewer() {
+    for bom in [[0xff_u8, 0xfe], [0xfe, 0xff]] {
+        let le = bom[0] == 0xff;
+        let mut data = bom.to_vec();
+        for unit in "ALPHA\n".repeat(super::BLOCK / 8).encode_utf16() {
+            data.extend(if le {
+                unit.to_le_bytes()
+            } else {
+                unit.to_be_bytes()
+            });
+        }
+        data.push(b'x');
+        assert!(data.len() > super::BLOCK && !data.len().is_multiple_of(2));
+        view(&data, None, 3);
+    }
+}

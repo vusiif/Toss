@@ -333,13 +333,26 @@ fn refused(path: &Path, err: TiffError) -> TossError {
         TiffError::UnsupportedError(what) => {
             TossError::not_implemented(format!("{}: {what}", path.display()))
         }
+        TiffError::LimitsExceeded => TossError::other(format!(
+            "{}: image exceeds the native viewer limit (32768 pixels per side, 64 Mi pixels, 256 MiB decoded)",
+            path.display()
+        )),
+        TiffError::IoError(err) if err.kind() == io::ErrorKind::UnexpectedEof => {
+            corrupt(path, &err.to_string())
+        }
+        TiffError::IoError(err) => TossError::from_io(path, err),
         other => corrupt(path, &other.to_string()),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use std::io;
+    use std::path::Path;
+
+    use tiff::TiffError;
+
+    use super::{decode, refused};
     use crate::core::error::TossError;
     use crate::platform::raster::samples::synthetic_grey_tiff;
 
@@ -355,5 +368,37 @@ mod tests {
                 "bits={bits}: expected NotImplemented, got {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn refused_maps_limits_and_io_errors_without_reporting_corruption() {
+        let path = Path::new("sample.tif");
+        let limits = refused(path, TiffError::LimitsExceeded);
+        assert!(matches!(limits, TossError::Other(_)), "{limits:?}");
+        assert!(
+            limits.to_string().contains("native viewer limit"),
+            "{limits}"
+        );
+
+        let denied = refused(
+            path,
+            TiffError::IoError(io::Error::new(io::ErrorKind::PermissionDenied, "denied")),
+        );
+        assert!(
+            matches!(denied, TossError::PermissionDenied(_)),
+            "{denied:?}"
+        );
+
+        let disk = refused(path, TiffError::IoError(io::Error::other("read error")));
+        assert!(matches!(disk, TossError::Io(_)), "{disk:?}");
+
+        let truncated = refused(
+            path,
+            TiffError::IoError(io::Error::new(io::ErrorKind::UnexpectedEof, "eof")),
+        );
+        assert!(
+            matches!(truncated, TossError::CorruptInput { .. }),
+            "{truncated:?}"
+        );
     }
 }

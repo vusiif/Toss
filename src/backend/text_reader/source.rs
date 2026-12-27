@@ -63,6 +63,10 @@ impl Source {
             stamp,
         })
     }
+
+    pub fn byte_len(&self) -> u64 {
+        self.stamp.len
+    }
 }
 
 impl Stamp {

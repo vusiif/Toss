@@ -1,5 +1,5 @@
 //! Bounded, strict prefix check for otherwise unclassified text.
-use encoding_rs::{DecoderResult, Encoding, GB18030, UTF_8};
+use encoding_rs::{DecoderResult, Encoding, GB18030, UTF_8, UTF_16BE, UTF_16LE};
 use std::io::{self, Read};
 use std::path::Path;
 pub const LIMIT: usize = 64 * 1024;
@@ -52,6 +52,19 @@ pub fn sample(input: impl Read) -> io::Result<Option<&'static Encoding>> {
     let accepted = text.is_some_and(|text| readable(&text) && !has_private_use(&text))
         && mostly_common_chinese(&bytes);
     Ok(accepted.then_some(GB18030))
+}
+
+/// Like [`sample`], but also rejects odd-length UTF-16 files up front so a
+/// truncated >64 KiB UTF-16 file fails with the same unsupported exit code as
+/// a small one instead of entering the terminal viewer first.
+pub fn sample_sized(input: impl Read, total_bytes: u64) -> io::Result<Option<&'static Encoding>> {
+    let Some(encoding) = sample(input)? else {
+        return Ok(None);
+    };
+    if (encoding == UTF_16LE || encoding == UTF_16BE) && !total_bytes.is_multiple_of(2) {
+        return Ok(None);
+    }
+    Ok(Some(encoding))
 }
 
 fn decode(encoding: &'static Encoding, bytes: &[u8], final_block: bool) -> Option<String> {

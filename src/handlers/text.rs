@@ -18,7 +18,8 @@ pub fn open(path: &Path) -> io::Result<(Kind, Source)> {
 /// Sample the open file and record the encoding to read it with.
 fn accepts(source: &mut Source) -> io::Result<bool> {
     source.file.rewind()?;
-    let Some(encoding) = sample::sample(&mut source.file)? else {
+    let len = source.byte_len();
+    let Some(encoding) = sample::sample_sized(&mut source.file, len)? else {
         return Ok(false);
     };
     source.encoding = encoding;

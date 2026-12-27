@@ -1,5 +1,18 @@
 # Toss 验收记录
 
+## 2026-12-27 审查可选加固项修复（M4、M6、M11）
+
+基于 `d42b4359`，完成 2026-12-27 审查核实表中的全部 3 项可选修复（M4、M6、M11），未改动核实表标记不动项，未变更依赖。
+
+- **M4**（[tiff.rs](src/platform/portable/image/tiff.rs)）：`refused()` 将 `TiffError::LimitsExceeded` 映射为 `TossError::Other`（不再报成文件损坏），将除 `UnexpectedEof` 外的 `TiffError::IoError` 统一走 `TossError::from_io`；`UnexpectedEof` 仍映射为 `CorruptInput`（退出码 6）；保留既有 512 MiB 解码/中间缓冲上限，未拒绝可打开大图。新增单元测试覆盖 `LimitsExceeded`、`PermissionDenied`、`IoError` 与 `UnexpectedEof`。
+- **M6**（[picker.rs](third_party/toss-term-image/src/picker.rs)）：保留 `tmux set -p allow-passthrough on` 调用，将阻塞 `child.wait()` 改为 200 ms 短超时轮询（每 5 ms `try_wait`），超时后 `kill()` 并 `wait()` 回收子进程后照常返回显示图片。新增跨平台单元测试覆盖超时终止回收与快速正常退出。
+- **M11**（[sample.rs](src/backend/text_reader/sample.rs)、[source.rs](src/backend/text_reader/source.rs)、[text.rs](src/handlers/text.rs)）：新增 `sample_sized` 与 `Source::byte_len()`，对 BOM 判定为 UTF-16 LE/BE 且总字节数为奇数的文件在进入终端界面前即拒绝并返回退出码 3（与小文件一致）。新增 [boundary.rs](tests/text_reader/boundary.rs) 与 [terminal.rs](tests/text_reader/terminal.rs)（Linux PTY）回归测试。
+- **专项与双端全量验收**（Rust `1.101.0`）：
+  - WSL Linux 伪终端实测 `.sandbox-test/audit-repro/files/odd16.txt`（88,003 B）与 `odd16small.txt`（883 B）：均以退出码 3 退出、`stdout_len = 0`、输出 `unsupported format`。
+  - WSL Linux 无显示环境实测 `m4-big.tif`（exit 1，`image exceeds the native viewer limit`）、`m4-bigdecl.tif`（exit 6，截断输入）、`m4-512.tif`（正常解码，无显示环境返回 exit 3）；`audit-repro/check.py` 全部 `OK`（exit 0，子进程峰值 12 MiB）。
+  - Windows x64：全功能 **561 通过 / 0 失败 / 7 忽略**、最小构建 **188 通过 / 0 失败 / 4 忽略**、`doxx` **69**、`rwml` **288**、`toss-term-image` **23**、`toss-sheet` **117**；根仓及 `toss-term-image` 格式检查与全部 6 组严格 Clippy 通过；发布版 EXE `23,550,464` 字节。
+  - Linux WSL（`lin.sh`）：全功能 **564 通过 / 0 失败 / 4 忽略**、`doxx` **71**、`toss-term-image` **23**；严格 Clippy 通过；发布版 `36,438,560` 字节。
+
 ## 2026-12-27 审查必修项修复（TIFF 与 DOCX 列表编号）
 
 基于 `4d9b9db6`，完成 2026-12-27 审查核实表中全部 4 项必修修复（H2、M2、M1、M3），未改可选与未列项，未变更依赖。

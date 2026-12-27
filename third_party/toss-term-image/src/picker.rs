@@ -1,6 +1,9 @@
 //! Protocol selection, tmux/iTerm2 environment detection, and terminal query parser.
 
 use std::env;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use image::DynamicImage;
 
@@ -100,16 +103,46 @@ impl Picker {
     }
 }
 
+const TMUX_TIMEOUT: Duration = Duration::from_millis(200);
+const TMUX_POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+fn run_command_with_timeout(mut command: Command, timeout: Duration) -> bool {
+    let Ok(mut child) = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                thread::sleep(remaining.min(TMUX_POLL_INTERVAL));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
 fn detect_tmux_and_outer_protocol_from_env() -> (bool, Option<ProtocolType>) {
     let (is_tmux, proto) = detect_tmux_and_outer_protocol_with(|name| env::var(name).ok());
     if is_tmux {
-        let _ = std::process::Command::new("tmux")
-            .args(["set", "-p", "allow-passthrough", "on"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .and_then(|mut child| child.wait());
+        let mut command = Command::new("tmux");
+        command.args(["set", "-p", "allow-passthrough", "on"]);
+        let _ = run_command_with_timeout(command, TMUX_TIMEOUT);
     }
     (is_tmux, proto)
 }
@@ -402,5 +435,38 @@ mod tests {
             iterm2_from_env_with(|k| (k == "TERM_PROGRAM").then(|| "xterm".into())),
             None
         );
+    }
+
+    #[test]
+    fn command_timeout_returns_promptly_and_reaps_slow_child() {
+        #[cfg(unix)]
+        let slow = {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "sleep 5"]);
+            cmd
+        };
+        #[cfg(windows)]
+        let slow = {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "ping -n 6 127.0.0.1 >nul"]);
+            cmd
+        };
+        let started = Instant::now();
+        assert!(!run_command_with_timeout(slow, Duration::from_millis(50)));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "slow command was not terminated promptly: {:?}",
+            started.elapsed()
+        );
+
+        #[cfg(unix)]
+        let fast = Command::new("true");
+        #[cfg(windows)]
+        let fast = {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "exit 0"]);
+            cmd
+        };
+        assert!(run_command_with_timeout(fast, Duration::from_secs(2)));
     }
 }

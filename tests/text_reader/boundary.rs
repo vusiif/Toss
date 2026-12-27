@@ -1,8 +1,8 @@
 //! Exercise the shipping text policy and CLI boundaries.
 #[path = "../../src/backend/text_reader/sample.rs"]
 mod policy;
-use encoding_rs::{Encoding, GB18030, UTF_8, UTF_16LE};
-use policy::{LIMIT, eligible, sample};
+use encoding_rs::{Encoding, GB18030, UTF_8, UTF_16BE, UTF_16LE};
+use policy::{LIMIT, eligible, sample, sample_sized};
 use std::path::Path;
 
 fn candidate(path: &Path) -> bool {
@@ -165,6 +165,27 @@ mod tests {
             b"\xef\xbb\xbf\xc8\xd5\xd6\xbe",
         ] {
             assert_eq!(detect(bytes), None, "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn odd_length_large_utf16_files_are_rejected_before_opening() {
+        for (bom, expected) in [([0xff, 0xfe], UTF_16LE), ([0xfe, 0xff], UTF_16BE)] {
+            let le = bom[0] == 0xff;
+            let mut bytes = bom.to_vec();
+            for unit in "a".repeat(LIMIT / 2 + 100).encode_utf16() {
+                bytes.extend(if le {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
+            }
+            assert_eq!(
+                sample_sized(&bytes[..], bytes.len() as u64).unwrap(),
+                Some(expected)
+            );
+            bytes.push(b'x');
+            assert_eq!(sample_sized(&bytes[..], bytes.len() as u64).unwrap(), None);
         }
     }
 
