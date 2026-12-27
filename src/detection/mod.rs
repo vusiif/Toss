@@ -108,7 +108,7 @@ pub(crate) fn classify_regular_file(path: &Path) -> Kind {
             return kind;
         }
         File::open(path)
-            .and_then(|mut file| sniff(&mut file))
+            .and_then(|mut file| sniff(path, &mut file))
             .unwrap_or(Kind::Unknown)
     }
     #[cfg(feature = "content-detection")]
@@ -146,7 +146,7 @@ pub(crate) fn classify_open(path: &Path, file: &mut File) -> std::io::Result<Kin
         return Ok(kind);
     }
     file.rewind()?;
-    sniff(file)
+    sniff(path, file)
 }
 
 /// Match KindProbe's path hints without expanding Toss's archive routing policy.
@@ -243,7 +243,9 @@ fn kind_from_extension(path: &Path) -> Option<Kind> {
         "zip" | "7z" | "rar" | "tar" | "tgz" | "txz" => Some(Kind::Archive),
         "gz" | "xz" if compressed_tar_stem(path).is_some() => Some(Kind::Archive),
         // v0.1 images (§18.3)
-        "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" => Some(Kind::Image),
+        "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" | "tif" | "tiff" | "ico" => {
+            Some(Kind::Image)
+        }
         // v0.1 media (§18.4)
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "mp3" | "flac" | "wav" => Some(Kind::Media),
         // Word documents (WORD_VIEWER.md §4.C)
@@ -257,10 +259,24 @@ fn kind_from_extension(path: &Path) -> Option<Kind> {
     }
 }
 
-fn sniff(file: &mut File) -> std::io::Result<Kind> {
+fn sniff(path: &Path, file: &mut File) -> std::io::Result<Kind> {
     let mut header = [0; SNIFF_LEN];
     let count = fill_header(file, &mut header)?;
-    Ok(kind_from_magic(&header[..count]).unwrap_or(Kind::Unknown))
+    let header = &header[..count];
+    let kind = kind_from_magic(header)
+        .or_else(|| (path.extension().is_none() && is_tiff_or_icon(header)).then_some(Kind::Image));
+    Ok(kind.unwrap_or(Kind::Unknown))
+}
+
+/// Signatures believed only of a file without a suffix: camera raw files and
+/// others are TIFF inside, and an icon opens with little more than zeroes.
+fn is_tiff_or_icon(header: &[u8]) -> bool {
+    header.starts_with(b"II\x2a\0")
+        || header.starts_with(b"MM\0\x2a")
+        // One picture or more, and the byte its first entry keeps at zero.
+        || (header.starts_with(&[0, 0, 1, 0])
+            && header.get(4..6).is_some_and(|count| count != [0, 0])
+            && header.get(9) == Some(&0))
 }
 
 /// Fill the fixed header buffer without reading past the sniff budget.
@@ -372,6 +388,9 @@ mod tests {
             ("a.bmp", Kind::Image),
             ("a.gif", Kind::Image),
             ("a.WebP", Kind::Image),
+            ("a.tif", Kind::Image),
+            ("a.TIFF", Kind::Image),
+            ("a.ico", Kind::Image),
             ("a.mp4", Kind::Media),
             ("a.mkv", Kind::Media),
             ("a.webm", Kind::Media),
@@ -473,6 +492,24 @@ mod tests {
             std::fs::write(&path, b"%PDF-1.7\n").unwrap();
             assert_eq!(super::classify_open(&path, &mut file).unwrap(), kind);
             assert_eq!(super::classify_regular_file(&path), Kind::Pdf);
+        }
+    }
+
+    #[test]
+    fn tiff_and_icon_contents_do_not_overrule_another_suffix() {
+        let root = tempfile::tempdir().unwrap();
+        for sample in ["odd.tif", "sizes.ico"] {
+            let source = manifest("tests/corpus/image").join(sample);
+            for (name, kind) in [
+                ("scan", Kind::Image),
+                ("scan.jpg", Kind::Image),
+                ("scan.nef", Kind::Unknown),
+                ("scan.dat", Kind::Unknown),
+            ] {
+                let path = root.path().join(name);
+                std::fs::copy(&source, &path).unwrap();
+                assert_eq!(super::classify_regular_file(&path), kind, "{sample} {name}");
+            }
         }
     }
 

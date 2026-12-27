@@ -128,6 +128,8 @@ fn would_open_window(path: &Path, header: &[u8]) -> bool {
                     | "bmp"
                     | "gif"
                     | "webp"
+                    | "tiff"
+                    | "ico"
                     | "mp4"
                     | "mkv"
                     | "webm"
@@ -149,8 +151,8 @@ fn would_open_window(path: &Path, header: &[u8]) -> bool {
     match extension.as_deref() {
         Some("zip" | "7z" | "rar") => return false, // archive handler: no window
         Some(
-            "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" | "mp4" | "mkv" | "webm" | "avi"
-            | "mov" | "mp3" | "flac" | "wav" | "pdf",
+            "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" | "tif" | "tiff" | "ico" | "mp4"
+            | "mkv" | "webm" | "avi" | "mov" | "mp3" | "flac" | "wav" | "pdf",
         ) => return true, // would route to a window
         _ => {}
     }

@@ -3614,6 +3614,7 @@ dependencies = [
  "sha2 0.11.3",
  "softbuffer",
  "tempfile",
+ "tiff",
  "toss-sheet",
  "toss-term-image",
  "unicode-width",

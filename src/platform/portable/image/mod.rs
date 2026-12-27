@@ -8,6 +8,7 @@
 pub(crate) mod decode;
 mod paint;
 mod terminal;
+mod tiff;
 mod view;
 mod window;
 

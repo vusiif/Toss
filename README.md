@@ -20,7 +20,7 @@ may support fewer features.
 |---|---|
 | ZIP, 7z, RAR, TAR, TAR.GZ, TGZ, TAR.XZ, TXZ | Extract beside the archive into a new directory |
 | Directory | Create a 7z archive |
-| JPEG, PNG, BMP, GIF, WebP | Open the image viewer |
+| JPEG, PNG, BMP, GIF, WebP, TIFF, ICO | Open the image viewer |
 | MP4, MKV, WebM, AVI, MOV, MP3, FLAC, WAV | Attempt playback on the platform's media backend |
 | DOCX | Read text, paragraphs and tables in the terminal, with supported picture previews |
 | Word 97–2003 DOC | Read supported text, tables and pictures in the terminal |
@@ -421,7 +421,13 @@ WebP uses a bundled decoder on every platform, so Windows needs no WebP
 extension. Lossy, lossless and transparent images are supported. Animated WebP
 shows its first frame. Embedded colour profiles are not applied.
 
-The Windows and portable image viewers apply JPEG and WebP EXIF orientation, including
+TIFF files show their first page. Windows reads them with its own codec and
+Linux with a bundled one, which does not cover CCITT Group 3 fax compression.
+A TIFF that uses a compression method Toss cannot read ends with exit code 3.
+Icons show their largest picture. A TIFF or ICO file is recognised by its
+suffix, or by its contents when it has no suffix.
+
+The Windows and portable image viewers apply JPEG, WebP and TIFF orientation, including
 mirrored photos. Missing or invalid tags leave the stored orientation unchanged.
 Axis swaps reuse the pixel buffer and need at most 8 MiB of visited bits.
 Portable decoding converts pixels in place. A 16-bit RGBA source can temporarily

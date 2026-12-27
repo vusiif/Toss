@@ -15,7 +15,10 @@ use crate::core::{info, log};
 use crate::platform::console::status::StatusLine;
 use crate::platform::image::nav;
 
+pub(crate) mod ico;
 mod orientation;
+#[cfg(test)]
+pub(crate) mod samples;
 pub(crate) mod webp;
 #[cfg(test)]
 pub(crate) use orientation::check_jpeg_orientation;
@@ -205,6 +208,8 @@ pub(crate) fn format_name(path: &Path) -> &'static str {
         Some(ext) if ext.eq_ignore_ascii_case("bmp") => "BMP",
         Some(ext) if ext.eq_ignore_ascii_case("gif") => "GIF",
         Some(ext) if ext.eq_ignore_ascii_case("webp") => "WebP",
+        Some(ext) if ext.eq_ignore_ascii_case("tif") || ext.eq_ignore_ascii_case("tiff") => "TIFF",
+        Some(ext) if ext.eq_ignore_ascii_case("ico") => "ICO",
         _ => "(none)",
     }
 }

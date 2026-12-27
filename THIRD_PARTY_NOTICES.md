@@ -140,6 +140,8 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 | `memchr` | Unlicense OR MIT | Byte searching used by `object` and other crates | YES |
 | `windows` (+ its `windows-*` transitive crates) | MIT OR Apache-2.0 | Win32 bindings, behind the `image`/`media` features | YES |
 | `image-webp` | MIT OR Apache-2.0 | WebP decoding on every platform, behind the `image`, `epub` and `word` features | YES |
+| `tiff` | MIT | TIFF decoding in the portable image viewer, behind the `image` feature | YES |
+| `fax`, `weezl`, `half` | MIT (`fax`), MIT OR Apache-2.0 (`weezl`, `half`) | CCITT Group 4, LZW and half-precision numbers for `tiff` | YES |
 | `proc-macro2`, `quote`, `syn`, `unicode-ident` | MIT OR Apache-2.0 (`unicode-ident` **also** carries the Unicode License v3 for its derived identifier data) | build-time only (`windows` crate codegen) | YES |
 
 The default Cargo feature set is empty. The full release build enables all

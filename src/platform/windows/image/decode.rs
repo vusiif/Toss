@@ -13,8 +13,9 @@ use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GENERIC_READ,
 };
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat32bppPBGRA,
-    IWICBitmapFrameDecode, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom,
+    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_ContainerFormatTiff,
+    GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppPBGRA, IWICBitmapFrameDecode,
+    IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom,
     WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -26,13 +27,14 @@ use windows::Win32::System::Variant::VT_UI2;
 use windows::core::{Error, PCWSTR, w};
 
 use crate::core::error::TossError;
-use crate::platform::raster::{Decoded, corrupt, pixel_buffer, pixel_layout, webp};
+use crate::platform::raster::{Decoded, corrupt, ico, pixel_buffer, pixel_layout, webp};
 
 /// Decode `path` into 32-bit PBGRA, or say why it could not be done.
 pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
     if let Some(image) = webp::decode(path)? {
         return Ok(image);
     }
+    let icon = ico::largest(path)?;
     // SAFETY: the reserved pointer is null, and the guard pairs every
     // successful initialization with CoUninitialize on this thread.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
@@ -48,6 +50,7 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
     // SAFETY:
     // - `wide` is NUL-terminated, outlives the block and is only read; WIC
     //   copies the name rather than keeping it;
+    // - `icon` outlives the stream reading it, and is not changed meanwhile;
     // - every interface below arrives inside a `Result`, is borrowed only
     //   until the block ends, and is released by windows-rs when it drops —
     //   the converter holds its own reference to the frame, so the frame and
@@ -66,14 +69,23 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
 
         // Everything from here down is about *this file*, and `refused` is
         // the one place that decides which number it answers with.
-        let decoder = factory
-            .CreateDecoderFromFilename(
+        let decoder = match &icon {
+            Some(picture) => factory.CreateStream().and_then(|stream| {
+                stream.InitializeFromMemory(picture)?;
+                factory.CreateDecoderFromStream(
+                    &stream,
+                    std::ptr::null(),
+                    WICDecodeMetadataCacheOnDemand,
+                )
+            }),
+            None => factory.CreateDecoderFromFilename(
                 PCWSTR(wide.as_ptr()),
                 None,
                 GENERIC_READ,
                 WICDecodeMetadataCacheOnDemand,
-            )
-            .map_err(|err| refused(path, err))?;
+            ),
+        }
+        .map_err(|err| refused(path, err))?;
         let frame = decoder.GetFrame(0).map_err(|err| refused(path, err))?;
 
         // Reject dimensions before initializing pixel conversion or allocating
@@ -83,11 +95,33 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
             .GetSize(&mut width, &mut height)
             .map_err(|err| refused(path, err))?;
         let (stride, length) = pixel_layout(path, width, height)?;
-        let orientation = if decoder.GetContainerFormat().ok() == Some(GUID_ContainerFormatJpeg) {
-            jpeg_orientation(&frame).unwrap_or(1)
-        } else {
-            1
-        };
+        // Where each format keeps EXIF tag 274, and what else a TIFF has to say.
+        let mut orientation = None;
+        let mut extra_channel = false;
+        match decoder.GetContainerFormat() {
+            Ok(format) if format == GUID_ContainerFormatJpeg => {
+                orientation = stored_short(&frame, w!("/app1/ifd/{ushort=274}"));
+            }
+            Ok(format) if format == GUID_ContainerFormatTiff => {
+                // WIC answers a compression it does not know with black pixels
+                // instead of an error.
+                let compression = stored_short(&frame, w!("/ifd/{ushort=259}")).unwrap_or(1);
+                if !TIFF_COMPRESSIONS.contains(&compression) {
+                    return Err(TossError::not_implemented(format!(
+                        "{}: TIFF compression method {compression}",
+                        path.display()
+                    )));
+                }
+                orientation = stored_short(&frame, w!("/ifd/{ushort=274}"));
+                // WIC takes any fourth channel for opacity, even one the file
+                // says is something else.
+                extra_channel = stored_short(&frame, w!("/ifd/{ushort=338}")) == Some(0);
+            }
+            _ => {}
+        }
+        let orientation = orientation
+            .and_then(|value| u8::try_from(value).ok())
+            .unwrap_or(1);
 
         let converter = factory
             .CreateFormatConverter()
@@ -95,7 +129,11 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
         converter
             .Initialize(
                 &frame,
-                &GUID_WICPixelFormat32bppPBGRA,
+                if extra_channel {
+                    &GUID_WICPixelFormat32bppBGRA
+                } else {
+                    &GUID_WICPixelFormat32bppPBGRA
+                },
                 WICBitmapDitherTypeNone,
                 None,
                 0.0,
@@ -117,6 +155,11 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
         converter
             .CopyPixels(std::ptr::null(), stride, &mut pixels)
             .map_err(|err| refused(path, err))?;
+        if extra_channel {
+            for pixel in pixels.as_chunks_mut::<4>().0 {
+                pixel[3] = 255;
+            }
+        }
 
         Decoded {
             width,
@@ -127,21 +170,24 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
     }
 }
 
-fn jpeg_orientation(frame: &IWICBitmapFrameDecode) -> Option<u8> {
-    // SAFETY: the query is a static wide string and the initialized out
+/// None, the CCITT fax methods, LZW, both kinds of JPEG, both numbers of
+/// Deflate, and PackBits.
+const TIFF_COMPRESSIONS: [u16; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 32773, 32946];
+
+/// A metadata entry holding one unsigned short.
+fn stored_short(frame: &IWICBitmapFrameDecode, query: PCWSTR) -> Option<u16> {
+    // SAFETY: every caller passes a static wide string and the initialized out
     // parameter is cleared by PROPVARIANT's Drop, including on failure.
     // Read the unsigned short member only for the matching variant type.
     unsafe {
         let reader = frame.GetMetadataQueryReader().ok()?;
         let mut value = PROPVARIANT::default();
-        reader
-            .GetMetadataByName(w!("/app1/ifd/{ushort=274}"), &mut value)
-            .ok()?;
+        reader.GetMetadataByName(query, &mut value).ok()?;
         let header = &*value.Anonymous.Anonymous;
         if header.vt != VT_UI2 {
             return None;
         }
-        u8::try_from(header.Anonymous.uiVal).ok()
+        Some(header.Anonymous.uiVal)
     }
 }
 
@@ -221,6 +267,16 @@ mod tests {
     #[test]
     fn wic_applies_jpeg_orientation() {
         crate::platform::raster::check_jpeg_orientation(decode);
+    }
+
+    #[test]
+    fn tiff_samples_keep_their_pixels_and_orientation() {
+        crate::platform::raster::samples::check_tiff(decode);
+    }
+
+    #[test]
+    fn the_largest_picture_of_an_icon_is_shown() {
+        crate::platform::raster::samples::check_icons(decode);
     }
 
     #[test]

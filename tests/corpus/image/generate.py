@@ -22,6 +22,14 @@ the row stride wrong still succeeds on 8x8 and fails on 7x5:
     panel.webp     320 x 200 WebP   lossy (VP8)
     animated.webp    6 x 4   WebP   two frames, the first one asserted
     rotated.webp     3 x 2   WebP   EXIF orientation 6, shown as 2 x 3
+    odd.tif          7 x 5   TIFF   LZW, every pixel asserted
+    palette.tif      7 x 5   TIFF   palette, same pixels as odd.tif
+    fax.tif         17 x 5   TIFF   CCITT Group 4, black and white
+    photo.tif       64 x 48  TIFF   JPEG with YCbCr colours
+    alpha.tif        3 x 1   TIFF   half, no and full opacity
+    rotated.tif      3 x 2   TIFF   orientation 6, shown as 2 x 3
+    sizes.ico       48 x 48  ICO    bitmaps, a 16 x 16 one in one colour first
+    png.ico        256 x 256 ICO    PNG inside, after a smaller picture
     truncated.png      —     PNG    header cut in half, must not decode
 """
 
@@ -98,6 +106,28 @@ def main() -> None:
     exif[274] = 6
     rotated.save(ROOT / "rotated.webp", lossless=True, exif=exif)
 
+    painted((7, 5)).save(ROOT / "odd.tif", compression="tiff_lzw")
+    painted((7, 5)).quantize(2).save(ROOT / "palette.tif")
+    painted((17, 5)).convert("L").point(lambda grey: 255 * (grey > 90)).convert("1").save(
+        ROOT / "fax.tif", compression="group4"
+    )
+    smooth.resize((64, 48)).convert("YCbCr").save(
+        ROOT / "photo.tif", compression="jpeg", quality=95
+    )
+    alpha.save(ROOT / "alpha.tif")
+    rotated.save(ROOT / "rotated.tif", tiffinfo={274: 6})
+
+    # Small picture first: a viewer that takes the first entry shows one colour.
+    small = Image.new("RGBA", (16, 16), (*SECOND, 255))
+    large = painted((48, 48)).convert("RGBA")
+    large.putpixel((47, 47), (0, 0, 0, 0))
+    large.save(
+        ROOT / "sizes.ico", sizes=[(16, 16), (48, 48)], append_images=[small], bitmap_format="bmp"
+    )
+    painted((256, 256)).convert("RGBA").save(
+        ROOT / "png.ico", sizes=[(16, 16), (256, 256)], append_images=[small]
+    )
+
     # Cut inside the header, not at the tail. A PNG whose IDAT merely stops
     # halfway is tolerated by WIC: it returns the rows it managed to read and
     # zeroes the rest, so a test built on that would be asserting an
@@ -108,7 +138,7 @@ def main() -> None:
     (ROOT / "truncated.png").write_bytes(whole[: int(len(whole) * 0.3)])
 
     for path in sorted(ROOT.iterdir()):
-        if path.suffix.lower() in {".png", ".jpg", ".bmp", ".gif", ".webp"}:
+        if path.suffix.lower() in {".png", ".jpg", ".bmp", ".gif", ".webp", ".tif", ".ico"}:
             print(f"{path.name}: {path.stat().st_size} bytes")
 
 

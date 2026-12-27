@@ -6,14 +6,15 @@
 //! 6 not decodable as the format it claimed to be).
 
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::Path;
 
 use image_codecs::{ColorType, ImageDecoder, ImageError, ImageReader, Limits};
 
+use super::tiff;
 use crate::core::error::TossError;
 use crate::platform::raster::{
-    Decoded, MAX_DIMENSION, MAX_PIXEL_BYTES, convert, corrupt, pixel_buffer, pixel_layout,
+    Decoded, MAX_DIMENSION, MAX_PIXEL_BYTES, convert, corrupt, ico, pixel_buffer, pixel_layout,
     premultiplied_bgra, webp,
 };
 
@@ -22,8 +23,19 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
     if let Some(image) = webp::decode(path)? {
         return Ok(image);
     }
+    if let Some(image) = tiff::decode(path)? {
+        return Ok(image);
+    }
+    if let Some(picture) = ico::largest(path)? {
+        return decode_from(path, Cursor::new(picture));
+    }
     let file = File::open(path).map_err(|err| TossError::from_io(path, err))?;
-    let reader = ImageReader::new(BufReader::new(file))
+    decode_from(path, BufReader::new(file))
+}
+
+/// Decode what `source` holds; `path` only names it in errors.
+fn decode_from(path: &Path, source: impl BufRead + Seek) -> Result<Decoded, TossError> {
+    let reader = ImageReader::new(source)
         .with_guessed_format()
         .map_err(|err| TossError::from_io(path, err))?;
     let Some(format) = reader.format() else {
@@ -140,6 +152,16 @@ mod tests {
     #[test]
     fn portable_decoder_applies_jpeg_orientation() {
         crate::platform::raster::check_jpeg_orientation(decode);
+    }
+
+    #[test]
+    fn tiff_samples_keep_their_pixels_and_orientation() {
+        crate::platform::raster::samples::check_tiff(decode);
+    }
+
+    #[test]
+    fn the_largest_picture_of_an_icon_is_shown() {
+        crate::platform::raster::samples::check_icons(decode);
     }
 
     /// The colour every lossless sample was written with, in RGB.
