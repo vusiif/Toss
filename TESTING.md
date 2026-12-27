@@ -1,5 +1,23 @@
 # Toss 验收记录
 
+## 2026-12-27 审查必修项修复（TIFF 与 DOCX 列表编号）
+
+基于 `4d9b9db6`，完成 2026-12-27 审查核实表中全部 4 项必修修复（H2、M2、M1、M3），未改可选与未列项，未变更依赖。
+
+- **H2**（[tiff.rs](src/platform/portable/image/tiff.rs)）：将 `has_alpha` 与 `premultiplied` 同步收紧为 `channels >= 2`，并增加 `channels == 0` 保护；单通道灰度 TIFF 携带 `ExtraSamples` 1 或 2 时不再越界读取第二通道，按不透明灰度显示。
+- **M2**（[tiff.rs](src/platform/portable/image/tiff.rs)）：对 `3`、`5`、`6`、`7` 位及 `0`/`>16` 位样本直接以退出码 3 拒绝，并在 `eight_bits` 中改用 `u32` 缩放，消除非字节对齐位深的错算与调试版下溢 panic。
+- **M1**（[numbering.rs](third_party/doxx/src/document/parsing/numbering.rs)）：罗马数字超出 `1..=3999` 时回退十进制；`start_override` 经 `u32::try_from(...).unwrap_or(u32::MAX)` 防 64 位截断；列表与标题计数改用饱和加法；字母编号仅接受 `1..=26`（含 `0` 回退十进制）。
+- **M3**（[decode.rs](src/platform/windows/image/decode.rs)）：`stored_short` 改为 `stored_unsigned`，区分标签缺失（`WINCODEC_ERR_PROPERTYNOTFOUND` 才走默认值）与异类型标签；支持读取 `VT_UI1` / `VT_UI2` / `VT_UI4` 及多值标签的 `VT_VECTOR` 首元素。LONG/BYTE 型压缩标签按实际值校验白名单（未知码返回退出码 3，LONG 型 `1` 正常解码）；LONG 及多值 `ExtraSamples = 0` 正确走 `32bppBGRA` 并置不透明。
+- **专项复现验收**（[.sandbox-test/audit-repro/](.sandbox-test/audit-repro/)，未入库）：
+  - WSL Linux 发布版运行 `check.py`：全部用例 `OK`（exit 0）；`h2-extra1` / `h2-extra2` / `h2-extra2-1bit` / `h2-extra2-16` / `m2-gray4bands` / `m2-gray3-extra2` 与全部 `mix-*.tif` 无崩溃；`roman200.docx` 输出由 400 MB 降至 2,800 B，子进程内存峰值 12 MiB；`roman.docx`（70 B）、`roman4e9.docx`（70 B）、`wrap.docx`（42 B）均为 exit 0。
+  - WSL Linux 发布版运行 `m2-grey3/5/6/7.tif`：均以退出码 3 拒绝（`TIFF with {3,5,6,7}-bit samples`）；`m3-comp-long.tif` / `m3-comp-byte.tif` 均以退出码 3 拒绝；`m3-comp-long-none.tif` 正常。
+  - Windows 发布版运行 `m3-comp-long.tif`（34925）、`m3-comp-byte.tif`（200）、`m3-comp-short.tif`（34925）均以退出码 3 拒绝；`roman.docx` / `roman200.docx` / `roman4e9.docx` / `wrap.docx` 均 exit 0 且输出有界。
+  - 新增入库回归测试：[samples.rs](src/platform/raster/samples.rs)（双端覆盖单通道 1/8/16 位灰度 + `ExtraSamples` 1/2 及 LONG 型压缩 `1` / `34925`）、[decode.rs](src/platform/windows/image/decode.rs)（Windows 覆盖 BYTE 型未知压缩、5 通道 `ExtraSamples=[0, 0]` 与 LONG 型 `ExtraSamples=0` 精确像素）、[tiff.rs](src/platform/portable/image/tiff.rs)（Linux 调试版覆盖 3/5/6/7 位灰度返回 `NotImplemented`）、[numbering.rs](third_party/doxx/src/document/parsing/numbering.rs)（4 项单测覆盖罗马数字上限、字母 0/越界、`u32::MAX` 饱和与 64 位 `start_override` 截断）。
+- **双端全量验收**（`bash .agents/checks/all.sh`，Rust `1.101.0`）：
+  - Windows x64：全功能 **560 通过 / 0 失败 / 7 忽略**、最小构建 **187 通过 / 0 失败 / 4 忽略**、`doxx` **69**、`rwml` **288**、`toss-term-image` **22**、`toss-sheet` **117**；根仓及 `toss-term-image` 格式检查与全部 6 组严格 Clippy（含 `epub`、`word`、`word-pdf`、`""`）通过；发布版 EXE `23,548,928` 字节。
+  - Linux WSL：全功能 **561 通过 / 0 失败 / 4 忽略**、`doxx` **71**、`toss-term-image` **22**；严格 Clippy 通过；发布版 `36,435,872` 字节。
+- **未覆盖**：未在 Windows GUI 窗口中人工点开 `.sandbox-test/audit-repro/files/` 的 4 个正常渲染样本（已通过 `decode.rs` / `samples.rs` 对等合成样本的逐像素断言验证）。
+
 ## 2026-12-27 真实 Linux 服务器
 
 在三台真实服务器上运行 v0.1.6 发布程序，以及由 `e5806635` 加下述修复编译的发布配置测试（EL8 容器编译，关闭 LTO）。

@@ -28,14 +28,14 @@ pub(crate) fn format_number_static(counter: u32, format: NumberingFormat) -> Str
     match format {
         NumberingFormat::Decimal => format!("{counter}. "),
         NumberingFormat::LowerLetter => {
-            if counter <= 26 {
+            if (1..=26).contains(&counter) {
                 format!("{}. ", (b'a' + (counter - 1) as u8) as char)
             } else {
                 format!("{counter}. ")
             }
         }
         NumberingFormat::UpperLetter => {
-            if counter <= 26 {
+            if (1..=26).contains(&counter) {
                 format!("{}. ", (b'A' + (counter - 1) as u8) as char)
             } else {
                 format!("{counter}. ")
@@ -46,7 +46,7 @@ pub(crate) fn format_number_static(counter: u32, format: NumberingFormat) -> Str
         }
         NumberingFormat::UpperRoman => format!("{}. ", roman_numeral(counter)),
         NumberingFormat::ParenLowerLetter => {
-            if counter <= 26 {
+            if (1..=26).contains(&counter) {
                 format!("({}) ", (b'a' + (counter - 1) as u8) as char)
             } else {
                 format!("({counter}) ")
@@ -60,6 +60,9 @@ pub(crate) fn format_number_static(counter: u32, format: NumberingFormat) -> Str
 }
 
 fn roman_numeral(num: u32) -> String {
+    if num == 0 || num > 3999 {
+        return num.to_string();
+    }
     const VALUES: &[u32] = &[1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
     const SYMBOLS: &[&str] = &[
         "M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I",
@@ -154,7 +157,8 @@ impl NumberingResolver {
         if let Some(start) = start_override {
             if !self.applied_overrides.contains(&override_key) {
                 self.applied_overrides.insert(override_key);
-                *self.counters.entry(counter_key).or_insert(0) = (start as u32).saturating_sub(1);
+                let initial = u32::try_from(start).unwrap_or(u32::MAX);
+                *self.counters.entry(counter_key).or_insert(0) = initial.saturating_sub(1);
             }
         }
 
@@ -171,7 +175,7 @@ impl NumberingResolver {
 
         let counter = {
             let c = self.counters.entry(counter_key).or_insert(0);
-            *c += 1;
+            *c = c.saturating_add(1);
             *c
         };
 
@@ -229,7 +233,7 @@ impl HeadingNumberTracker {
         let level_index = (level.saturating_sub(1) as usize).min(5);
 
         // Increment current level
-        self.counters[level_index] += 1;
+        self.counters[level_index] = self.counters[level_index].saturating_add(1);
 
         // Reset all deeper levels
         for i in (level_index + 1)..6 {
@@ -329,4 +333,91 @@ pub(crate) fn extract_heading_number_from_text(text: &str) -> Option<HeadingNumb
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolver_with_override(format: &str, start_override: usize) -> NumberingResolver {
+        let numberings = wordml::Numberings {
+            abstract_nums: vec![wordml::AbstractNumbering {
+                id: 1,
+                levels: vec![wordml::Level {
+                    level: 0,
+                    start: 1,
+                    format: format.to_string(),
+                }],
+            }],
+            nums: vec![wordml::Numbering {
+                id: 1,
+                abstract_num_id: 1,
+                start_overrides: vec![(0, start_override)],
+            }],
+        };
+        NumberingResolver::build_from_docx(&numberings)
+    }
+
+    #[test]
+    fn roman_numeral_falls_back_to_decimal_outside_1_to_3999() {
+        assert_eq!(roman_numeral(0), "0");
+        assert_eq!(roman_numeral(1), "I");
+        assert_eq!(roman_numeral(3999), "MMMCMXCIX");
+        assert_eq!(roman_numeral(4000), "4000");
+        assert_eq!(roman_numeral(4_000_000_000), "4000000000");
+        assert_eq!(roman_numeral(u32::MAX), u32::MAX.to_string());
+    }
+
+    #[test]
+    fn letter_formatting_handles_zero_and_out_of_range_without_underflow() {
+        assert_eq!(format_number_static(0, NumberingFormat::LowerLetter), "0. ");
+        assert_eq!(format_number_static(1, NumberingFormat::LowerLetter), "a. ");
+        assert_eq!(format_number_static(26, NumberingFormat::LowerLetter), "z. ");
+        assert_eq!(format_number_static(27, NumberingFormat::LowerLetter), "27. ");
+        assert_eq!(format_number_static(0, NumberingFormat::UpperLetter), "0. ");
+        assert_eq!(format_number_static(1, NumberingFormat::UpperLetter), "A. ");
+        assert_eq!(format_number_static(26, NumberingFormat::UpperLetter), "Z. ");
+        assert_eq!(format_number_static(0, NumberingFormat::ParenLowerLetter), "(0) ");
+        assert_eq!(format_number_static(1, NumberingFormat::ParenLowerLetter), "(a) ");
+        assert_eq!(format_number_static(26, NumberingFormat::ParenLowerLetter), "(z) ");
+        assert_eq!(format_number_static(0, NumberingFormat::LowerRoman), "0. ");
+        assert_eq!(format_number_static(4000, NumberingFormat::ParenLowerRoman), "(4000) ");
+    }
+
+    #[test]
+    fn huge_start_override_does_not_allocate_or_overflow() {
+        let mut roman = resolver_with_override("upperRoman", 4_000_000_000);
+        for offset in 0..200_u32 {
+            assert_eq!(
+                roman.generate_number(1, 0),
+                format!("{}. ", 4_000_000_000_u32 + offset)
+            );
+        }
+
+        let mut saturating = resolver_with_override("lowerLetter", u32::MAX as usize);
+        assert_eq!(
+            saturating.generate_number(1, 0),
+            format!("{}. ", u32::MAX)
+        );
+        assert_eq!(
+            saturating.generate_number(1, 0),
+            format!("{}. ", u32::MAX)
+        );
+
+        #[cfg(target_pointer_width = "64")]
+        {
+            let mut truncated = resolver_with_override("lowerLetter", 1_usize << 32);
+            assert_eq!(truncated.generate_number(1, 0), format!("{}. ", u32::MAX));
+            let mut max_usize = resolver_with_override("upperRoman", usize::MAX);
+            assert_eq!(max_usize.generate_number(1, 0), format!("{}. ", u32::MAX));
+        }
+    }
+
+    #[test]
+    fn heading_number_tracker_saturates_at_u32_max() {
+        let mut tracker = HeadingNumberTracker::new();
+        tracker.enable_auto_numbering();
+        tracker.counters[0] = u32::MAX;
+        assert_eq!(tracker.get_number(1), u32::MAX.to_string());
+    }
 }

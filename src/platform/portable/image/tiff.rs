@@ -50,9 +50,17 @@ pub(super) fn decode(path: &Path) -> Result<Option<Decoded>, TossError> {
     let (_, length) = pixel_layout(path, width, height)?;
 
     let color = decoder.colortype().map_err(refused)?;
+    let channels = usize::from(color.num_samples());
+    let bits = usize::from(color.bit_depth());
+    if channels == 0 {
+        return Err(corrupt(path, "the image has no channels"));
+    }
+    if matches!(bits, 0 | 3 | 5 | 6 | 7) || bits > 16 {
+        return Err(unsupported(path, &format!("{bits}-bit samples")));
+    }
     let map = if palette {
         let map = decoder.get_tag_u16_vec(Tag::ColorMap).map_err(refused)?;
-        if map.len() != 3 << color.bit_depth().min(16) {
+        if map.len() != 3 << bits {
             return Err(corrupt(path, "the palette does not match the pixels"));
         }
         Some(map)
@@ -62,10 +70,13 @@ pub(super) fn decode(path: &Path) -> Result<Option<Decoded>, TossError> {
     let extra = decoder
         .find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)
         .map_err(refused)?;
-    let premultiplied = extra
-        .as_ref()
-        .is_some_and(|kinds| kinds.first() == Some(&1));
-    let has_alpha = premultiplied || extra.is_some_and(|kinds| kinds.first() == Some(&2));
+    let has_extra = channels >= 2;
+    let premultiplied = has_extra
+        && extra
+            .as_ref()
+            .is_some_and(|kinds| kinds.first() == Some(&1));
+    let has_alpha =
+        premultiplied || (has_extra && extra.is_some_and(|kinds| kinds.first() == Some(&2)));
     let orientation = decoder
         .find_tag_unsigned::<u16>(Tag::Orientation)
         .ok()
@@ -78,15 +89,20 @@ pub(super) fn decode(path: &Path) -> Result<Option<Decoded>, TossError> {
         .read_image_to_buffer(&mut samples)
         .map_err(refused)?;
     let samples = Samples {
-        channels: usize::from(color.num_samples()),
-        bits: usize::from(color.bit_depth()),
+        channels,
+        bits,
         width: width as usize,
         plane: (layout.planes > 1)
             .then_some(layout.plane_stride)
             .flatten()
             .map(usize::from),
         data: match samples {
-            DecodingResult::U8(data) => Data::Bytes(data),
+            DecodingResult::U8(data) => {
+                if !matches!(bits, 1 | 2 | 4 | 8) {
+                    return Err(unsupported(path, &format!("{bits}-bit packed samples")));
+                }
+                Data::Bytes(data)
+            }
             DecodingResult::U16(data) => Data::Words(data),
             _ => {
                 return Err(unsupported(
@@ -220,7 +236,7 @@ impl Samples {
         match self.bits {
             8 => value as u8,
             16 => (value >> 8) as u8,
-            bits => (value * 255 / ((1 << bits) - 1)) as u8,
+            bits => (u32::from(value) * 255 / ((1_u32 << bits) - 1)).min(255) as u8,
         }
     }
 }
@@ -318,5 +334,26 @@ fn refused(path: &Path, err: TiffError) -> TossError {
             TossError::not_implemented(format!("{}: {what}", path.display()))
         }
         other => corrupt(path, &other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode;
+    use crate::core::error::TossError;
+    use crate::platform::raster::samples::synthetic_grey_tiff;
+
+    #[test]
+    fn odd_sub_byte_bit_depths_are_refused_as_unsupported_without_panicking() {
+        let root = tempfile::tempdir().unwrap();
+        for bits in [3_u16, 5, 6, 7] {
+            let path = root.path().join(format!("grey-{bits}.tif"));
+            std::fs::write(&path, synthetic_grey_tiff(bits, 1, None)).unwrap();
+            let err = decode(&path).unwrap_err();
+            assert!(
+                matches!(err, TossError::NotImplemented(_)),
+                "bits={bits}: expected NotImplemented, got {err:?}"
+            );
+        }
     }
 }

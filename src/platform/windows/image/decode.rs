@@ -11,6 +11,7 @@ use std::path::Path;
 
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GENERIC_READ,
+    WINCODEC_ERR_PROPERTYNOTFOUND,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_ContainerFormatTiff,
@@ -23,7 +24,7 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoUninitialize,
 };
-use windows::Win32::System::Variant::VT_UI2;
+use windows::Win32::System::Variant::{VT_UI1, VT_UI2, VT_UI4, VT_VECTOR};
 use windows::core::{Error, PCWSTR, w};
 
 use crate::core::error::TossError;
@@ -100,22 +101,46 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
         let mut extra_channel = false;
         match decoder.GetContainerFormat() {
             Ok(format) if format == GUID_ContainerFormatJpeg => {
-                orientation = stored_short(&frame, w!("/app1/ifd/{ushort=274}"));
+                if let StoredUnsigned::Value(value) =
+                    stored_unsigned(&frame, w!("/app1/ifd/{ushort=274}"), false)
+                {
+                    orientation = Some(value);
+                }
             }
             Ok(format) if format == GUID_ContainerFormatTiff => {
                 // WIC answers a compression it does not know with black pixels
-                // instead of an error.
-                let compression = stored_short(&frame, w!("/ifd/{ushort=259}")).unwrap_or(1);
-                if !TIFF_COMPRESSIONS.contains(&compression) {
-                    return Err(TossError::not_implemented(format!(
-                        "{}: TIFF compression method {compression}",
-                        path.display()
-                    )));
+                // instead of an error. Only a genuinely absent tag uses the
+                // TIFF default (1: uncompressed).
+                match stored_unsigned(&frame, w!("/ifd/{ushort=259}"), false) {
+                    StoredUnsigned::Missing => {}
+                    StoredUnsigned::Value(compression)
+                        if u16::try_from(compression)
+                            .ok()
+                            .is_some_and(|code| TIFF_COMPRESSIONS.contains(&code)) => {}
+                    StoredUnsigned::Value(compression) => {
+                        return Err(TossError::not_implemented(format!(
+                            "{}: TIFF compression method {compression}",
+                            path.display()
+                        )));
+                    }
+                    StoredUnsigned::Other => {
+                        return Err(TossError::not_implemented(format!(
+                            "{}: unsupported TIFF compression tag",
+                            path.display()
+                        )));
+                    }
                 }
-                orientation = stored_short(&frame, w!("/ifd/{ushort=274}"));
+                if let StoredUnsigned::Value(value) =
+                    stored_unsigned(&frame, w!("/ifd/{ushort=274}"), false)
+                {
+                    orientation = Some(value);
+                }
                 // WIC takes any fourth channel for opacity, even one the file
                 // says is something else.
-                extra_channel = stored_short(&frame, w!("/ifd/{ushort=338}")) == Some(0);
+                extra_channel = matches!(
+                    stored_unsigned(&frame, w!("/ifd/{ushort=338}"), true),
+                    StoredUnsigned::Value(0)
+                );
             }
             _ => {}
         }
@@ -174,20 +199,71 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
 /// Deflate, and PackBits.
 const TIFF_COMPRESSIONS: [u16; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 32773, 32946];
 
-/// A metadata entry holding one unsigned short.
-fn stored_short(frame: &IWICBitmapFrameDecode, query: PCWSTR) -> Option<u16> {
+/// Result of reading an unsigned integer metadata entry from WIC.
+enum StoredUnsigned {
+    /// The entry is absent from the frame's metadata.
+    Missing,
+    /// The entry holds an unsigned integer (or the first element of one).
+    Value(u32),
+    /// The entry exists (or could not be read as absent) with another type.
+    Other,
+}
+
+/// Read an unsigned integer metadata entry (BYTE, SHORT or LONG, and
+/// optionally the first element of a vector of those).
+fn stored_unsigned(
+    frame: &IWICBitmapFrameDecode,
+    query: PCWSTR,
+    allow_vector: bool,
+) -> StoredUnsigned {
     // SAFETY: every caller passes a static wide string and the initialized out
-    // parameter is cleared by PROPVARIANT's Drop, including on failure.
-    // Read the unsigned short member only for the matching variant type.
+    // parameter is cleared by PROPVARIANT's Drop, including on failure. Union
+    // members are only read for the exact matching `vt` tag, and vector
+    // pointers are checked for non-empty count and non-null before reading
+    // element 0.
     unsafe {
-        let reader = frame.GetMetadataQueryReader().ok()?;
+        let Ok(reader) = frame.GetMetadataQueryReader() else {
+            return StoredUnsigned::Other;
+        };
         let mut value = PROPVARIANT::default();
-        reader.GetMetadataByName(query, &mut value).ok()?;
-        let header = &*value.Anonymous.Anonymous;
-        if header.vt != VT_UI2 {
-            return None;
+        if let Err(err) = reader.GetMetadataByName(query, &mut value) {
+            return if err.code() == WINCODEC_ERR_PROPERTYNOTFOUND {
+                StoredUnsigned::Missing
+            } else {
+                StoredUnsigned::Other
+            };
         }
-        Some(header.Anonymous.uiVal)
+        let header = &*value.Anonymous.Anonymous;
+        match header.vt {
+            VT_UI1 => StoredUnsigned::Value(u32::from(header.Anonymous.bVal)),
+            VT_UI2 => StoredUnsigned::Value(u32::from(header.Anonymous.uiVal)),
+            VT_UI4 => StoredUnsigned::Value(header.Anonymous.ulVal),
+            vt if allow_vector && vt == (VT_VECTOR | VT_UI1) => {
+                let vec = header.Anonymous.caub;
+                if vec.cElems > 0 && !vec.pElems.is_null() {
+                    StoredUnsigned::Value(u32::from(*vec.pElems))
+                } else {
+                    StoredUnsigned::Other
+                }
+            }
+            vt if allow_vector && vt == (VT_VECTOR | VT_UI2) => {
+                let vec = header.Anonymous.caui;
+                if vec.cElems > 0 && !vec.pElems.is_null() {
+                    StoredUnsigned::Value(u32::from(*vec.pElems))
+                } else {
+                    StoredUnsigned::Other
+                }
+            }
+            vt if allow_vector && vt == (VT_VECTOR | VT_UI4) => {
+                let vec = header.Anonymous.caul;
+                if vec.cElems > 0 && !vec.pElems.is_null() {
+                    StoredUnsigned::Value(*vec.pElems)
+                } else {
+                    StoredUnsigned::Other
+                }
+            }
+            _ => StoredUnsigned::Other,
+        }
     }
 }
 
@@ -272,6 +348,75 @@ mod tests {
     #[test]
     fn tiff_samples_keep_their_pixels_and_orientation() {
         crate::platform::raster::samples::check_tiff(decode);
+    }
+
+    #[test]
+    fn wic_handles_byte_compression_and_multi_extra_samples_tags() {
+        let write_and_decode = |bytes: &[u8]| {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("sample.tif");
+            std::fs::write(&path, bytes).unwrap();
+            decode(&path)
+        };
+
+        // Compression stored as BYTE with an unknown code is refused as unsupported, not black.
+        let mut bytes = crate::platform::raster::samples::synthetic_grey_tiff(8, 1, None);
+        // Tag 259 is entry index 3 (offset 8 + 2 + 3 * 12 = 46).
+        bytes[46 + 2..46 + 8].copy_from_slice(&[1, 0, 1, 0, 0, 0]);
+        bytes[46 + 8..46 + 12].copy_from_slice(&200_u32.to_le_bytes());
+        let err = write_and_decode(&bytes).unwrap_err();
+        assert!(matches!(err, TossError::NotImplemented(_)), "{err}");
+
+        // 5-channel RGB + two unspecified extra channels (ExtraSamples = [0, 0])
+        // keeps its RGB color instead of premultiplying by channel 4 = 0.
+        let ifd_offset = 8_u32;
+        let bps_offset = ifd_offset + 2 + 10 * 12 + 4;
+        let data_offset = bps_offset + 10;
+        let data = [200_u8, 100, 50, 0, 0];
+        let entries: [(u16, u16, u32, u32); 10] = [
+            (256, 3, 1, 1),
+            (257, 3, 1, 1),
+            (258, 3, 5, bps_offset),
+            (259, 3, 1, 1),
+            (262, 3, 1, 2),
+            (273, 4, 1, data_offset),
+            (277, 3, 1, 5),
+            (278, 3, 1, 1),
+            (279, 4, 1, data.len() as u32),
+            (338, 3, 2, 0),
+        ];
+        let mut rgb5 = Vec::new();
+        rgb5.extend_from_slice(b"II\x2a\x00");
+        rgb5.extend_from_slice(&ifd_offset.to_le_bytes());
+        rgb5.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in entries {
+            rgb5.extend_from_slice(&tag.to_le_bytes());
+            rgb5.extend_from_slice(&kind.to_le_bytes());
+            rgb5.extend_from_slice(&count.to_le_bytes());
+            rgb5.extend_from_slice(&value.to_le_bytes());
+        }
+        rgb5.extend_from_slice(&0_u32.to_le_bytes());
+        for _ in 0..5 {
+            rgb5.extend_from_slice(&8_u16.to_le_bytes());
+        }
+        rgb5.extend_from_slice(&data);
+
+        let image = write_and_decode(&rgb5).unwrap();
+        assert_eq!(image.pixels, [50, 100, 200, 255]);
+
+        // ExtraSamples=0 stored as LONG still treats the fourth channel as non-alpha.
+        let mut long_extra = std::fs::read(sample("alpha.tif")).unwrap();
+        let dir = u32::from_le_bytes(*long_extra[4..].first_chunk().unwrap()) as usize;
+        let entry = (dir + 2..long_extra.len())
+            .step_by(12)
+            .find(|&at| long_extra[at..at + 2] == 338_u16.to_le_bytes())
+            .unwrap();
+        long_extra[entry + 2..][..6].copy_from_slice(&[4, 0, 1, 0, 0, 0]);
+        long_extra[entry + 8..][..4].copy_from_slice(&0_u32.to_le_bytes());
+        assert_eq!(
+            write_and_decode(&long_extra).unwrap().pixels,
+            [0, 0, 255, 255, 0, 0, 0, 255, 0, 255, 0, 255]
+        );
     }
 
     #[test]

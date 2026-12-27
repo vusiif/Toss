@@ -93,12 +93,78 @@ pub(crate) fn check_tiff(decode: Decode) {
     let err = decode_bytes(decode, &bytes).unwrap_err();
     assert!(matches!(err, TossError::NotImplemented(_)), "{err}");
 
+    // Compression stored as LONG still enforces the allowlist while accepting 1.
+    let mut bytes = synthetic_grey_tiff(8, 1, None);
+    let entry = tiff_entry(&bytes, 259);
+    bytes[entry + 2..][..6].copy_from_slice(&[4, 0, 1, 0, 0, 0]);
+    bytes[entry + 8..][..4].copy_from_slice(&1_u32.to_le_bytes());
+    let decoded = decode_bytes(decode, &bytes).unwrap();
+    assert_eq!(pixels(&decoded), [[0x80, 0x80, 0x80, 255]; 4]);
+
+    bytes[entry + 8..][..4].copy_from_slice(&34_925_u32.to_le_bytes());
+    let err = decode_bytes(decode, &bytes).unwrap_err();
+    assert!(matches!(err, TossError::NotImplemented(_)), "{err}");
+
+    // Single-channel grayscale with a stray ExtraSamples tag stays opaque
+    // instead of reading past its sole channel.
+    for bits in [1_u16, 8, 16] {
+        for photometric in [0_u16, 1] {
+            for extra in [1_u16, 2] {
+                let bytes = synthetic_grey_tiff(bits, photometric, Some(extra));
+                let decoded = decode_bytes(decode, &bytes).unwrap_or_else(|err| {
+                    panic!("bits={bits} photo={photometric} extra={extra}: {err}")
+                });
+                assert_eq!((decoded.width, decoded.height), (2, 2));
+                assert!(
+                    pixels(&decoded).iter().all(|px| px[3] == 255),
+                    "bits={bits} photo={photometric} extra={extra}: expected opaque pixels"
+                );
+            }
+        }
+    }
+
     let mut bytes = whole;
     let entry = tiff_entry(&bytes, 256);
     bytes[entry + 2..][..6].copy_from_slice(&[4, 0, 1, 0, 0, 0]);
     bytes[entry + 8..][..4].copy_from_slice(&40_000_u32.to_le_bytes());
     let err = decode_bytes(decode, &bytes).unwrap_err();
     assert!(err.to_string().contains("native viewer limit"), "{err}");
+}
+
+/// Minimal 2x2 uncompressed single-channel grayscale TIFF with an optional ExtraSamples tag.
+pub(crate) fn synthetic_grey_tiff(bits: u16, photometric: u16, extra: Option<u16>) -> Vec<u8> {
+    let row_bytes = (2 * usize::from(bits)).div_ceil(8);
+    let data = vec![0x80_u8; row_bytes * 2];
+    let ifd_offset = 8_u32;
+    let count = if extra.is_some() { 10_u32 } else { 9_u32 };
+    let data_offset = ifd_offset + 2 + count * 12 + 4;
+    let mut entries = vec![
+        (256_u16, 3_u16, 1_u32, 2_u32),
+        (257, 3, 1, 2),
+        (258, 3, 1, u32::from(bits)),
+        (259, 3, 1, 1),
+        (262, 3, 1, u32::from(photometric)),
+        (273, 4, 1, data_offset),
+        (277, 3, 1, 1),
+        (278, 3, 1, 2),
+        (279, 4, 1, data.len() as u32),
+    ];
+    if let Some(kind) = extra {
+        entries.push((338, 3, 1, u32::from(kind)));
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"II\x2a\x00");
+    out.extend_from_slice(&ifd_offset.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    for (tag, kind, count, value) in entries {
+        out.extend_from_slice(&tag.to_le_bytes());
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&data);
+    out
 }
 
 pub(crate) fn check_icons(decode: Decode) {
