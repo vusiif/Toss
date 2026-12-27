@@ -518,8 +518,9 @@ static int publish_audio(TossMedia *h, TossMediaChunk *out)
 
     if (!h->swr || h->swr_rate != frame->sample_rate || h->swr_fmt != frame->format ||
         h->swr_channels != channels) {
-        AVChannelLayout in_layout;
-        AVChannelLayout out_layout;
+        /* Zeroed because copying into a layout first frees what it held. */
+        AVChannelLayout in_layout = { 0 };
+        AVChannelLayout out_layout = { 0 };
         /* A file that states only a channel count gets the usual layout for
          * that count; one that states a real layout keeps it. */
         if (frame->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) {
