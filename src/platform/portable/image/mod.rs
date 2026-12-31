@@ -32,8 +32,23 @@ pub fn view(request: &ViewRequest) -> Result<(), TossError> {
     let Some(path) = request.current() else {
         return Err(TossError::other("image viewer was given no image to open"));
     };
-    let image = decode::decode(path)?;
+    let (image, tiff_pages) = decode::open(path)?;
     let surface = surface()?;
+    if let Some(pages) = tiff_pages {
+        if matches!(surface, Surface::Terminal) {
+            log::out(&raster::tiff_summary(path, pages, false));
+        }
+        return show(
+            surface,
+            Source::Tiff {
+                path: path.to_path_buf(),
+                pages,
+                decode_page: decode::decode_tiff_page,
+            },
+            0,
+            image,
+        );
+    }
     if matches!(surface, Surface::Terminal) {
         let bytes = std::fs::metadata(path).ok().map(|meta| meta.len());
         log::out(&raster::summary_with(

@@ -580,3 +580,57 @@ fn windows_only_hostile_names_stay_contained_on_unix() {
         "no staging residue beside the archive"
     );
 }
+
+#[test]
+fn list_supports_json_and_substring_filter() {
+    let scratch = Scratch::new("list-json-filter");
+    let archive = sample(scratch.path(), "valid/simple.zip");
+
+    let all = toss(&[Path::new("list"), Path::new("--json"), &archive]);
+    assert!(all.status.success(), "{}", stderr(&all));
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&all.stdout).expect("valid JSON output from toss list --json");
+    assert!(parsed["archive"].is_string());
+    let entries = parsed["entries"].as_array().expect("entries array");
+    assert!(!entries.is_empty());
+    let first_path = entries[0]["path"].as_str().expect("string path").to_owned();
+    assert!(matches!(
+        entries[0]["type"].as_str(),
+        Some("file" | "dir" | "other")
+    ));
+
+    let filtered = toss(&[
+        Path::new("list"),
+        Path::new("--json"),
+        Path::new("--filter"),
+        Path::new(&first_path),
+        &archive,
+    ]);
+    assert!(filtered.status.success(), "{}", stderr(&filtered));
+    let filtered_json: serde_json::Value = serde_json::from_slice(&filtered.stdout).unwrap();
+    let filtered_entries = filtered_json["entries"].as_array().unwrap();
+    assert!(!filtered_entries.is_empty());
+    assert!(
+        filtered_entries
+            .iter()
+            .all(|entry| entry["path"].as_str().unwrap().contains(&first_path))
+    );
+
+    let none = toss(&[
+        Path::new("list"),
+        Path::new("--filter"),
+        Path::new("no-such-member-xyz"),
+        &archive,
+    ]);
+    assert!(none.status.success(), "{}", stderr(&none));
+    let text = String::from_utf8(none.stdout).unwrap();
+    assert_eq!(text.lines().count(), 1, "only archive header line: {text}");
+
+    let bad = toss(&[
+        Path::new("list"),
+        Path::new("--filter"),
+        Path::new(""),
+        &archive,
+    ]);
+    assert_eq!(bad.status.code(), Some(2), "{}", stderr(&bad));
+}

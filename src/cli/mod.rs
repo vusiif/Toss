@@ -112,6 +112,14 @@ pub enum Command {
         paths: Vec<PathBuf>,
         options: ExtractOptions,
     },
+    List {
+        paths: Vec<PathBuf>,
+        options: ListOptions,
+    },
+    Hash {
+        paths: Vec<PathBuf>,
+        options: HashOptions,
+    },
     /// `toss list|test|view --password-stdin <path>`
     PasswordStdin { verb: Verb, path: PathBuf },
     Split {
@@ -135,6 +143,27 @@ pub struct ExtractOptions {
     pub accept_space_risk: bool,
     pub reserve_bytes: u64,
     pub password_stdin: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ListOptions {
+    pub json: bool,
+    pub filter: Option<String>,
+    pub password_stdin: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HashOptions {
+    pub sha256: bool,
+    pub sha1: bool,
+    pub crc32: bool,
+}
+
+impl HashOptions {
+    /// No explicit algorithm flags were passed: default bare SHA-256 output.
+    pub const fn is_default(self) -> bool {
+        !self.sha256 && !self.sha1 && !self.crc32
+    }
 }
 
 /// Read a command line. `args` must already exclude the program name.
@@ -162,6 +191,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
 
     if args.first().is_some_and(|arg| arg == "extract") {
         return parse_extract(&args[1..]);
+    }
+
+    if args.first().is_some_and(|arg| arg == "list") {
+        return parse_list(&args[1..]);
+    }
+
+    if args.first().is_some_and(|arg| arg == "hash") {
+        return parse_hash(&args[1..]);
     }
 
     let allow_verb = args[0] != "--";
@@ -331,6 +368,15 @@ Extraction options (after extract; sizes are decimal bytes):
   --max-entries N       member cap including directories/skips (default 100000)
   --reserve-bytes N     additional free-space reserve (trial default 0)
   --accept-space-risk  accept uncertain/insufficient space estimates; caps remain
+
+Listing options (after list):
+  --json               write archive members as JSON
+  --filter TEXT        only show members whose path contains TEXT
+
+Hash options (after hash; default prints bare SHA-256):
+  --sha256             include labelled sha256:<hex>
+  --sha1               include labelled sha1:<hex>
+  --crc32              include labelled crc32:<hex>
 
 Passwords (encrypted ZIP, 7z, RAR and PDF; Toss asks when it runs in a terminal):
   --password-stdin     after extract, list, test or view: read the password
@@ -669,6 +715,138 @@ fn parse_extract(args: &[OsString]) -> Result<Command, TossError> {
     }
 }
 
+fn parse_list(args: &[OsString]) -> Result<Command, TossError> {
+    let mut options = ListOptions::default();
+    let mut paths = Vec::new();
+    let mut index = 0;
+    let mut ended = false;
+    let mut has_list_flags = false;
+    let mut seen = std::collections::HashSet::new();
+    while let Some(arg) = args.get(index) {
+        index += 1;
+        if ended {
+            paths.push(PathBuf::from(arg));
+            continue;
+        }
+        if arg == "--" {
+            ended = true;
+            continue;
+        }
+        if arg == "--help" || arg == "-h" {
+            return Ok(Command::Help);
+        }
+        if !is_option(arg) {
+            paths.push(PathBuf::from(arg));
+            continue;
+        }
+        let name = arg.to_str().unwrap_or_default();
+        if !seen.insert(name) {
+            return Err(TossError::invalid_arguments(format!(
+                "duplicate option: {name}"
+            )));
+        }
+        match name {
+            "--json" => {
+                options.json = true;
+                has_list_flags = true;
+            }
+            "--filter" => {
+                let value = args
+                    .get(index)
+                    .and_then(|a| a.to_str())
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        TossError::invalid_arguments("--filter requires a non-empty substring")
+                    })?;
+                options.filter = Some(value.to_owned());
+                has_list_flags = true;
+                index += 1;
+            }
+            PASSWORD_STDIN => {
+                options.password_stdin = true;
+            }
+            _ => {
+                return Err(TossError::invalid_arguments(format!(
+                    "unknown option: {name}"
+                )));
+            }
+        }
+    }
+    if paths.is_empty() {
+        return Err(TossError::invalid_arguments(
+            "`list` needs at least one input",
+        ));
+    }
+    if options.password_stdin && paths.len() != 1 {
+        return Err(TossError::invalid_arguments(
+            "--password-stdin requires exactly one input file",
+        ));
+    }
+    if has_list_flags {
+        Ok(Command::List { paths, options })
+    } else if options.password_stdin {
+        password_stdin_command(Verb::List, paths)
+    } else {
+        Ok(Command::Explicit {
+            verb: Verb::List,
+            args: paths,
+        })
+    }
+}
+
+fn parse_hash(args: &[OsString]) -> Result<Command, TossError> {
+    let mut options = HashOptions::default();
+    let mut paths = Vec::new();
+    let mut ended = false;
+    let mut seen = std::collections::HashSet::new();
+    for arg in args {
+        if ended {
+            paths.push(PathBuf::from(arg));
+            continue;
+        }
+        if arg == "--" {
+            ended = true;
+            continue;
+        }
+        if arg == "--help" || arg == "-h" {
+            return Ok(Command::Help);
+        }
+        if !is_option(arg) {
+            paths.push(PathBuf::from(arg));
+            continue;
+        }
+        let name = arg.to_str().unwrap_or_default();
+        if !seen.insert(name) {
+            return Err(TossError::invalid_arguments(format!(
+                "duplicate option: {name}"
+            )));
+        }
+        match name {
+            "--sha256" => options.sha256 = true,
+            "--sha1" => options.sha1 = true,
+            "--crc32" => options.crc32 = true,
+            _ => {
+                return Err(TossError::invalid_arguments(format!(
+                    "unknown option: {name}"
+                )));
+            }
+        }
+    }
+    if paths.is_empty() {
+        return Err(TossError::invalid_arguments(
+            "`hash` needs at least one input",
+        ));
+    }
+    if options.is_default() {
+        Ok(Command::Explicit {
+            verb: Verb::Hash,
+            args: paths,
+        })
+    } else {
+        Ok(Command::Hash { paths, options })
+    }
+}
+
 #[cfg(test)]
 mod extraction_options_tests {
     use super::*;
@@ -713,6 +891,49 @@ mod extraction_options_tests {
             ],
         ] {
             assert!(parse_args(&args).is_err());
+        }
+    }
+
+    #[test]
+    fn list_and_hash_options_parse_and_reject_invalid_combinations() {
+        let parse_args = |args: &[&str]| parse(args.iter().map(OsString::from));
+
+        let Command::List { paths, options } =
+            parse_args(&["list", "--json", "--filter", ".txt", "a.zip"]).unwrap()
+        else {
+            panic!("expected Command::List");
+        };
+        assert_eq!(paths, [PathBuf::from("a.zip")]);
+        assert!(options.json);
+        assert_eq!(options.filter.as_deref(), Some(".txt"));
+        assert!(!options.password_stdin);
+
+        let Command::Hash { paths, options } =
+            parse_args(&["hash", "--sha1", "--crc32", "a.bin", "b.bin"]).unwrap()
+        else {
+            panic!("expected Command::Hash");
+        };
+        assert_eq!(paths, [PathBuf::from("a.bin"), PathBuf::from("b.bin")]);
+        assert!(!options.sha256 && options.sha1 && options.crc32);
+
+        assert_eq!(
+            parse_args(&["hash", "a.bin"]).unwrap(),
+            Command::Explicit {
+                verb: Verb::Hash,
+                args: vec![PathBuf::from("a.bin")],
+            }
+        );
+
+        for bad in [
+            vec!["list", "--json", "--json", "a.zip"],
+            vec!["list", "--filter", "", "a.zip"],
+            vec!["list", "--filter"],
+            vec!["list", "--json", "--password-stdin", "a.zip", "b.zip"],
+            vec!["hash", "--sha1", "--sha1", "a.bin"],
+            vec!["hash", "--md5", "a.bin"],
+            vec!["hash", "--crc32"],
+        ] {
+            assert!(parse_args(&bad).is_err(), "should fail: {bad:?}");
         }
     }
 }

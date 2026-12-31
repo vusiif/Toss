@@ -1,5 +1,18 @@
 # Toss 验收记录
 
+## 2026-12-31 第三批 T0 应急功能拓展与 CLI 回归补强
+
+基于 `49c62c58`，落地 2026-12-30 审查第三批中的 4 项零新增依赖 T0 能力及图片 CLI 回归测试，未新增任何第三方 crate，未发版。
+
+- **T0-1 轮换日志与常见无后缀文本**（[sample.rs](src/backend/text_reader/sample.rs)、[boundary.rs](tests/text_reader/boundary.rs)）：`eligible` 放开 `.log.N`/已知文本后缀加纯数字轮换后缀（如 `app.log.1`、`app.log.20261231`、`syslog.2`）与常见无后缀文本文件名白名单（`README`、`LICENSE`、`Makefile`、`Dockerfile` 等），保持符号链接/FIFO 拒绝、`Kind::Unknown` 路由与 64 KiB 严格采样边界不变。
+- **T0-2 多页 TIFF 翻页**（[raster.rs](src/platform/raster.rs)、[windows/image/{decode.rs,mod.rs}](src/platform/windows/image/decode.rs)、[portable/image/{tiff.rs,decode.rs,mod.rs}](src/platform/portable/image/tiff.rs)、[samples.rs](src/platform/raster/samples.rs)）：`Source::Tiff` 复用 PDF 页面导航模型（上限 1,024 页，`Left`/`Right` 与 `PgUp`/`PgDn` 翻页）；单页 TIFF 保持目录相邻图片浏览不变；双端补合成双页 TIFF 逐页像素断言，并同步修正 `tiff.rs` `LimitsExceeded` 报错文案为 `512 MiB decoder buffer`。
+- **T0-3 `toss hash` 单遍多摘要**（[Cargo.toml](Cargo.toml)、[cli/mod.rs](src/cli/mod.rs)、[dispatch/mod.rs](src/dispatch/mod.rs)、[handlers/hash.rs](src/handlers/hash.rs)、[tests/hash.rs](tests/hash.rs)）：新增可选 `--sha256`、`--sha1`、`--crc32` 标志，默认 `toss hash <file>` 仍输出裸 64 位 SHA-256 保持完全兼容；指定任意算法标志时单遍流式计算并按固定顺序输出带标签的 `<alg>:<hex>`（避免弱哈希误用）；验证独立 `--no-default-features --features hash` 严格 Clippy 通过。
+- **T0-4 `toss list --json` 与 `--filter`**（[cli/mod.rs](src/cli/mod.rs)、[dispatch/mod.rs](src/dispatch/mod.rs)、[handlers/archive.rs](src/handlers/archive.rs)、[tests/archive.rs](tests/archive.rs)）：新增 `--filter <text>` 子串过滤与 `--json`（零新依赖 RFC 8259 转义，输出 `{"archive":...,"entries":[{"type":...,"size":...,"path":...}]}`），与 `--password-stdin` 兼容并补充 CLI 与解析器单测。
+- **图片端到端 CLI 回归**（[tests/image.rs](tests/image.rs)）：新增损坏 TIFF/ICO/WebP（exit 6）、不支持 TIFF 压缩（exit 3）及 Linux 无头模式有效 TIFF/ICO/WebP 解码后无显示拒绝（exit 3）用例。
+- **双端全量验收**（Rust `1.101.0`，`all.sh`）：
+  - Windows x64：全功能 **572 通过 / 0 失败 / 7 忽略**、最小构建 **192 通过 / 0 失败 / 4 忽略**、`doxx` **70**、`rwml` **288**、`toss-term-image` **24**、`toss-sheet` **117**；根仓及子包格式检查与全部 6 组严格 Clippy 通过；发布版 EXE `23,612,416` 字节（较 `49c62c58` +20.5 KiB）。
+  - Linux WSL：全功能 **575 通过 / 0 失败 / 4 忽略**、`doxx` **72**、`toss-term-image` **24**；严格 Clippy 通过；发布版 `36,448,072` 字节（较 `49c62c58` +26.4 KiB）。
+
 ## 2026-12-31 第二批首屏与热路径性能优化
 
 基于 `c889a477`，完成 2026-12-30 审查第二批中的 6 项性能优化（`third_party/rwml` 公式/排版 hints 大裁剪暂留独立专题），未新增依赖，未发版。

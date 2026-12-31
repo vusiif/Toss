@@ -4,7 +4,8 @@
 //! machines produce every day: palettes, 2- and 4-bit greys, grey with
 //! transparency, and JPEG compression with its usual YCbCr colours. The codec
 //! underneath delivers the samples of all of them, so they are turned into
-//! pixels here. A file with several pages shows its first.
+//! pixels here. Multi-page TIFFs can be browsed page by page up to
+//! [`MAX_TIFF_PAGES`].
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
@@ -16,12 +17,54 @@ use tiff::{ColorType, TiffError};
 
 use crate::core::error::TossError;
 use crate::platform::raster::{
-    Decoded, MAX_PIXEL_BYTES, corrupt, pixel_buffer, pixel_layout, premultiplied_bgra,
+    Decoded, MAX_PIXEL_BYTES, MAX_TIFF_PAGES, corrupt, pixel_buffer, pixel_layout,
+    premultiplied_bgra,
 };
 
 /// Decode `path` when its header says TIFF. `None` leaves the file, and any
 /// error opening it, to the other codecs.
 pub(super) fn decode(path: &Path) -> Result<Option<Decoded>, TossError> {
+    Ok(open(path)?.map(|(image, _)| image))
+}
+
+/// Decode page 0 of `path` and count up to [`MAX_TIFF_PAGES`] pages when its
+/// header says TIFF.
+pub(super) fn open(path: &Path) -> Result<Option<(Decoded, usize)>, TossError> {
+    let Some((mut decoder, palette)) = open_decoder(path, 0)? else {
+        return Ok(None);
+    };
+    let image = decode_current(path, &mut decoder, palette)?;
+    let mut pages = 1;
+    while pages < MAX_TIFF_PAGES && decoder.more_images() {
+        if decoder.next_image().is_err() {
+            break;
+        }
+        pages += 1;
+    }
+    Ok(Some((image, pages)))
+}
+
+/// Decode a specific 0-based `page` of a TIFF file.
+pub(super) fn decode_page(path: &Path, page: usize) -> Result<Decoded, TossError> {
+    if page >= MAX_TIFF_PAGES {
+        return Err(TossError::other(format!(
+            "{}: TIFF page {} exceeds the {MAX_TIFF_PAGES}-page limit",
+            path.display(),
+            page + 1
+        )));
+    }
+    let Some((mut decoder, palette)) = open_decoder(path, page)? else {
+        return Err(corrupt(path, "not a TIFF image"));
+    };
+    if page > 0 {
+        decoder
+            .seek_to_image(page)
+            .map_err(|err| refused(path, err))?;
+    }
+    decode_current(path, &mut decoder, palette)
+}
+
+fn open_decoder(path: &Path, page: usize) -> Result<Option<(Decoder<Source>, bool)>, TossError> {
     let Ok(file) = File::open(path) else {
         return Ok(None);
     };
@@ -37,15 +80,25 @@ pub(super) fn decode(path: &Path) -> Result<Option<Decoded>, TossError> {
     }
     // The codec will not hand out palette indices, but reads the very same
     // samples as grey ones.
-    let palette = file.present_palette_as_grey(header[0] == b'I');
+    let palette = file.present_palette_as_grey(header[0] == b'I', page);
     file.rewind().map_err(|err| TossError::from_io(path, err))?;
 
-    let refused = |err| refused(path, err);
     let mut limits = Limits::default();
     // Four 16-bit samples for every pixel of the largest picture.
     limits.decoding_buffer_size = MAX_PIXEL_BYTES as usize * 2;
     limits.intermediate_buffer_size = MAX_PIXEL_BYTES as usize * 2;
-    let mut decoder = Decoder::new(file).map_err(refused)?.with_limits(limits);
+    let decoder = Decoder::new(file)
+        .map_err(|err| refused(path, err))?
+        .with_limits(limits);
+    Ok(Some((decoder, palette)))
+}
+
+fn decode_current(
+    path: &Path,
+    decoder: &mut Decoder<Source>,
+    palette: bool,
+) -> Result<Decoded, TossError> {
+    let refused = |err| refused(path, err);
     let (width, height) = decoder.dimensions().map_err(refused)?;
     let (_, length) = pixel_layout(path, width, height)?;
 
@@ -174,7 +227,6 @@ pub(super) fn decode(path: &Path) -> Result<Option<Decoded>, TossError> {
         pixels,
     }
     .oriented(orientation)
-    .map(Some)
 }
 
 /// The full-range BT.601 conversion JPEG uses.
@@ -241,11 +293,11 @@ impl Samples {
     }
 }
 
-/// The file, with one stored value replaced on its way to the codec.
+/// The file, with palette photometric tags replaced on their way to the codec.
 struct Source {
     file: BufReader<File>,
     position: u64,
-    patch: Option<(u64, u8)>,
+    patches: Vec<u64>,
 }
 
 impl Source {
@@ -253,15 +305,16 @@ impl Source {
         Self {
             file: BufReader::new(file),
             position: 0,
-            patch: None,
+            patches: Vec::new(),
         }
     }
 
-    /// Find the entry of the first directory that says how to read samples
-    /// (262) and turn "palette" (3) into "black is zero" (1). BigTIFF is left
-    /// alone, and so is a damaged file: the codec reports on both.
-    fn present_palette_as_grey(&mut self, little: bool) -> bool {
-        let mut find = || -> io::Result<Option<u64>> {
+    /// Walk up to `target_page` in the classic TIFF IFD chain, turning any
+    /// "palette" (3) photometric tag (262) encountered into "black is zero"
+    /// (1), and report whether `target_page` itself uses a palette. BigTIFF
+    /// and damaged files are left alone for the codec to handle.
+    fn present_palette_as_grey(&mut self, little: bool, target_page: usize) -> bool {
+        let mut scan = || -> io::Result<(Vec<u64>, bool)> {
             let mut head = [0; 8];
             self.rewind()?;
             self.read_exact(&mut head)?;
@@ -272,44 +325,65 @@ impl Source {
                     u16::from_be_bytes(bytes)
                 }
             };
+            let long = |bytes: [u8; 4]| {
+                u64::from(if little {
+                    u32::from_le_bytes(bytes)
+                } else {
+                    u32::from_be_bytes(bytes)
+                })
+            };
             if short([head[2], head[3]]) != 42 {
-                return Ok(None);
+                return Ok((Vec::new(), false));
             }
-            let first = [head[4], head[5], head[6], head[7]];
-            let directory = u64::from(if little {
-                u32::from_le_bytes(first)
-            } else {
-                u32::from_be_bytes(first)
-            });
-            self.seek(SeekFrom::Start(directory))?;
-            let mut count = [0; 2];
-            self.read_exact(&mut count)?;
-            for index in 0..u64::from(short(count)) {
-                let mut entry = [0; 12];
-                self.read_exact(&mut entry)?;
-                if short([entry[0], entry[1]]) == 262 {
-                    let palette =
-                        short([entry[2], entry[3]]) == 3 && short([entry[8], entry[9]]) == 3;
-                    let value = directory + 2 + index * 12 + 8 + u64::from(!little);
-                    return Ok(palette.then_some(value));
+            let mut directory = long([head[4], head[5], head[6], head[7]]);
+            let mut patches = Vec::new();
+            let mut target_palette = false;
+            for current in 0..=target_page {
+                if directory == 0 {
+                    break;
                 }
+                self.seek(SeekFrom::Start(directory))?;
+                let mut count = [0; 2];
+                self.read_exact(&mut count)?;
+                let entries = u64::from(short(count));
+                for index in 0..entries {
+                    let mut entry = [0; 12];
+                    self.read_exact(&mut entry)?;
+                    if short([entry[0], entry[1]]) == 262
+                        && short([entry[2], entry[3]]) == 3
+                        && short([entry[8], entry[9]]) == 3
+                    {
+                        let value = directory + 2 + index * 12 + 8 + u64::from(!little);
+                        patches.push(value);
+                        if current == target_page {
+                            target_palette = true;
+                        }
+                    }
+                }
+                if current == target_page {
+                    break;
+                }
+                let mut next = [0; 4];
+                self.read_exact(&mut next)?;
+                directory = long(next);
             }
-            Ok(None)
+            Ok((patches, target_palette))
         };
-        let found = find().ok().flatten();
-        self.patch = found.map(|at| (at, 1));
-        found.is_some()
+        let (patches, target_palette) = scan().unwrap_or_default();
+        self.patches = patches;
+        target_palette
     }
 }
 
 impl Read for Source {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let count = self.file.read(buffer)?;
-        if let Some((at, value)) = self.patch
-            && let Some(index) = at.checked_sub(self.position)
-            && index < count as u64
-        {
-            buffer[index as usize] = value;
+        for &at in &self.patches {
+            if let Some(index) = at.checked_sub(self.position)
+                && index < count as u64
+            {
+                buffer[index as usize] = 1;
+            }
         }
         self.position += count as u64;
         Ok(count)
@@ -334,7 +408,7 @@ fn refused(path: &Path, err: TiffError) -> TossError {
             TossError::not_implemented(format!("{}: {what}", path.display()))
         }
         TiffError::LimitsExceeded => TossError::other(format!(
-            "{}: image exceeds the native viewer limit (32768 pixels per side, 64 Mi pixels, 256 MiB decoded)",
+            "{}: image exceeds the native viewer limit (32768 pixels per side, 64 Mi pixels, 512 MiB decoder buffer)",
             path.display()
         )),
         TiffError::IoError(err) if err.kind() == io::ErrorKind::UnexpectedEof => {

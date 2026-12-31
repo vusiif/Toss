@@ -33,6 +33,26 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
     decode_from(path, BufReader::new(file))
 }
 
+/// Decode `path` and report a page count when it is a multi-page TIFF.
+pub(crate) fn open(path: &Path) -> Result<(Decoded, Option<usize>), TossError> {
+    if let Some(image) = webp::decode(path)? {
+        return Ok((image, None));
+    }
+    if let Some((image, pages)) = tiff::open(path)? {
+        return Ok((image, (pages > 1).then_some(pages)));
+    }
+    if let Some(picture) = ico::largest(path)? {
+        return Ok((decode_from(path, Cursor::new(picture))?, None));
+    }
+    let file = File::open(path).map_err(|err| TossError::from_io(path, err))?;
+    Ok((decode_from(path, BufReader::new(file))?, None))
+}
+
+/// Decode one 0-based page of a multi-page TIFF.
+pub(crate) fn decode_tiff_page(path: &Path, page: usize) -> Result<Decoded, TossError> {
+    tiff::decode_page(path, page)
+}
+
 /// Decode what `source` holds; `path` only names it in errors.
 fn decode_from(path: &Path, source: impl BufRead + Seek) -> Result<Decoded, TossError> {
     let reader = ImageReader::new(source)
@@ -157,6 +177,10 @@ mod tests {
     #[test]
     fn tiff_samples_keep_their_pixels_and_orientation() {
         crate::platform::raster::samples::check_tiff(decode);
+        crate::platform::raster::samples::check_multipage_tiff(
+            super::open,
+            super::decode_tiff_page,
+        );
     }
 
     #[test]

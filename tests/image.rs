@@ -161,3 +161,62 @@ fn an_image_on_a_platform_without_a_viewer_is_defined_behaviour() {
         reported(&output)
     );
 }
+
+#[test]
+fn corrupt_tiff_ico_and_webp_report_corrupt_input_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let expected = if cfg!(feature = "image") { 6 } else { 3 };
+    for (name, sample_name, truncate_to) in [
+        ("bad.tif", "odd.tif", 10),
+        ("bad.ico", "sizes.ico", 10),
+        ("bad.webp", "odd.webp", 16),
+    ] {
+        let mut bytes = std::fs::read(corpus().join(sample_name)).unwrap();
+        bytes.truncate(truncate_to);
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let output = toss(&[&path]);
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "{name}: {}",
+            reported(&output)
+        );
+    }
+}
+
+#[test]
+fn unsupported_tiff_compression_reports_unsupported_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bytes = std::fs::read(corpus().join("odd.tif")).unwrap();
+    let ifd = u32::from_le_bytes(*bytes[4..].first_chunk().unwrap()) as usize;
+    let entry = (ifd + 2..bytes.len())
+        .step_by(12)
+        .find(|&at| bytes[at..at + 2] == 259_u16.to_le_bytes())
+        .unwrap();
+    // Compression 34925 = LZMA, unsupported on every platform.
+    bytes[entry + 8..][..2].copy_from_slice(&34_925_u16.to_le_bytes());
+    let path = dir.path().join("lzma.tif");
+    std::fs::write(&path, bytes).unwrap();
+    let output = toss(&[&path]);
+    assert_eq!(output.status.code(), Some(3), "got: {}", reported(&output));
+}
+
+#[cfg(all(not(windows), feature = "image"))]
+#[test]
+fn valid_tiff_ico_and_webp_decode_before_headless_refusal() {
+    for name in ["odd.tif", "sizes.ico", "odd.webp"] {
+        let output = toss(&[&corpus().join(name)]);
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{name}: {}",
+            reported(&output)
+        );
+        assert!(
+            reported(&output).contains("no display") && reported(&output).contains("no terminal"),
+            "{name}: {}",
+            reported(&output)
+        );
+    }
+}

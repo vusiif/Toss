@@ -38,6 +38,8 @@ pub(crate) const MAX_DIMENSION: u32 = 32_768;
 pub(crate) const MAX_PIXELS: u64 = 64 * 1024 * 1024;
 /// The largest decoded buffer any viewer allocates.
 pub(crate) const MAX_PIXEL_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum pages browsed in a multi-page TIFF file.
+pub(crate) const MAX_TIFF_PAGES: usize = 1024;
 
 /// Check `width × height` against the budget before anything is allocated,
 /// and answer with the row stride and the buffer length.
@@ -177,6 +179,16 @@ pub(crate) fn pdf_summary(path: &Path, pages: usize, window: bool) -> String {
     format!("{} — PDF, {pages} pages\n{controls}", path.display())
 }
 
+/// The multi-page TIFF viewer's console header.
+pub(crate) fn tiff_summary(path: &Path, pages: usize, window: bool) -> String {
+    let controls = if window {
+        "←/→ or PgUp/PgDn: page | wheel or +/-: zoom | drag: pan | F: auto-fit | 1: 100% | Esc: close"
+    } else {
+        "←/→ or PgUp/PgDn: page | Esc or q: close"
+    };
+    format!("{} — TIFF, {pages} pages\n{controls}", path.display())
+}
+
 fn write_field(text: &mut String, label: &str, value: impl Display) {
     writeln!(text, "{label:<12}{value}").expect("formatting image summary into a String");
 }
@@ -214,11 +226,19 @@ pub(crate) fn format_name(path: &Path) -> &'static str {
     }
 }
 
-/// What a viewer window is walking through. PDF navigation is bounded and
-/// never silently skips a failed page; image-directory browsing keeps its
-/// rule of skipping pictures that will not open.
+/// How a backend decodes one page of a multi-page TIFF.
+pub(crate) type DecodePageFn = fn(&Path, usize) -> Result<Decoded, TossError>;
+
+/// What a viewer window is walking through. PDF and multi-page TIFF navigation
+/// are bounded and never silently skip a failed page; image-directory browsing
+/// keeps its rule of skipping pictures that will not open.
 pub(crate) enum Source {
     Images(Vec<PathBuf>),
+    Tiff {
+        path: PathBuf,
+        pages: usize,
+        decode_page: DecodePageFn,
+    },
     #[cfg(feature = "pdf")]
     Pdf(crate::backend::pdf::Document),
 }
@@ -235,6 +255,12 @@ impl Source {
                 .and_then(|path| path.file_name())
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "Toss".into()),
+            Self::Tiff { path, pages, .. } => format!(
+                "{} — Page {} / {} — Toss",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                index + 1,
+                pages
+            ),
             #[cfg(feature = "pdf")]
             Self::Pdf(document) => format!(
                 "{} — Page {} / {} — Toss",
@@ -264,6 +290,23 @@ impl Source {
                     }
                 }
                 Ok(None)
+            }
+            Self::Tiff {
+                path,
+                pages,
+                decode_page,
+            } => {
+                let _ = decode;
+                let candidate = if forward {
+                    index.checked_add(1)
+                } else {
+                    index.checked_sub(1)
+                };
+                let Some(candidate) = candidate.filter(|&index| index < *pages) else {
+                    return Ok(None);
+                };
+                let image = decode_page(path, candidate)?;
+                Ok(Some((candidate, image)))
             }
             #[cfg(feature = "pdf")]
             Self::Pdf(document) => {
@@ -296,6 +339,9 @@ impl Source {
                 let bytes = std::fs::metadata(path).ok().map(|meta| meta.len());
                 picture_status(path, image, bytes)
             }
+            Self::Tiff { pages, .. } => {
+                format!("→ Page {} / {} ({})", index + 1, pages, dimensions(image))
+            }
             #[cfg(feature = "pdf")]
             Self::Pdf(document) => format!("→ Page {} / {}", index + 1, document.len()),
         }
@@ -325,6 +371,7 @@ impl ViewerConsole {
                 let bytes = std::fs::metadata(path).ok().map(|meta| meta.len());
                 summary(path, image, bytes)
             }
+            Source::Tiff { path, pages, .. } => tiff_summary(path, *pages, true),
             #[cfg(feature = "pdf")]
             Source::Pdf(document) => pdf_summary(document.path(), document.len(), true),
         };

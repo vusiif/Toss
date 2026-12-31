@@ -145,7 +145,7 @@ inspect = [
     "windows-sys/Win32_Security_Cryptography_Catalog",
     "windows-sys/Win32_System_LibraryLoader",
 ]
-hash = ["dep:sha2", "dep:libc"]
+hash = ["dep:sha2", "dep:sha1", "dep:flate2", "dep:libc"]
 file-parts = ["hash", "dep:libc", "dep:rustix", "dep:serde", "dep:serde_json", "dep:tempfile"]
 content-detection = ["dep:kindprobe"]
 text-reader = ["dep:encoding_rs", "dep:ratatui", "dep:unicode-width", "dep:rustix", "dep:windows-sys"]

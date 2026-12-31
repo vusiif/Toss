@@ -49,6 +49,23 @@ pub fn run(command: Command) -> Result<(), TossError> {
             }
             Ok(())
         }
+        Command::List { paths, options } => {
+            let passwords = if options.password_stdin {
+                PasswordSource::Stdin
+            } else {
+                may_ask(&paths)
+            };
+            for input in resolve_inputs(&paths)? {
+                crate::handlers::archive::list_with_options(input.path(), &options, passwords)?;
+            }
+            Ok(())
+        }
+        Command::Hash { paths, options } => {
+            for input in resolve_inputs(&paths)? {
+                crate::handlers::hash::print_with_options(input.path(), options)?;
+            }
+            Ok(())
+        }
         Command::PasswordStdin { verb, path } => {
             let input = input::resolve(&path)?;
             let kind = detection::classify(&input);

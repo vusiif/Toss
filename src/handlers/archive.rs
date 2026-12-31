@@ -17,9 +17,17 @@ use crate::core::password::PasswordSource;
 /// List from the archive headers alone. Quote untrusted paths so a member
 /// cannot inject a second row or send terminal control sequences.
 pub fn list(path: &Path, passwords: PasswordSource) -> Result<(), TossError> {
+    list_with_options(path, &crate::cli::ListOptions::default(), passwords)
+}
+
+pub fn list_with_options(
+    path: &Path,
+    options: &crate::cli::ListOptions,
+    passwords: PasswordSource,
+) -> Result<(), TossError> {
     #[cfg(not(feature = "archive"))]
     {
-        let _ = (path, passwords);
+        let _ = (path, options, passwords);
         Err(TossError::not_implemented("archive listing"))
     }
     #[cfg(feature = "archive")]
@@ -45,21 +53,77 @@ pub fn list(path: &Path, passwords: PasswordSource) -> Result<(), TossError> {
                     other => super::translate(other, path),
                 })
         })?;
+        let matches = |entry: &archive::ArchiveEntry| match &options.filter {
+            Some(filter) => entry.path.to_string_lossy().contains(filter.as_str()),
+            None => true,
+        };
         let mut out = BufWriter::new(std::io::stdout().lock());
-        writeln!(out, "Archive: {path:?}").map_err(TossError::Io)?;
-        for entry in entries {
-            let kind = if entry.is_dir {
-                "dir"
-            } else if entry.is_file {
-                "file"
-            } else {
-                "other"
-            };
-            let size = entry.size.map_or_else(|| "-".to_owned(), |n| n.to_string());
-            writeln!(out, "{kind}\t{size}\t{:?}", entry.path).map_err(TossError::Io)?;
+        if options.json {
+            write!(out, "{{\"archive\":").map_err(TossError::Io)?;
+            write_json_string(&mut out, &path.to_string_lossy()).map_err(TossError::Io)?;
+            write!(out, ",\"entries\":[").map_err(TossError::Io)?;
+            let mut first = true;
+            for entry in entries.into_iter().filter(matches) {
+                if !first {
+                    write!(out, ",").map_err(TossError::Io)?;
+                }
+                first = false;
+                let kind = if entry.is_dir {
+                    "dir"
+                } else if entry.is_file {
+                    "file"
+                } else {
+                    "other"
+                };
+                write!(out, "{{\"type\":\"{kind}\",\"size\":").map_err(TossError::Io)?;
+                match entry.size {
+                    Some(n) => write!(out, "{n}").map_err(TossError::Io)?,
+                    None => write!(out, "null").map_err(TossError::Io)?,
+                }
+                write!(out, ",\"path\":").map_err(TossError::Io)?;
+                write_json_string(&mut out, &entry.path.to_string_lossy())
+                    .map_err(TossError::Io)?;
+                write!(out, "}}").map_err(TossError::Io)?;
+            }
+            writeln!(out, "]}}").map_err(TossError::Io)?;
+        } else {
+            writeln!(out, "Archive: {path:?}").map_err(TossError::Io)?;
+            for entry in entries.into_iter().filter(matches) {
+                let kind = if entry.is_dir {
+                    "dir"
+                } else if entry.is_file {
+                    "file"
+                } else {
+                    "other"
+                };
+                let size = entry.size.map_or_else(|| "-".to_owned(), |n| n.to_string());
+                writeln!(out, "{kind}\t{size}\t{:?}", entry.path).map_err(TossError::Io)?;
+            }
         }
         out.flush().map_err(TossError::Io)
     }
+}
+
+#[cfg(feature = "archive")]
+fn write_json_string(out: &mut impl std::io::Write, value: &str) -> std::io::Result<()> {
+    out.write_all(b"\"")?;
+    for ch in value.chars() {
+        match ch {
+            '"' => out.write_all(b"\\\"")?,
+            '\\' => out.write_all(b"\\\\")?,
+            '\u{08}' => out.write_all(b"\\b")?,
+            '\u{0C}' => out.write_all(b"\\f")?,
+            '\n' => out.write_all(b"\\n")?,
+            '\r' => out.write_all(b"\\r")?,
+            '\t' => out.write_all(b"\\t")?,
+            c if (c as u32) < 0x20 => write!(out, "\\u{:04x}", c as u32)?,
+            c => {
+                let mut buf = [0_u8; 4];
+                out.write_all(c.encode_utf8(&mut buf).as_bytes())?;
+            }
+        }
+    }
+    out.write_all(b"\"")
 }
 
 /// Report success only after the final member and compression trailer.

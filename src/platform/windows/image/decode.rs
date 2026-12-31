@@ -28,14 +28,39 @@ use windows::Win32::System::Variant::{VT_UI1, VT_UI2, VT_UI4, VT_VECTOR};
 use windows::core::{Error, PCWSTR, w};
 
 use crate::core::error::TossError;
-use crate::platform::raster::{Decoded, corrupt, ico, pixel_buffer, pixel_layout, webp};
+use crate::platform::raster::{
+    Decoded, MAX_TIFF_PAGES, corrupt, ico, pixel_buffer, pixel_layout, webp,
+};
 
 /// Decode `path` into 32-bit PBGRA, or say why it could not be done.
 pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
-    if let Some(image) = webp::decode(path)? {
-        return Ok(image);
+    decode_with_page(path, 0).map(|(image, _)| image)
+}
+
+/// Decode page 0 of `path` and report a page count when it is a multi-page TIFF.
+pub(crate) fn open(path: &Path) -> Result<(Decoded, Option<usize>), TossError> {
+    decode_with_page(path, 0)
+}
+
+/// Decode one 0-based `page` of a multi-page TIFF.
+pub(crate) fn decode_page(path: &Path, page: usize) -> Result<Decoded, TossError> {
+    if page >= MAX_TIFF_PAGES {
+        return Err(TossError::other(format!(
+            "{}: TIFF page {} exceeds the {MAX_TIFF_PAGES}-page limit",
+            path.display(),
+            page + 1
+        )));
     }
-    let icon = ico::largest(path)?;
+    decode_with_page(path, page).map(|(image, _)| image)
+}
+
+fn decode_with_page(path: &Path, page: usize) -> Result<(Decoded, Option<usize>), TossError> {
+    if page == 0
+        && let Some(image) = webp::decode(path)?
+    {
+        return Ok((image, None));
+    }
+    let icon = if page == 0 { ico::largest(path)? } else { None };
     // SAFETY: the reserved pointer is null, and the guard pairs every
     // successful initialization with CoUninitialize on this thread.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
@@ -87,7 +112,19 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
             ),
         }
         .map_err(|err| refused(path, err))?;
-        let frame = decoder.GetFrame(0).map_err(|err| refused(path, err))?;
+        let container_format = decoder.GetContainerFormat().ok();
+        let tiff_pages = if container_format == Some(GUID_ContainerFormatTiff) {
+            decoder
+                .GetFrameCount()
+                .ok()
+                .map(|count| (count as usize).min(MAX_TIFF_PAGES))
+                .filter(|&count| count > 1)
+        } else {
+            None
+        };
+        let frame = decoder
+            .GetFrame(page as u32)
+            .map_err(|err| refused(path, err))?;
 
         // Reject dimensions before initializing pixel conversion or allocating
         // our output. WIC's private decoder allocations are outside this budget.
@@ -99,15 +136,15 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
         // Where each format keeps EXIF tag 274, and what else a TIFF has to say.
         let mut orientation = None;
         let mut extra_channel = false;
-        match decoder.GetContainerFormat() {
-            Ok(format) if format == GUID_ContainerFormatJpeg => {
+        match container_format {
+            Some(format) if format == GUID_ContainerFormatJpeg => {
                 if let StoredUnsigned::Value(value) =
                     stored_unsigned(&frame, w!("/app1/ifd/{ushort=274}"), false)
                 {
                     orientation = Some(value);
                 }
             }
-            Ok(format) if format == GUID_ContainerFormatTiff => {
+            Some(format) if format == GUID_ContainerFormatTiff => {
                 // WIC answers a compression it does not know with black pixels
                 // instead of an error. Only a genuinely absent tag uses the
                 // TIFF default (1: uncompressed).
@@ -186,12 +223,13 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
             }
         }
 
-        Decoded {
+        let decoded = Decoded {
             width,
             height,
             pixels,
         }
-        .oriented(orientation)
+        .oriented(orientation)?;
+        Ok((decoded, tiff_pages))
     }
 }
 
@@ -422,6 +460,11 @@ mod tests {
     #[test]
     fn the_largest_picture_of_an_icon_is_shown() {
         crate::platform::raster::samples::check_icons(decode);
+    }
+
+    #[test]
+    fn multipage_tiff_pages_decode_in_order() {
+        crate::platform::raster::samples::check_multipage_tiff(super::open, super::decode_page);
     }
 
     #[test]

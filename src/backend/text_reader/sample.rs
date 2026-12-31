@@ -19,14 +19,53 @@ const EXTENSIONS: &[&str] = &[
     "hpp", "cs", "java", "kt", "rb", "php", "lua", "diff", "patch",
 ];
 
-pub fn eligible(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    if !EXTENSIONS
+/// Common extensionless text filenames (matched case-insensitively).
+#[rustfmt::skip]
+const EXTENSIONLESS_NAMES: &[&str] = &[
+    "readme", "license", "licence", "notice", "copying", "authors", "contributors",
+    "changelog", "changes", "history", "install", "news", "todo",
+    "makefile", "gnumakefile", "dockerfile", "containerfile", "vagrantfile",
+    "jenkinsfile", "procfile", "justfile", "brewfile", "gemfile", "rakefile",
+    "hosts", "syslog", "messages", "dmesg",
+];
+
+fn has_known_extension(ext: &str) -> bool {
+    EXTENSIONS
         .iter()
         .any(|known| ext.eq_ignore_ascii_case(known))
-    {
+}
+
+fn eligible_name(path: &Path) -> bool {
+    let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+        if has_known_extension(ext) {
+            return true;
+        }
+        // Rotated logs such as `app.log.1`, `app.log.20261231`, `syslog.1`.
+        if !ext.is_empty()
+            && ext.len() <= 16
+            && ext.bytes().all(|b| b.is_ascii_digit())
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            let inner = Path::new(stem);
+            if let Some(inner_ext) = inner.extension().and_then(|s| s.to_str()) {
+                return has_known_extension(inner_ext);
+            }
+            return EXTENSIONLESS_NAMES
+                .iter()
+                .any(|known| stem.eq_ignore_ascii_case(known));
+        }
+        return false;
+    }
+    EXTENSIONLESS_NAMES
+        .iter()
+        .any(|known| file_name.eq_ignore_ascii_case(known))
+}
+
+pub fn eligible(path: &Path) -> bool {
+    if !eligible_name(path) {
         return false;
     }
     // Reject a symlink, directory or FIFO before opening it for the sample.

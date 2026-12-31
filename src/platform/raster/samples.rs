@@ -6,6 +6,8 @@ use super::Decoded;
 use crate::core::error::TossError;
 
 type Decode = fn(&Path) -> Result<Decoded, TossError>;
+type Open = fn(&Path) -> Result<(Decoded, Option<usize>), TossError>;
+type DecodePage = fn(&Path, usize) -> Result<Decoded, TossError>;
 
 const FIRST: [u8; 4] = [10, 60, 200, 255];
 const SECOND: [u8; 4] = [200, 90, 30, 255];
@@ -165,6 +167,67 @@ pub(crate) fn synthetic_grey_tiff(bits: u16, photometric: u16, extra: Option<u16
     out.extend_from_slice(&0_u32.to_le_bytes());
     out.extend_from_slice(&data);
     out
+}
+
+/// Minimal two-page uncompressed 8-bit grayscale TIFF with distinct pixel shades.
+pub(crate) fn synthetic_two_page_tiff(page0_shade: u8, page1_shade: u8) -> Vec<u8> {
+    const IFD_SIZE: u32 = 2 + 9 * 12 + 4;
+    let ifd0_offset = 8_u32;
+    let data0_offset = ifd0_offset + IFD_SIZE;
+    let ifd1_offset = data0_offset + 4;
+    let data1_offset = ifd1_offset + IFD_SIZE;
+
+    let write_ifd = |out: &mut Vec<u8>, data_offset: u32, next_ifd: u32| {
+        let entries = [
+            (256_u16, 3_u16, 1_u32, 2_u32),
+            (257, 3, 1, 2),
+            (258, 3, 1, 8),
+            (259, 3, 1, 1),
+            (262, 3, 1, 1),
+            (273, 4, 1, data_offset),
+            (277, 3, 1, 1),
+            (278, 3, 1, 2),
+            (279, 4, 1, 4),
+        ];
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in entries {
+            out.extend_from_slice(&tag.to_le_bytes());
+            out.extend_from_slice(&kind.to_le_bytes());
+            out.extend_from_slice(&count.to_le_bytes());
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&next_ifd.to_le_bytes());
+    };
+
+    let mut out = Vec::new();
+    out.extend_from_slice(b"II\x2a\x00");
+    out.extend_from_slice(&ifd0_offset.to_le_bytes());
+    write_ifd(&mut out, data0_offset, ifd1_offset);
+    out.extend_from_slice(&[page0_shade; 4]);
+    write_ifd(&mut out, data1_offset, 0);
+    out.extend_from_slice(&[page1_shade; 4]);
+    out
+}
+
+pub(crate) fn check_multipage_tiff(open: Open, decode_page: DecodePage) {
+    let root = tempfile::tempdir().unwrap();
+    let multi = root.path().join("pages.tif");
+    std::fs::write(&multi, synthetic_two_page_tiff(0x40, 0xC0)).unwrap();
+
+    let (page0, pages) = open(&multi).unwrap();
+    assert_eq!(pages, Some(2));
+    assert_eq!((page0.width, page0.height), (2, 2));
+    assert_eq!(pixels(&page0), [[0x40, 0x40, 0x40, 255]; 4]);
+
+    let page1 = decode_page(&multi, 1).unwrap();
+    assert_eq!((page1.width, page1.height), (2, 2));
+    assert_eq!(pixels(&page1), [[0xC0, 0xC0, 0xC0, 255]; 4]);
+
+    // Single-page TIFF reports None so directory sibling browsing stays active.
+    let single = root.path().join("single.tif");
+    std::fs::write(&single, synthetic_grey_tiff(8, 1, None)).unwrap();
+    let (_, single_pages) = open(&single).unwrap();
+    assert_eq!(single_pages, None);
 }
 
 pub(crate) fn check_icons(decode: Decode) {

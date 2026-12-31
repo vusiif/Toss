@@ -7,7 +7,6 @@ use windows::core::Error;
 
 use crate::core::error::TossError;
 use crate::platform::image::ViewRequest;
-#[cfg(feature = "pdf")]
 use crate::platform::raster;
 
 /// Show `request` in a native window.
@@ -25,7 +24,18 @@ pub fn view(request: &ViewRequest) -> Result<(), TossError> {
     // object behind it has already been released — so the renderer consumes a
     // plain buffer and the two halves stay separable: WIC decodes, GDI
     // renders, and neither holds the other's types (IMAGE_VIEWER.md §2).
-    let image = decode::decode(path)?;
+    let (image, tiff_pages) = decode::open(path)?;
+    if let Some(pages) = tiff_pages {
+        return viewer::run_source(
+            raster::Source::Tiff {
+                path: path.to_path_buf(),
+                pages,
+                decode_page: decode::decode_page,
+            },
+            0,
+            image,
+        );
+    }
 
     viewer::run(request, image)
 }

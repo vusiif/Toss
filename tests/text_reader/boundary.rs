@@ -21,7 +21,20 @@ mod tests {
     #[test]
     fn text_needs_both_an_eligible_name_and_a_readable_sample() {
         let root = tempdir().unwrap();
-        for name in ["app.log", "notes.TXT", "a.b.LoG", "data.JSON", "main.ts"] {
+        for name in [
+            "app.log",
+            "app.log.1",
+            "app.log.20261231",
+            "syslog.2",
+            "notes.TXT",
+            "a.b.LoG",
+            "data.JSON",
+            "main.ts",
+            "README",
+            "Makefile",
+            "Dockerfile",
+            "LICENSE",
+        ] {
             let path = root.path().join(name);
             for text in [
                 "simple",
@@ -30,7 +43,7 @@ mod tests {
                 "\x1b[32mOK\x1b[0m\n",
             ] {
                 fs::write(&path, text).unwrap();
-                assert!(candidate(&path));
+                assert!(candidate(&path), "expected {name} to be accepted");
             }
             for bytes in [
                 b"".as_slice(),
@@ -46,14 +59,14 @@ mod tests {
                 b"PK\x03\x04",
             ] {
                 fs::write(&path, bytes).unwrap();
-                assert!(!candidate(&path), "{bytes:?}");
+                assert!(!candidate(&path), "{name} {bytes:?}");
             }
         }
         for name in [
-            "app.log.1",
             "data.tsv",
             "x.csv",
-            "README",
+            "randomfile",
+            "data.bin.1",
             "x.json.bak",
             ".json",
             "file.bin",
@@ -61,7 +74,7 @@ mod tests {
         ] {
             let path = root.path().join(name);
             fs::write(&path, "valid text").unwrap();
-            assert!(!candidate(&path));
+            assert!(!candidate(&path), "expected {name} to be rejected");
         }
         let dir = root.path().join("folder.log");
         fs::create_dir(&dir).unwrap();

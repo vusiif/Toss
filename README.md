@@ -98,6 +98,7 @@ unknown verbs as paths and may automatically extract the following archive.
 ```powershell
 .\toss.exe extract archive.zip
 .\toss.exe list archive.zip
+.\toss.exe list --json --filter report archive.zip
 .\toss.exe test archive.zip
 .\toss.exe pack .\Documents\
 .\toss.exe view report.docx
@@ -109,12 +110,15 @@ unknown verbs as paths and may automatically extract the following archive.
 .\toss.exe info .\package.msi
 .\toss.exe info --verify-signature .\package.msi
 .\toss.exe hash file.iso
+.\toss.exe hash --sha256 --sha1 --crc32 file.iso
 .\toss.exe --help
 ```
 
 Quote paths containing spaces. Use a path such as `.\-report.docx` for a filename
 beginning with a hyphen. In full builds, `hash` reads each regular file in chunks
-and writes one lowercase SHA-256 digest per line, in input order.
+and writes one lowercase SHA-256 digest per line, in input order. Passing any
+explicit algorithm flag (`--sha256`, `--sha1`, `--crc32`) computes the selected
+digests in a single pass and prints labelled `<alg>:<hex>` values per file.
 
 With the `inspect` feature (included in `full`), `toss info` recognises Windows
 PE images by their headers on Windows and Linux. It reports PE32 or PE32+,
@@ -191,7 +195,9 @@ to verify a signature. A successful report can contain a failed check.
 Use `list` to inspect archive headers without creating files. Each archive
 heading is followed by tab-separated rows with a type (`file`, `dir`
 or `other`), declared bytes (`-` when unknown) and a quoted name. Control
-characters are escaped. Listing stops at 100,000 members or 16 MiB of retained
+characters are escaped. Use `--filter <text>` to keep only members whose path
+contains `<text>`, and `--json` to write one JSON object per archive with
+`archive` and `entries` (`type`, `size`, `path`). Listing stops at 100,000 members or 16 MiB of retained
 member names per archive. A successful listing does not certify individual
 files or extraction paths. To open a path literally named `list`, use
 `toss -- list`.
@@ -303,7 +309,9 @@ Run `toss view server.log` or `toss view config.json` with both standard input
 and standard output attached to a terminal. The `text-reader` feature ships in
 `full`. It accepts one regular, non-symlink file with a known text suffix
 (case-insensitive) after the existing format checks leave the type unknown.
-Known suffixes cover logs and plain text, Markdown, JSON, XML, HTML, YAML, TOML,
+Known suffixes cover logs and plain text, rotated logs (such as `.log.1` or
+`.log.20261231`), common extensionless text names (`README`, `LICENSE`,
+`Makefile`, `Dockerfile`, etc.), Markdown, JSON, XML, HTML, YAML, TOML,
 INI and similar configuration files, subtitles, patches, and common script and
 source files. The [full list](src/backend/text_reader/sample.rs) is in the
 source. Files are shown as plain text, without formatting or highlighting.
@@ -421,7 +429,9 @@ WebP uses a bundled decoder on every platform, so Windows needs no WebP
 extension. Lossy, lossless and transparent images are supported. Animated WebP
 shows its first frame. Embedded colour profiles are not applied.
 
-TIFF files show their first page. Windows reads them with its own codec and
+Multi-page TIFF files open in page mode (up to 1,024 pages, turning pages with
+Left / Right or PgUp / PgDn); single-page TIFF files browse neighbouring images
+in the same folder. Windows reads them with its own codec and
 Linux with a bundled one, which does not cover CCITT Group 3 fax compression.
 A TIFF that uses a compression method Toss cannot read ends with exit code 3.
 Icons show their largest picture. A TIFF or ICO file is recognised by its
