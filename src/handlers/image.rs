@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::core::error::TossError;
-use crate::detection::{self, Kind};
+use crate::detection;
 use crate::platform::image::ViewRequest;
 
 /// Open `image`, with its siblings ready for previous and next.
@@ -89,7 +89,7 @@ fn siblings(image: &Path) -> Vec<PathBuf> {
             // Preserve navigation through symlinks to regular files.
             (kind.is_file() || (kind.is_symlink() && path.is_file())).then_some(path)
         })
-        .filter(|path| detection::classify_regular_file(path) == Kind::Image)
+        .filter(|path| detection::is_sibling_image(path))
         .collect();
 
     // Name order rather than directory order: `read_dir` sequences differ

@@ -78,3 +78,57 @@
                  };
                  if let Some(s) = &mut rich_buffer {
                      s.push_str(&value);
+--- calamine-0.40.0/src/xlsx/cells_reader.rs
++++ toss-calamine/src/xlsx/cells_reader.rs
+@@ -168,6 +168,7 @@
+     pos: (u32, u32),
+     value: DataRef<'a>,
+     formula: Option<FormulaMetadata>,
++    style_id: usize,
+ }
+ 
+ /// An xlsx Cell Iterator.
+@@ -501,6 +502,25 @@
+             .map(|array| array.formula.clone())
+     }
+ 
++    /// Return the next cell record, exposing cached/literal value, expanded
++    /// per-cell formula text, and raw cell style index in a single XML pass.
++    pub fn next_cell_with_formula_and_style_id(
++        &mut self,
++    ) -> Result<Option<(XlsxCellFormula<'a>, usize)>, XlsxError> {
++        Ok(self.next_cell_formula_record_impl(true)?.map(|record| {
++            (
++                XlsxCellFormula {
++                    pos: record.pos,
++                    value: record.value,
++                    formula: record
++                        .formula
++                        .and_then(|formula| formula.formula_text().map(str::to_string)),
++                },
++                record.style_id,
++            )
++        }))
++    }
++
+     /// Return the next cell record, exposing cached/literal value plus expanded
+     /// per-cell formula text. Shared-formula metadata is intentionally not
+     /// exposed through this compatibility-oriented one-pass API; use
+@@ -560,6 +580,9 @@
+                     } else {
+                         (self.row_index, self.col_index)
+                     };
++                    let style_id = style_attr
++                        .and_then(|s| atoi_simd::parse::<usize, true, false>(s.as_bytes()).ok())
++                        .unwrap_or(0);
+                     let mut value = DataRef::Empty;
+                     let mut formula = None;
+                     loop {
+@@ -606,6 +629,7 @@
+                         pos,
+                         value,
+                         formula,
++                        style_id,
+                     }));
+                 }
+                 Ok(Event::End(e)) if e.local_name().as_ref() == "sheetData" => {

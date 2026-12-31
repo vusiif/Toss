@@ -31,7 +31,7 @@ use crate::core::error::TossError;
 use crate::core::log;
 
 use super::alsa::{Output, PlaybackDevice};
-use super::decoder::{Chunk, Decoder, FRAME_BYTES, RATE, SECOND};
+use super::decoder::{Decoder, FRAME_BYTES, NextChunk, RATE, SECOND};
 
 /// Pictures kept decoded ahead of the one on screen.
 const VIDEO_TARGET: usize = 3;
@@ -91,6 +91,8 @@ struct State {
     /// nothing per frame.
     spare: Vec<Vec<u8>>,
     audio: VecDeque<Sound>,
+    /// Sound chunk buffers waiting to be reused across decoded audio packets.
+    spare_audio: Vec<Vec<u8>>,
     audio_queued: i64,
 
     generation: u64,
@@ -147,12 +149,20 @@ impl State {
         }
     }
 
+    fn recycle_audio(&mut self, samples: Vec<u8>) {
+        if self.spare_audio.len() < 8 {
+            self.spare_audio.push(samples);
+        }
+    }
+
     /// Empty both queues and start a new generation at `position`.
     fn restart(&mut self, position: i64, sound: bool) {
         while let Some(frame) = self.video.pop_front() {
             self.recycle(frame.pixels);
         }
-        self.audio.clear();
+        while let Some(sound) = self.audio.pop_front() {
+            self.recycle_audio(sound.samples);
+        }
         self.audio_queued = 0;
         self.generation += 1;
         self.skip_until = position;
@@ -275,6 +285,7 @@ impl Engine {
             video: VecDeque::new(),
             spare: Vec::new(),
             audio: VecDeque::new(),
+            spare_audio: Vec::new(),
             audio_queued: 0,
             generation: 0,
             seek: None,
@@ -481,6 +492,7 @@ impl Drop for Engine {
 
 fn decode_loop(shared: &Shared, mut decoder: Decoder) {
     let mut sound_disabled = false;
+    let mut video_slot = Vec::new();
     loop {
         let (generation, seek, size, drop_sound) = {
             let mut state = shared.lock();
@@ -495,6 +507,11 @@ fn decode_loop(shared: &Shared, mut decoder: Decoder) {
                     break;
                 }
                 state = shared.wait(state);
+            }
+            if video_slot.capacity() == 0
+                && let Some(spare) = state.spare.pop()
+            {
+                video_slot = spare;
             }
             (
                 state.generation,
@@ -517,7 +534,7 @@ fn decode_loop(shared: &Shared, mut decoder: Decoder) {
             let _ = decoder.seek(target);
         }
 
-        let chunk = match decoder.next() {
+        let chunk = match decoder.next_into(&mut video_slot) {
             Ok(Some(chunk)) => chunk,
             Ok(None) => {
                 let mut state = shared.lock();
@@ -539,55 +556,56 @@ fn decode_loop(shared: &Shared, mut decoder: Decoder) {
         };
 
         match chunk {
-            Chunk::Video {
+            NextChunk::Video {
                 pts,
                 duration,
                 width,
                 height,
-                pixels,
             } => {
-                let mut buffer = {
-                    let mut state = shared.lock();
-                    if state.generation != generation
-                        || pts.saturating_add(duration) <= state.skip_until
-                    {
-                        continue;
-                    }
-                    state.spare.pop().unwrap_or_default()
-                };
-                buffer.clear();
-                buffer.extend_from_slice(pixels);
                 let mut state = shared.lock();
-                if state.generation != generation {
-                    state.recycle(buffer);
+                if state.generation != generation
+                    || pts.saturating_add(duration) <= state.skip_until
+                {
+                    // Keep `video_slot` in hand for the next frame.
                     continue;
                 }
+                let next_slot = state.spare.pop().unwrap_or_default();
+                let pixels = std::mem::replace(&mut video_slot, next_slot);
                 state.video_end = pts.saturating_add(duration);
                 state.video.push_back(Frame {
                     pts,
                     width,
                     height,
-                    pixels: buffer,
+                    pixels,
                 });
             }
-            Chunk::Audio {
+            NextChunk::Audio {
                 pts,
                 duration,
                 samples,
             } => {
-                let samples = samples.to_vec();
+                let mut buffer = {
+                    let mut state = shared.lock();
+                    if state.generation != generation
+                        || state.audio_dead
+                        || pts.saturating_add(duration) <= state.skip_until
+                    {
+                        continue;
+                    }
+                    state.spare_audio.pop().unwrap_or_default()
+                };
+                buffer.clear();
+                buffer.extend_from_slice(samples);
                 let mut state = shared.lock();
-                if state.generation != generation
-                    || state.audio_dead
-                    || pts.saturating_add(duration) <= state.skip_until
-                {
+                if state.generation != generation || state.audio_dead {
+                    state.recycle_audio(buffer);
                     continue;
                 }
                 state.audio_queued += duration;
                 state.audio.push_back(Sound {
                     pts,
                     duration,
-                    samples,
+                    samples: buffer,
                 });
             }
         }
@@ -640,6 +658,7 @@ fn sound_loop(shared: &Shared, mut output: impl PlaybackDevice) {
                             let skipped = (late.saturating_mul(i64::from(RATE)) / SECOND)
                                 .min((sound.samples.len() / FRAME_BYTES) as i64);
                             if skipped as usize == sound.samples.len() / FRAME_BYTES {
+                                state.recycle_audio(sound.samples);
                                 shared.wake.notify_all();
                                 continue;
                             }
@@ -711,14 +730,20 @@ fn sound_loop(shared: &Shared, mut output: impl PlaybackDevice) {
 
         let end = sound.pts.saturating_add(sound.duration);
         expected_end = Some(end);
+        // Query device delay outside the shared state lock so PipeWire/ALSA
+        // IPC cannot stall the video/control threads.
+        let delay = result
+            .as_ref()
+            .ok()
+            .map(|()| (output.delay_frames() * SECOND / i64::from(RATE)).max(0));
         let mut state = shared.lock();
+        state.recycle_audio(sound.samples);
         match result {
             Ok(()) => {
                 if state.generation == generation {
-                    let delay = output.delay_frames() * SECOND / i64::from(RATE);
                     state.clock = Clock::Sound {
                         written_end: end,
-                        delay: delay.max(0),
+                        delay: delay.unwrap_or(0),
                         stamp: Some(Instant::now()),
                     };
                 }
@@ -728,7 +753,9 @@ fn sound_loop(shared: &Shared, mut output: impl PlaybackDevice) {
                 // against the wall clock from where the sound stopped.
                 let position = state.position();
                 state.audio_dead = true;
-                state.audio.clear();
+                while let Some(queued) = state.audio.pop_front() {
+                    state.recycle_audio(queued.samples);
+                }
                 state.audio_queued = 0;
                 state.frozen = position;
                 state.clock = Clock::Wall {

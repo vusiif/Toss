@@ -42,11 +42,16 @@ pub fn sample(input: impl Read) -> io::Result<Option<&'static Encoding>> {
     let final_block = bytes.len() <= LIMIT;
     bytes.truncate(LIMIT);
     if let Some((encoding, skip)) = Encoding::for_bom(&bytes) {
+        if encoding == UTF_8 {
+            return Ok(utf8_prefix(&bytes[skip..], final_block)
+                .is_some_and(readable)
+                .then_some(UTF_8));
+        }
         let text = decode(encoding, &bytes[skip..], final_block);
         return Ok(text.is_some_and(|text| readable(&text)).then_some(encoding));
     }
-    if let Some(text) = decode(UTF_8, &bytes, final_block) {
-        return Ok(readable(&text).then_some(UTF_8));
+    if let Some(text) = utf8_prefix(&bytes, final_block) {
+        return Ok(readable(text).then_some(UTF_8));
     }
     let text = decode(GB18030, &bytes, final_block);
     let accepted = text.is_some_and(|text| readable(&text) && !has_private_use(&text))
@@ -65,6 +70,19 @@ pub fn sample_sized(input: impl Read, total_bytes: u64) -> io::Result<Option<&'s
         return Ok(None);
     }
     Ok(Some(encoding))
+}
+
+/// Validate UTF-8 without allocating a 192 KiB scratch string. When
+/// `final_block` is false, an incomplete multi-byte sequence cut off at the
+/// 64 KiB boundary is accepted, matching `encoding_rs` streaming behavior.
+fn utf8_prefix(bytes: &[u8], final_block: bool) -> Option<&str> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Some(text),
+        Err(err) if !final_block && err.error_len().is_none() => {
+            std::str::from_utf8(&bytes[..err.valid_up_to()]).ok()
+        }
+        Err(_) => None,
+    }
 }
 
 fn decode(encoding: &'static Encoding, bytes: &[u8], final_block: bool) -> Option<String> {

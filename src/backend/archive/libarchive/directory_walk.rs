@@ -27,17 +27,14 @@ fn visit(
 ) -> Result<(), ArchiveError> {
     let current = source.join(prefix);
     let read = directory
-        .names()
+        .entries()
         .map_err(|err| io_failure(&current, &err))?;
     let mut children = collect_entries(&current, read)?;
-    children.sort_unstable();
+    children.sort_unstable_by(|a, b| a.0.cmp(&b.0));
 
-    for name in children {
+    for (name, metadata) in children {
         let relative = prefix.join(&name);
         let path = source.join(&relative);
-        let metadata = directory
-            .member_metadata(&name)
-            .map_err(|err| io_failure(&path, &err))?;
         match metadata.kind {
             MemberKind::Directory => {
                 if depth == MAX_DEPTH {

@@ -36,7 +36,9 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/avutil.h>
+#include <libavutil/buffer.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/cpu.h>
 #include <libavutil/error.h>
 #include <libavutil/log.h>
 #include <libavutil/mathematics.h>
@@ -61,6 +63,7 @@
  * can otherwise ask for gigabytes of reference frames. */
 #define TOSS_MEDIA_MAX_SIDE 16384
 #define TOSS_MEDIA_MAX_PIXELS (36 * 1024 * 1024)
+#define TOSS_UHD_BGRA_BYTES (3840u * 2160u * 4u)
 
 #define TOSS_MEDIA_RATE 48000
 #define TOSS_MEDIA_CHANNELS 2
@@ -116,6 +119,7 @@ typedef struct TossMedia {
     int skipped_audio;
 
     struct SwsContext *sws;
+    AVFrame *dst_frame;
     unsigned char *picture;
     size_t picture_capacity;
     int src_w, src_h, src_fmt; /* what `sws` was built for */
@@ -329,7 +333,8 @@ TossMedia *toss_media_open(const char *utf8_path, int *err_out)
 
     h->pkt = av_packet_alloc();
     h->frame = av_frame_alloc();
-    if (!h->pkt || !h->frame) {
+    h->dst_frame = av_frame_alloc();
+    if (!h->pkt || !h->frame || !h->dst_frame) {
         *err_out = TOSS_MEDIA_E_INTERNAL;
         goto fail;
     }
@@ -435,8 +440,17 @@ static long long video_duration(TossMedia *h)
     return h->video.last_dur > 0 ? h->video.last_dur : 400000; /* 25 fps */
 }
 
-/* Convert the picture in h->frame to BGRA at the wanted size. */
-static int publish_video(TossMedia *h, TossMediaChunk *out)
+static void borrow_noop(void *opaque, uint8_t *data)
+{
+    (void)opaque;
+    (void)data;
+}
+
+/* Convert the picture in h->frame to BGRA at the wanted size. When the caller
+ * supplied a writable buffer large enough (`video_dst`, `video_dst_cap`), write
+ * straight into it so the decode thread avoids a full-frame memcpy. */
+static int publish_video(TossMedia *h, TossMediaChunk *out, unsigned char *video_dst,
+                         size_t video_dst_cap)
 {
     int dst_w = h->want_w;
     int dst_h = h->want_h;
@@ -452,12 +466,15 @@ static int publish_video(TossMedia *h, TossMediaChunk *out)
         return TOSS_MEDIA_E_LIMIT;
     }
 
-    if (!h->sws || h->src_w != h->frame->width || h->src_h != h->frame->height ||
-        h->src_fmt != h->frame->format || h->dst_w != dst_w || h->dst_h != dst_h) {
-        size_t bytes = (size_t)dst_w * 4u * (size_t)dst_h;
-        if (bytes > (size_t)INT_MAX) {
-            return TOSS_MEDIA_E_INTERNAL;
-        }
+    size_t bytes = (size_t)dst_w * 4u * (size_t)dst_h;
+    if (bytes > (size_t)INT_MAX) {
+        return TOSS_MEDIA_E_INTERNAL;
+    }
+
+    unsigned char *target = NULL;
+    if (video_dst && video_dst_cap >= bytes) {
+        target = video_dst;
+    } else {
         if (bytes > h->picture_capacity) {
             unsigned char *fresh = (unsigned char *)realloc(h->picture, bytes);
             if (!fresh) {
@@ -466,13 +483,32 @@ static int publish_video(TossMedia *h, TossMediaChunk *out)
             h->picture = fresh;
             h->picture_capacity = bytes;
         }
+        target = h->picture;
+    }
+
+    if (!h->sws || h->src_w != h->frame->width || h->src_h != h->frame->height ||
+        h->src_fmt != h->frame->format || h->dst_w != dst_w || h->dst_h != dst_h) {
         sws_freeContext(h->sws);
-        h->sws = sws_getContext(h->frame->width, h->frame->height,
-                                (enum AVPixelFormat)h->frame->format, dst_w, dst_h,
-                                AV_PIX_FMT_BGRA, SWS_BILINEAR, NULL, NULL, NULL);
-        if (!h->sws) {
+        h->sws = NULL;
+        SwsContext *sws = sws_alloc_context();
+        if (!sws) {
             return TOSS_MEDIA_E_INTERNAL;
         }
+        sws->flags = SWS_BILINEAR;
+        sws->src_w = h->frame->width;
+        sws->src_h = h->frame->height;
+        sws->src_format = (enum AVPixelFormat)h->frame->format;
+        sws->dst_w = dst_w;
+        sws->dst_h = dst_h;
+        sws->dst_format = AV_PIX_FMT_BGRA;
+        /* UHD colour conversion is large enough to amortize slice dispatch.
+         * Cap the workers so they share the CPU with the decoder. */
+        sws->threads = bytes >= TOSS_UHD_BGRA_BYTES ? av_clip(av_cpu_count() / 2, 1, 4) : 1;
+        if (sws_init_context(sws, NULL, NULL) < 0) {
+            sws_freeContext(sws);
+            return TOSS_MEDIA_E_INTERNAL;
+        }
+        h->sws = sws;
         h->src_w = h->frame->width;
         h->src_h = h->frame->height;
         h->src_fmt = h->frame->format;
@@ -480,22 +516,41 @@ static int publish_video(TossMedia *h, TossMediaChunk *out)
         h->dst_h = dst_h;
     }
 
-    unsigned char *dst_data[4] = { h->picture, NULL, NULL, NULL };
-    int dst_linesize[4] = { dst_w * 4, 0, 0, 0 };
-    if (sws_scale(h->sws, (const uint8_t *const *)h->frame->data, h->frame->linesize, 0,
-                  h->frame->height, dst_data, dst_linesize) != dst_h) {
-        return TOSS_MEDIA_E_INTERNAL;
+    if (h->sws->threads > 1) {
+        av_frame_unref(h->dst_frame);
+        h->dst_frame->width = dst_w;
+        h->dst_frame->height = dst_h;
+        h->dst_frame->format = AV_PIX_FMT_BGRA;
+        h->dst_frame->data[0] = target;
+        h->dst_frame->linesize[0] = dst_w * 4;
+        h->dst_frame->buf[0] = av_buffer_create(target, bytes, borrow_noop, NULL, 0);
+        if (!h->dst_frame->buf[0]) {
+            av_frame_unref(h->dst_frame);
+            return TOSS_MEDIA_E_INTERNAL;
+        }
+        int ret = sws_scale_frame(h->sws, h->dst_frame, h->frame);
+        av_frame_unref(h->dst_frame);
+        if (ret < 0) {
+            return TOSS_MEDIA_E_INTERNAL;
+        }
+    } else {
+        unsigned char *dst_data[4] = { target, NULL, NULL, NULL };
+        int dst_linesize[4] = { dst_w * 4, 0, 0, 0 };
+        if (sws_scale(h->sws, (const uint8_t *const *)h->frame->data, h->frame->linesize, 0,
+                      h->frame->height, dst_data, dst_linesize) != dst_h) {
+            return TOSS_MEDIA_E_INTERNAL;
+        }
     }
 
     out->kind = TOSS_MEDIA_VIDEO;
     out->width = dst_w;
     out->height = dst_h;
     out->stride = dst_w * 4;
-    out->bytes = dst_w * 4 * dst_h;
+    out->bytes = (int)bytes;
     out->frames = 0;
     out->pts_100ns = stream_pts(h, &h->video);
     out->duration_100ns = video_duration(h);
-    out->data = h->picture;
+    out->data = target;
     h->video.last_pts = out->pts_100ns;
     h->video.last_dur = out->duration_100ns;
     return 1;
@@ -653,7 +708,8 @@ static TossStream *next_to_flush(TossMedia *h)
 
 /* 1 = a chunk was produced, 0 = the presentation is over, <0 = an error
  * class from the table at the top of this file. */
-int toss_media_next(TossMedia *h, TossMediaChunk *out)
+int toss_media_next_into(TossMedia *h, TossMediaChunk *out, unsigned char *video_dst,
+                         size_t video_dst_cap)
 {
     if (h->finished) {
         return 0;
@@ -682,8 +738,11 @@ int toss_media_next(TossMedia *h, TossMediaChunk *out)
                 h->draining = NULL;
                 continue;
             }
-            int code = !h->frame->data[0] ? TOSS_MEDIA_E_DATA :
-                       stream == &h->video ? publish_video(h, out) : publish_audio(h, out);
+            int code = !h->frame->data[0]
+                           ? TOSS_MEDIA_E_DATA
+                           : stream == &h->video
+                                 ? publish_video(h, out, video_dst, video_dst_cap)
+                                 : publish_audio(h, out);
             av_frame_unref(h->frame);
             if (code == TOSS_MEDIA_E_DATA) {
                 int verdict = bad_data(h);
@@ -771,6 +830,11 @@ int toss_media_next(TossMedia *h, TossMediaChunk *out)
     }
 }
 
+int toss_media_next(TossMedia *h, TossMediaChunk *out)
+{
+    return toss_media_next_into(h, out, NULL, 0);
+}
+
 /* Move to `pos_100ns` from the start of the presentation, landing on the
  * key frame at or before it. Decoders and the resampler forget what they
  * held, so nothing from before the jump is ever handed out after it; the
@@ -818,6 +882,7 @@ void toss_media_close(TossMedia *h)
     swr_free(&h->swr);
     free(h->picture);
     free(h->sound);
+    av_frame_free(&h->dst_frame);
     av_frame_free(&h->frame);
     av_packet_free(&h->pkt);
     avcodec_free_context(&h->video.ctx);

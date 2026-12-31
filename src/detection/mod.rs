@@ -99,6 +99,106 @@ fn classify_file(path: &Path) -> Kind {
     classify_regular_file(path)
 }
 
+/// Fast sibling filter for image directory browsing.
+///
+/// Known image suffixes match without opening the file; known non-image
+/// suffixes (archives, media, documents, spreadsheets, common text/binary
+/// files) are skipped without touching the disk; only extensionless or
+/// unrecognised suffixes fall back to a bounded 16-byte header sniff.
+pub(crate) fn is_sibling_image(path: &Path) -> bool {
+    if let Some(kind) = kind_from_extension(path) {
+        return kind == Kind::Image;
+    }
+    if let Some(ext) = path.extension().and_then(|s| s.to_str())
+        && is_known_non_image_extension(ext)
+    {
+        return false;
+    }
+    File::open(path)
+        .and_then(|mut file| sniff(path, &mut file))
+        .is_ok_and(|kind| kind == Kind::Image)
+}
+
+fn is_known_non_image_extension(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "txt"
+            | "text"
+            | "log"
+            | "md"
+            | "markdown"
+            | "rst"
+            | "tex"
+            | "srt"
+            | "vtt"
+            | "json"
+            | "jsonl"
+            | "ndjson"
+            | "json5"
+            | "jsonc"
+            | "xml"
+            | "html"
+            | "htm"
+            | "css"
+            | "svg"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "ini"
+            | "inf"
+            | "cfg"
+            | "conf"
+            | "config"
+            | "properties"
+            | "reg"
+            | "sh"
+            | "bash"
+            | "ps1"
+            | "psm1"
+            | "bat"
+            | "cmd"
+            | "sql"
+            | "py"
+            | "js"
+            | "ts"
+            | "rs"
+            | "go"
+            | "c"
+            | "h"
+            | "cpp"
+            | "hpp"
+            | "cs"
+            | "java"
+            | "kt"
+            | "rb"
+            | "php"
+            | "lua"
+            | "diff"
+            | "patch"
+            | "lock"
+            | "exe"
+            | "dll"
+            | "msi"
+            | "iso"
+            | "bin"
+            | "o"
+            | "a"
+            | "so"
+            | "lib"
+            | "obj"
+            | "pdb"
+            | "d"
+            | "rlib"
+            | "rmeta"
+            | "db"
+            | "sqlite"
+            | "nef"
+            | "cr2"
+            | "arw"
+            | "dng"
+    )
+}
+
 /// The caller has already checked the file type, including during directory scans.
 pub(crate) fn classify_regular_file(path: &Path) -> Kind {
     #[cfg(not(feature = "content-detection"))]

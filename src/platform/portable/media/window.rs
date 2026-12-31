@@ -68,6 +68,7 @@ pub(super) fn run(engine: Engine, title: String, picture: (u32, u32)) -> Result<
 struct Shown {
     window: Rc<Window>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    surface_size: Option<(NonZeroU32, NonZeroU32)>,
 }
 
 struct App {
@@ -122,7 +123,10 @@ impl App {
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return Ok(());
         };
-        shown.surface.resize(w, h).map_err(|err| err.to_string())?;
+        if shown.surface_size != Some((w, h)) {
+            shown.surface.resize(w, h).map_err(|err| err.to_string())?;
+            shown.surface_size = Some((w, h));
+        }
         let mut buffer = shown.surface.buffer_mut().map_err(|err| err.to_string())?;
         paint(
             &mut buffer,
@@ -158,7 +162,11 @@ impl ApplicationHandler for App {
         self.resized((size.width, size.height));
         window.focus_window();
         window.request_redraw();
-        self.shown = Some(Shown { window, surface });
+        self.shown = Some(Shown {
+            window,
+            surface,
+            surface_size: None,
+        });
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

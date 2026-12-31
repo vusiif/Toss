@@ -29,7 +29,7 @@ pub struct Reader {
     size: (u16, u16),
     find: Option<Find>,
     prompt: Option<(char, String)>,
-    pending: Option<u64>,
+    pending: Option<(u64, usize)>,
     paused: bool,
     stale: bool,
     message: String,
@@ -110,10 +110,10 @@ impl Reader {
                 self.hit(false);
             }
         }
-        if let Some(line) = self.pending
+        if let Some((line, left)) = self.pending
             && (self.index.done() || line <= self.index.lines)
         {
-            self.go(line);
+            self.go_at(line, left);
         }
         Ok(())
     }
@@ -123,11 +123,17 @@ impl Reader {
         self.reposition(self.window.top, self.window.left);
     }
     fn reposition(&mut self, top: u64, left: usize) {
-        self.window = Window::new(&self.log, &self.index, top, left, self.size);
+        if !self.window.try_scroll_to(top, left, self.size) {
+            self.window = Window::new(&self.log, &self.index, top, left, self.size);
+        }
     }
     fn go(&mut self, line: u64) {
+        self.go_at(line, self.window.left);
+    }
+
+    fn go_at(&mut self, line: u64, left: usize) {
         if line > self.index.lines && !self.index.done() {
-            self.pending = Some(line);
+            self.pending = Some((line, left));
             return;
         }
         self.pending = None;
@@ -138,7 +144,7 @@ impl Reader {
         } else {
             line.min(self.index.lines)
         };
-        self.reposition(line.max(1), self.window.left);
+        self.reposition(line.max(1), left);
     }
 
     fn hit(&mut self, reverse: bool) {
@@ -154,8 +160,8 @@ impl Reader {
         };
         f.selected = Some(i);
         let line = f.hits.results[i];
-        self.window.left = f.hits.columns[i].saturating_sub(self.window.width / 3);
-        self.go(line);
+        let left = f.hits.columns[i].saturating_sub(self.window.width / 3);
+        self.go_at(line, left);
     }
 
     fn submit(&mut self, mode: char, text: String) {

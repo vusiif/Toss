@@ -250,18 +250,27 @@ fn run_event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     app: &mut TuiState,
 ) -> Result<()> {
+    let mut dirty = true;
     loop {
-        // Draw needs mutable access to app for scroll updates
-        terminal.draw(|f| {
-            app.render(f);
-        })?;
+        if dirty {
+            // Draw needs mutable access to app for scroll updates
+            terminal.draw(|f| {
+                app.render(f);
+            })?;
+            dirty = false;
+        }
 
+        let was_searching = app.search_task.is_some();
         app.tick_search();
+        if was_searching {
+            dirty = true;
+        }
         if event::poll(std::time::Duration::from_millis(
             if app.search_task.is_some() { 8 } else { 100 },
         ))? {
             let event = event::read()?;
             app.handle_event(event);
+            dirty = true;
         }
 
         if let Some(error) = app.restore_error.take() {

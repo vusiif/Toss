@@ -232,3 +232,61 @@ fn delayed_invalid_encoding_is_reported_when_search_reaches_it() {
     app.step().unwrap();
     assert_eq!(app.step().unwrap_err().kind(), io::ErrorKind::InvalidData);
 }
+
+#[test]
+fn incremental_vertical_scrolling_preserves_order_and_line_contents() {
+    let mut text = String::new();
+    for line in 1..=200 {
+        text.push_str(&format!("line-{line:04}-payload\n"));
+    }
+    // Leave a trailing line without a newline.
+    text.push_str("line-0201-eof");
+    let (_file, mut app) = open(text.as_bytes());
+    finish(&mut app);
+    let height = app.window.height;
+    assert_eq!(app.window.top, 1);
+    assert_eq!(app.window.rows[0], "line-0001-payload");
+
+    // Step down 25 lines, up 10, down 12, then page down and up across cached bounds.
+    for _ in 0..25 {
+        press(&mut app, Down);
+        finish(&mut app);
+    }
+    assert_eq!(app.window.top, 26);
+    assert_eq!(app.window.rows[0], "line-0026-payload");
+    assert_eq!(
+        app.window.rows[height - 1],
+        format!("line-{:04}-payload", 25 + height)
+    );
+
+    for _ in 0..10 {
+        press(&mut app, Up);
+        finish(&mut app);
+    }
+    assert_eq!(app.window.top, 16);
+    assert_eq!(app.window.rows[0], "line-0016-payload");
+
+    press(&mut app, PageDown);
+    finish(&mut app);
+    assert_eq!(app.window.top, 16 + height as u64);
+    assert_eq!(
+        app.window.rows[0],
+        format!("line-{:04}-payload", 16 + height)
+    );
+
+    press(&mut app, PageUp);
+    finish(&mut app);
+    assert_eq!(app.window.top, 16);
+    assert_eq!(app.window.rows[0], "line-0016-payload");
+
+    // Jump to end and step back up.
+    press(&mut app, End);
+    finish(&mut app);
+    assert_eq!(app.window.rows.last().unwrap(), "line-0201-eof");
+    press(&mut app, Up);
+    finish(&mut app);
+    assert_eq!(
+        app.window.rows[0],
+        format!("line-{:04}-payload", app.window.top)
+    );
+}

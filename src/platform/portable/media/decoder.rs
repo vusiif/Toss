@@ -73,7 +73,14 @@ unsafe extern "C" {
     fn toss_media_info(session: *const Session, out: *mut RawInfo);
     fn toss_media_disable(session: *mut Session, kind: c_int);
     fn toss_media_set_size(session: *mut Session, width: c_int, height: c_int);
+    #[cfg(test)]
     fn toss_media_next(session: *mut Session, out: *mut RawChunk) -> c_int;
+    fn toss_media_next_into(
+        session: *mut Session,
+        out: *mut RawChunk,
+        video_dst: *mut c_uchar,
+        video_dst_cap: usize,
+    ) -> c_int;
     fn toss_media_seek(session: *mut Session, pos_100ns: c_longlong) -> c_int;
     fn toss_media_close(session: *mut Session);
 }
@@ -93,8 +100,26 @@ pub(super) struct Info {
     pub(super) duration: Option<i64>,
 }
 
+/// One decoded piece of the presentation produced by [`Decoder::next_into`]:
+/// video pixels have already been placed in the caller's `Vec<u8>`.
+pub(super) enum NextChunk<'a> {
+    Video {
+        pts: i64,
+        duration: i64,
+        width: u32,
+        height: u32,
+    },
+    Audio {
+        pts: i64,
+        duration: i64,
+        samples: &'a [u8],
+    },
+}
+
 /// One decoded piece of the presentation, borrowed from the session until
 /// the next call into it.
+#[cfg(test)]
+#[allow(dead_code)]
 pub(super) enum Chunk<'a> {
     Video {
         pts: i64,
@@ -187,6 +212,7 @@ impl Decoder {
     }
 
     /// The next chunk, `None` at the end of the presentation.
+    #[cfg(test)]
     pub(super) fn next(&mut self) -> Result<Option<Chunk<'_>>, TossError> {
         let mut raw = RawChunk {
             kind: 0,
@@ -238,6 +264,89 @@ impl Decoder {
                     return Err(TossError::other("media decoder returned malformed sound"));
                 }
                 Ok(Some(Chunk::Audio {
+                    pts: raw.pts_100ns,
+                    duration: raw.duration_100ns.max(1),
+                    samples: data,
+                }))
+            }
+            _ => Err(TossError::other("media decoder returned an unknown chunk")),
+        }
+    }
+
+    /// Decode the next chunk, writing BGRA video straight into `video_dst`
+    /// whenever its existing capacity is large enough (zero extra memcpy).
+    pub(super) fn next_into(
+        &mut self,
+        video_dst: &mut Vec<u8>,
+    ) -> Result<Option<NextChunk<'_>>, TossError> {
+        let mut raw = RawChunk {
+            kind: 0,
+            bytes: 0,
+            width: 0,
+            height: 0,
+            stride: 0,
+            frames: 0,
+            pts_100ns: 0,
+            duration_100ns: 0,
+            data: std::ptr::null(),
+        };
+        let dst_cap = video_dst.capacity();
+        let dst_ptr = if dst_cap > 0 {
+            video_dst.as_mut_ptr()
+        } else {
+            std::ptr::null_mut()
+        };
+        // SAFETY: the session is open, `raw` is a valid out-parameter, and
+        // `dst_ptr` is writable for `dst_cap` bytes (or null when `dst_cap == 0`).
+        let code =
+            unsafe { toss_media_next_into(self.session.as_ptr(), &mut raw, dst_ptr, dst_cap) };
+        match code {
+            0 => return Ok(None),
+            1 => {}
+            code => return Err(from_shim(&self.path, "decode", code)),
+        }
+        if raw.data.is_null() || raw.bytes <= 0 {
+            return Err(TossError::other("media decoder returned an empty chunk"));
+        }
+        let bytes = raw.bytes as usize;
+        match raw.kind {
+            KIND_VIDEO => {
+                let (width, height) = (raw.width.max(0) as u32, raw.height.max(0) as u32);
+                let expected = (width as usize)
+                    .checked_mul(height as usize)
+                    .and_then(|pixels| pixels.checked_mul(4));
+                if raw.stride != raw.width * 4 || expected != Some(bytes) || bytes == 0 {
+                    return Err(TossError::other(
+                        "media decoder returned a malformed picture",
+                    ));
+                }
+                if !dst_ptr.is_null() && std::ptr::eq(raw.data, dst_ptr) && bytes <= dst_cap {
+                    // SAFETY: `toss_media_next_into` wrote `bytes` initialized
+                    // bytes directly into `video_dst`'s allocation.
+                    unsafe { video_dst.set_len(bytes) };
+                } else {
+                    // SAFETY: the shim fell back to its internal buffer, valid
+                    // for `bytes` bytes until the next call into `self`.
+                    let data = unsafe { std::slice::from_raw_parts(raw.data, bytes) };
+                    video_dst.clear();
+                    video_dst.extend_from_slice(data);
+                }
+                Ok(Some(NextChunk::Video {
+                    pts: raw.pts_100ns,
+                    duration: raw.duration_100ns.max(1),
+                    width,
+                    height,
+                }))
+            }
+            KIND_AUDIO => {
+                // SAFETY: `raw.data` points at `bytes` readable bytes owned by
+                // the session until the next call into `self`.
+                let data = unsafe { std::slice::from_raw_parts(raw.data, bytes) };
+                if data.len() % FRAME_BYTES != 0 || data.len() != raw.frames as usize * FRAME_BYTES
+                {
+                    return Err(TossError::other("media decoder returned malformed sound"));
+                }
+                Ok(Some(NextChunk::Audio {
                     pts: raw.pts_100ns,
                     duration: raw.duration_100ns.max(1),
                     samples: data,

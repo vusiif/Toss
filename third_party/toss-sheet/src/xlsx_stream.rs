@@ -105,6 +105,7 @@ pub(crate) fn load_formatted<R: Read + Seek>(
     let mut colors = Builder::new();
     let mut span = Span::default();
     let mut values = Builder::new();
+    let mut formulas = Builder::new();
     {
         let mut reader = book
             .worksheet_cells_reader(name)
@@ -114,23 +115,24 @@ pub(crate) fn load_formatted<R: Read + Seek>(
         // constant time. Only owned data survives the reader.
         let mut shared = HashMap::<*const str, Arc<Data>>::new();
         let mut visited = 0;
-        while let Some((cell, style_index)) = reader
-            .next_cell_with_style_id()
+        while let Some((record, style_index)) = reader
+            .next_cell_with_formula_and_style_id()
             .context("cannot read worksheet cell")?
         {
             visited += 1;
             if visited > MAX_CELLS {
                 bail!("worksheet cell count budget exceeded");
             }
+            let pos = record.pos;
             if let Some(catalog) = catalog {
-                record_color(&mut colors, catalog, cell.get_position(), style_index);
+                record_color(&mut colors, catalog, pos, style_index);
             }
-            let value = cell.get_value();
+            let value = &record.value;
             if let Some((formats, indices)) = numeric.as_mut()
                 && matches!(value, DataRef::Int(_) | DataRef::Float(_))
             {
                 indices.insert(
-                    cell.get_position(),
+                    pos,
                     if formats.needs_index(style_index) {
                         style_index
                     } else {
@@ -141,10 +143,18 @@ pub(crate) fn load_formatted<R: Read + Seek>(
             if text_len(value) > MAX_TEXT {
                 bail!("worksheet cell text exceeds 1 MiB budget");
             }
+            if let Some(formula) = record.formula {
+                if formula.len() > MAX_TEXT {
+                    bail!("worksheet formula exceeds 1 MiB budget");
+                }
+                if !formula.is_empty() {
+                    span.add(pos)?;
+                    formulas.push(pos, Box::<str>::from(formula.as_str()));
+                }
+            }
             if matches!(value, DataRef::Empty) {
                 continue;
             }
-            let pos = cell.get_position();
             span.add(pos)?;
             let value = match value {
                 DataRef::SharedString(text) => {
@@ -164,37 +174,10 @@ pub(crate) fn load_formatted<R: Read + Seek>(
             values.push(pos, value);
         }
     }
-    let values = values.finish();
-    let mut formulas = Builder::new();
-    {
-        let mut reader = book
-            .worksheet_cells_reader(name)
-            .with_context(|| format!("cannot read worksheet formulas {name}"))?;
-        let mut visited = 0;
-        while let Some(cell) = reader
-            .next_formula()
-            .context("cannot read worksheet formula")?
-        {
-            visited += 1;
-            if visited > MAX_CELLS {
-                bail!("worksheet formula cell count budget exceeded");
-            }
-            let value = cell.get_value();
-            if value.len() > MAX_TEXT {
-                bail!("worksheet formula exceeds 1 MiB budget");
-            }
-            if value.is_empty() {
-                continue;
-            }
-            let pos = cell.get_position();
-            span.add(pos)?;
-            formulas.push(pos, Box::<str>::from(value.as_str()));
-        }
-    }
     Ok((
         XlsxSheet {
             bounds: span.start.map(|low| (low, span.end)),
-            values,
+            values: values.finish(),
             formulas: formulas.finish(),
         },
         ColorIndex(colors.finish()),

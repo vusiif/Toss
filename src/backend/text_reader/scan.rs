@@ -91,11 +91,7 @@ impl<R: Read + Seek> Log<R> {
                 }
             }
         } else {
-            for (i, &byte) in bytes.iter().enumerate() {
-                if byte == b'\n' {
-                    newline(i + 1);
-                }
-            }
+            scan_lf_bytes(bytes, newline);
         }
         index.offset += bytes.len() as u64;
         Ok(())
@@ -260,8 +256,19 @@ impl Search {
     }
 
     pub fn feed(&mut self, text: &str) {
+        if self.pending.is_empty() {
+            self.scan_slice(text);
+            self.keep_tail(text);
+            return;
+        }
         self.pending.push_str(text);
-        for part in self.pending.split_inclusive('\n') {
+        let combined = std::mem::take(&mut self.pending);
+        self.scan_slice(&combined);
+        self.keep_tail(&combined);
+    }
+
+    fn scan_slice(&mut self, text: &str) {
+        for part in text.split_inclusive('\n') {
             if !self.matched
                 && let Some(pos) = part.find(&self.query)
             {
@@ -278,8 +285,11 @@ impl Search {
                 self.matched = false;
             }
         }
+    }
+
+    fn keep_tail(&mut self, text: &str) {
         // Retain at most one partial match on the unfinished line.
-        let suffix = self.pending.rsplit('\n').next().unwrap();
+        let suffix = text.rsplit('\n').next().unwrap();
         let keep = if self.matched {
             0
         } else {
@@ -289,7 +299,36 @@ impl Search {
         if !self.matched {
             self.column = display_end(&suffix[..suffix.len() - keep], self.column);
         }
-        self.pending.drain(..self.pending.len() - keep);
+        self.pending.clear();
+        if keep > 0 {
+            self.pending.push_str(&suffix[suffix.len() - keep..]);
+        }
+    }
+}
+
+/// SWAR 8-byte newline scanner: skips non-LF words in one check per 8 bytes
+/// without adding a crate dependency or unsafe code.
+fn scan_lf_bytes(bytes: &[u8], mut on_lf_end: impl FnMut(usize)) {
+    const LF_MASK: u64 = 0x0A0A_0A0A_0A0A_0A0A;
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for (chunk_idx, chunk) in chunks.iter().enumerate() {
+        let word = u64::from_le_bytes(*chunk) ^ LF_MASK;
+        let mut hits = word.wrapping_sub(LO) & !word & HI;
+        let base = chunk_idx * 8;
+        while hits != 0 {
+            let lane = (hits.trailing_zeros() / 8) as usize;
+            on_lf_end(base + lane + 1);
+            hits &= hits - 1;
+        }
+    }
+    let tail_base = chunks.len() * 8;
+    for (i, &byte) in remainder.iter().enumerate() {
+        if byte == b'\n' {
+            on_lf_end(tail_base + i + 1);
+        }
     }
 }
 

@@ -39,6 +39,17 @@ impl ArchiveDir {
         }))
     }
 
+    pub fn entries(
+        &self,
+    ) -> io::Result<impl Iterator<Item = io::Result<(OsString, MemberMetadata)>> + '_> {
+        let names = self.names()?;
+        Ok(names.map(|item| {
+            let name = item?;
+            let metadata = self.member_metadata(&name)?;
+            Ok((name, metadata))
+        }))
+    }
+
     pub fn child(&self, name: &OsStr, create: bool) -> io::Result<Self> {
         validate_name(name)?;
         let at = || openat(&*self.0, name, DIRECTORY, Mode::empty());

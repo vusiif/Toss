@@ -11,7 +11,9 @@ index capture and empty-cache handling use the upstream implementation.
 
 The patch also keeps decoded CR and LF characters at the edges of shared
 and inline strings, including individual rich text runs. Without
-`xml:space="preserve"`, the reader still trims spaces and tabs. `Cargo.toml`
+`xml:space="preserve"`, the reader still trims spaces and tabs. `XlsxCellReader`
+also exposes `next_cell_with_formula_and_style_id` so `toss-sheet` collects
+values, styles and formulas in a single XML pass. `Cargo.toml`
 also narrows `zip` from `deflate` to `deflate-flate2-zlib-rs` to avoid pulling
 in `zopfli` / `bumpalo` while keeping the same `zlib-rs` Deflate backend. On upgrades,
 run the spreadsheet CLI regression with the Toss-generated fixture

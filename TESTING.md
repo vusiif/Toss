@@ -1,5 +1,18 @@
 # Toss 验收记录
 
+## 2026-12-31 第二批首屏与热路径性能优化
+
+基于 `c889a477`，完成 2026-12-30 审查第二批中的 6 项性能优化（`third_party/rwml` 公式/排版 hints 大裁剪暂留独立专题），未新增依赖，未发版。
+
+- **图片浏览与便携绘制**（[detection/mod.rs](src/detection/mod.rs)、[handlers/image.rs](src/handlers/image.rs)、[paint.rs](src/platform/portable/image/paint.rs)、[image/window.rs](src/platform/portable/image/window.rs)、[media/window.rs](src/platform/portable/media/window.rs)）：`siblings` 改为 `detection::is_sibling_image`，已知图片/非图片后缀零磁盘 I/O，仅无后缀或未知后缀做 16 字节头探测；便携图片绘制改为仅填充图像外四条边距并复用 `columns` 缓冲；图片与媒体窗口均缓存 `surface_size`，尺寸未变时不重复调用 `surface.resize()`。
+- **文本阅读器**（[sample.rs](src/backend/text_reader/sample.rs)、[scan.rs](src/backend/text_reader/scan.rs)、[window.rs](src/backend/text_reader/window.rs)、[model.rs](src/backend/text_reader/model.rs)、[tests.rs](src/backend/text_reader/tests.rs)）：UTF-8 采样改为零分配 `std::str::from_utf8` 前缀校验（省去 192 KiB 临时分配）；换行索引采用 8 字节 SWAR 扫描；`Search::feed` 在 `pending` 为空时直接切片扫描；`Window` 增加未消费块续解与 64 行上下邻接缓存，支持垂直增量滚动，并修复 `hit()` 跳转对 `window.left`/`pending` 的状态耦合，新增多步上下滚回归测试。
+- **电子表格流式读取与 TUI**（[cells_reader.rs](third_party/calamine/src/xlsx/cells_reader.rs)、[toss.patch](third_party/calamine/toss.patch)、[xlsx_stream.rs](third_party/toss-sheet/src/xlsx_stream.rs)、[tui.rs](third_party/toss-sheet/src/tui.rs)）：在 `calamine::XlsxCellReader` 暴露 `next_cell_with_formula_and_style_id`，`toss-sheet` 的 `load_formatted` 合并为单遍 XML 流式读取值/样式/公式（省去第二遍 ZIP 解压与 XML 解析）；TUI 事件循环引入 `dirty` 标志，空闲时不重复重绘。
+- **Linux 便携媒体播放**（[media_shim.c](src/platform/portable/media/media_shim.c)、[decoder.rs](src/platform/portable/media/decoder.rs)、[engine.rs](src/platform/portable/media/engine.rs)）：`publish_video` 接入 UHD 多线程 `sws_scale_frame`（`av_buffer_create` 零拷贝包装外部目标缓冲），新增 `toss_media_next_into` 与 `Decoder::next_into` 直接写入调用方复用 `Vec<u8>` 消除每帧 `memcpy`；`engine.rs` 增加 `spare_audio` 复用池并将 `output.delay_frames()` 移至共享锁外。
+- **Windows 目录打包遍历**（[directory/windows.rs](src/platform/archive_fs/directory/windows.rs)、[directory/unix.rs](src/platform/archive_fs/directory/unix.rs)、[directory.rs](src/platform/archive_fs/directory.rs)、[directory_walk.rs](src/backend/archive/libarchive/directory_walk.rs)）：新增 `ArchiveDir::entries()`，Windows 改用 `FileDirectoryInformation`（64 KiB 缓冲 + 复用 `Vec<u16>`）一次批量返回文件名、类型、大小与修改时间，消除目录遍历期逐文件的 `NtCreateFile` + `metadata` + close 三次内核往返；保留 `FILE_ATTRIBUTE_REPARSE_POINT`/`FILE_ATTRIBUTE_DEVICE` 检查与单测对照。
+- **双端全量验收**（Rust `1.101.0`，`all.sh`）：
+  - Windows x64：全功能 **566 通过 / 0 失败 / 7 忽略**、最小构建 **189 通过 / 0 失败 / 4 忽略**、`doxx` **70**、`rwml` **288**、`toss-term-image` **24**、`toss-sheet` **117**；根仓及子包格式检查与全部 6 组严格 Clippy 通过；发布版 EXE `23,591,424` 字节。
+  - Linux WSL：全功能 **569 通过 / 0 失败 / 4 忽略**、`doxx` **72**、`toss-term-image` **24**；严格 Clippy 通过；发布版 `36,421,064` 字节。
+
 ## 2026-12-31 第一批性能与依赖卫生收口
 
 基于 `ea50fcaf`，落实 2026-12-30 审查第一批零风险性能与依赖/文档卫生改动，未升级外部依赖版本。

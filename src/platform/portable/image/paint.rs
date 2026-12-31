@@ -13,10 +13,12 @@ use crate::platform::raster::Decoded;
 /// The window background, `0x00RRGGBB` as softbuffer wants it.
 pub(super) const BACKGROUND: u32 = 0x00FF_FFFF;
 
-/// Successive 2× box-filtered reductions of one image, built on demand.
+/// Successive 2× box-filtered reductions of one image, built on demand,
+/// together with reusable scratch space for bilinear column taps.
 #[derive(Default)]
 pub(super) struct Pyramid {
     levels: Vec<Decoded>,
+    columns: Vec<(usize, usize, u32)>,
 }
 
 impl Pyramid {
@@ -26,8 +28,13 @@ impl Pyramid {
     }
 
     /// The level to sample for drawing `image` at `scale`: the smallest one
-    /// that is still at least as large as the destination.
-    fn level<'a>(&'a mut self, image: &'a Decoded, scale: f64) -> &'a Decoded {
+    /// that is still at least as large as the destination, along with the
+    /// reusable column-tap buffer.
+    fn level_and_columns<'a>(
+        &'a mut self,
+        image: &'a Decoded,
+        scale: f64,
+    ) -> (&'a Decoded, &'a mut Vec<(usize, usize, u32)>) {
         let mut wanted = 0;
         let mut level_scale = 1.0;
         while scale <= level_scale / 2.0 && wanted < 16 {
@@ -42,10 +49,11 @@ impl Pyramid {
             let Some(next) = halve(previous) else { break };
             self.levels.push(next);
         }
-        match wanted.min(self.levels.len()) {
+        let level = match wanted.min(self.levels.len()) {
             0 => image,
             n => &self.levels[n - 1],
-        }
+        };
+        (level, &mut self.columns)
     }
 }
 
@@ -107,8 +115,11 @@ pub(super) fn paint(
     origin: (i32, i32),
 ) {
     let (width, height) = (size.0 as i64, size.1 as i64);
-    frame.fill(BACKGROUND);
-    if width == 0 || height == 0 || image.width == 0 || image.height == 0 {
+    if width == 0 || height == 0 {
+        return;
+    }
+    if image.width == 0 || image.height == 0 {
+        frame.fill(BACKGROUND);
         return;
     }
     let drawn = drawn_size(image, scale);
@@ -117,7 +128,33 @@ pub(super) fn paint(
     let top = i64::from(origin.1).clamp(0, height);
     let bottom = (i64::from(origin.1) + i64::from(drawn.1)).clamp(0, height);
     if left >= right || top >= bottom {
+        frame.fill(BACKGROUND);
         return;
+    }
+
+    // Paint only the margins outside the picture rectangle, avoiding a full
+    // framebuffer wipe before every pixel is overwritten anyway.
+    let w = width as usize;
+    let l = left as usize;
+    let r = right as usize;
+    let t = top as usize;
+    let b = bottom as usize;
+    if t > 0 {
+        frame[..t * w].fill(BACKGROUND);
+    }
+    if b < height as usize {
+        frame[b * w..height as usize * w].fill(BACKGROUND);
+    }
+    if l > 0 || r < w {
+        for y in t..b {
+            let row = &mut frame[y * w..(y + 1) * w];
+            if l > 0 {
+                row[..l].fill(BACKGROUND);
+            }
+            if r < w {
+                row[r..].fill(BACKGROUND);
+            }
+        }
     }
 
     // Exact pixels at 1:1 — what a user checking detail at 100% expects.
@@ -133,7 +170,7 @@ pub(super) fn paint(
         return;
     }
 
-    let source = pyramid.level(image, scale);
+    let (source, columns) = pyramid.level_and_columns(image, scale);
     let (sw, sh) = (source.width, source.height);
     // Where destination pixel centres land in the sampled level.
     let ratio_x = f64::from(sw) / f64::from(drawn.0);
@@ -146,16 +183,15 @@ pub(super) fn paint(
         let weight = ((s - f64::from(s0)) * 256.0).round() as u32;
         (s0 as usize, s1 as usize, weight)
     };
-    let columns: Vec<_> = (left..right)
-        .map(|x| taps(x, origin.0, ratio_x, sw))
-        .collect();
+    columns.clear();
+    columns.extend((left..right).map(|x| taps(x, origin.0, ratio_x, sw)));
     let stride = sw as usize * 4;
     for y in top..bottom {
         let (y0, y1, wy) = taps(y, origin.1, ratio_y, sh);
         let row0 = &source.pixels[y0 * stride..(y0 + 1) * stride];
         let row1 = &source.pixels[y1 * stride..(y1 + 1) * stride];
         let out = &mut frame[(y * width + left) as usize..(y * width + right) as usize];
-        for (pixel, &(x0, x1, wx)) in out.iter_mut().zip(&columns) {
+        for (pixel, &(x0, x1, wx)) in out.iter_mut().zip(columns.iter()) {
             let mut blended = [0u8; 4];
             for (c, value) in blended.iter_mut().enumerate() {
                 let p = |row: &[u8], x: usize| u32::from(row[x * 4 + c]);
