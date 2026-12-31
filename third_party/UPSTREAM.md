@@ -18,6 +18,7 @@ The specifically approved Rust adaptations below are explicit exceptions.
 | [doxx](https://github.com/bgreenwell/doxx) | **0.1.4** | **MIT** | Terminal Word viewer adapted as internal crate (WORD_VIEWER.md §2) |
 | [rwml](https://github.com/HyunjoJung/rwml) | **0.1.5** | **MIT** | Legacy Word reader and DOCX writer, reduced and maintained here ([origin](rwml/ORIGIN.md)) |
 | [toss-term-image](https://github.com/ratatui/ratatui-image) | **12.0.0** (derived) | **MIT** | Minimal terminal image widget (Halfblocks, Kitty, iTerm2, Sixel), reduced and maintained here ([origin](toss-term-image/ORIGIN.md)) |
+| [pdf-assets](pdf-assets/ORIGIN.md) | Hayro 0.10.0 notices | **BSD-3-Clause / CC0-1.0** | Third-party notice texts for PDFium fonts, Adobe CMaps and CGATS profile shipped via Hayro ([origin](pdf-assets/ORIGIN.md)) |
 
 The first three are permissive: static linking them into a single
 executable carries no copyleft obligation, which matters because Toss
@@ -38,9 +39,11 @@ tools, which Toss does not build.
 | zlib | `https://zlib.net/zlib-1.4.tar.gz` | `02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584` | 3,613,567 B / 263 files |
 | xz | `https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz` | `7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789` | 13,046,307 B / 688 files |
 | FFmpeg | `https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz` | `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433` | 93,638,336 B / 11,025 files |
+| calamine | `https://crates.io/api/v1/crates/calamine/0.40.0/download` | `553a225397137420dc7aac65d854e91063d61a311e642b5ab1ab65e4219418cb` | See `third_party/calamine/ORIGIN.md` |
 | doxx | `https://crates.io/api/v1/crates/doxx/0.1.4/download` | `5eb8c750f34bb9a8756fea542618521e8cf0138681f50e9073abbd1a24f4ea6b` | See `third_party/doxx/ORIGIN.md` |
 | rwml | `https://crates.io/api/v1/crates/rwml/0.1.5/download` | `620ee710f5ba70a6d7a8930961b11ca1623ceac0876ec7f910626fc6ba109aeb` | Reduced, see `third_party/rwml/ORIGIN.md` |
 | toss-term-image | `https://crates.io/api/v1/crates/ratatui-image/12.0.0/download` | `0be0d5b279af3c6d1b269feeaa9a8faddb36a85944c6881b0b509a103e6953d7` | Reduced, see `third_party/toss-term-image/ORIGIN.md` |
+| pdf-assets | Hayro 0.10.0 (`hayro-font 0.6.0`, `hayro-interpret 0.10.0`, `hayro-cmap 0.1.2`) | — (notice texts only) | See `third_party/pdf-assets/ORIGIN.md` |
 
 unrarun has no release tarball. The copy holds 78 files of commit
 `b24a8024287a5a494b897c46f42dc26813455f00`, byte for byte: `CMakeLists.txt`,
@@ -103,7 +106,7 @@ This is not permission to patch other vendored components or enable new codecs.
 ## Spreadsheet adaptations approved 2026-11-03
 
 The maintainer explicitly authorized formal inclusion of toss-sheet and the
-calamine 0.34.0 two-file patch. `toss-sheet/ORIGIN.md` records selective xleak
+calamine two-file patch (originally approved on 0.34.0, now updated to 0.40.0). `toss-sheet/ORIGIN.md` records selective xleak
 0.2.6 reuse, cell color rendering support, original MIT notices and GPL-3.0-or-later
 Toss adaptations; it is an internal library maintained independently, not an
 upstream CLI binary. `calamine/ORIGIN.md` records the published Calamine 0.40.0 crate hash

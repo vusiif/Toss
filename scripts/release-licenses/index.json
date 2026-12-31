@@ -11,18 +11,6 @@
     ],
     "source": "registry+https://github.com/rust-lang/crates.io-index"
   },
-  "base64-simd@0.8.0": {
-    "checksum": "339abbe78e73178762e23bea9dfd08e697eb3f3301cd4be981c0f78ba5859195",
-    "files": [
-      {
-        "kind": "license-text",
-        "name": "LICENSE",
-        "origin": "https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
-        "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
-      }
-    ],
-    "source": "registry+https://github.com/rust-lang/crates.io-index"
-  },
   "block2@0.5.1": {
     "checksum": "2c132eebf10f5cad5289222520a4a058514204aed6d791f1cf4fe8088b82d15f",
     "files": [
@@ -67,24 +55,6 @@
         "name": "Cargo.toml",
         "origin": "https://github.com/SSheldon/rust-dispatch/blob/82d6c7a5b75dc0c71c3f46f87bb6c16a476f7748/Cargo.toml",
         "sha256": "05c60b829931ef7f1f130735843c11f5cf9cc69546eca5fc941d014781c68e31"
-      }
-    ],
-    "source": "registry+https://github.com/rust-lang/crates.io-index"
-  },
-  "icy_sixel@0.5.1": {
-    "checksum": "4bfb5a63225620b59df34a235d1fb56ff7b766909c3212a8ff927511a22b181d",
-    "files": [
-      {
-        "kind": "license-text",
-        "name": "LICENSE-APACHE",
-        "origin": "https://github.com/mkrueger/icy_sixel/blob/7baecc1bbb18ddf0ff0de83d296b4509a1b64b0f/LICENSE-APACHE",
-        "sha256": "66aaf920a0396276850341369ef155613b76ee53115eaeca2df61efedeb27043"
-      },
-      {
-        "kind": "license-text",
-        "name": "LICENSE-MIT",
-        "origin": "https://github.com/mkrueger/icy_sixel/blob/7baecc1bbb18ddf0ff0de83d296b4509a1b64b0f/LICENSE-MIT",
-        "sha256": "7110f70a51841ce71ec9a2a156db30561aba84d3ad2323ef88ede17c9aa34ba0"
       }
     ],
     "source": "registry+https://github.com/rust-lang/crates.io-index"
@@ -485,24 +455,6 @@
     ],
     "source": "registry+https://github.com/rust-lang/crates.io-index"
   },
-  "quantette@0.6.0": {
-    "checksum": "ba5d37e94c17b8870a5b936001d2845a6782a22ebdb1706c84294eca777f6729",
-    "files": [
-      {
-        "kind": "license-text",
-        "name": "LICENSE-APACHE",
-        "origin": "https://github.com/IanManske/quantette/blob/066855ad3efb4143c3b901c812f80b9b17f8f303/LICENSE-APACHE",
-        "sha256": "aac73b3148f6d1d7111dbca32099f68d26c644c6813ae1e4f05f6579aa2663fe"
-      },
-      {
-        "kind": "license-text",
-        "name": "LICENSE-MIT",
-        "origin": "https://github.com/IanManske/quantette/blob/066855ad3efb4143c3b901c812f80b9b17f8f303/LICENSE-MIT",
-        "sha256": "8f2b430687de9562bfac3b9c2e58d5989d2f0b95772928e94c23a942878c919a"
-      }
-    ],
-    "source": "registry+https://github.com/rust-lang/crates.io-index"
-  },
   "r-efi@5.3.0": {
     "checksum": "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f",
     "files": [
@@ -535,18 +487,6 @@
         "name": "LICENSE",
         "origin": "https://github.com/ratatui/ratatui/blob/e665c36cb14752a61cd777fbd06dbef8474f2add/LICENSE",
         "sha256": "50eb43e8d742c9c61a9391e42b2184fce54dbd1893a1bb1c85b8c9ee217ab1f5"
-      }
-    ],
-    "source": "registry+https://github.com/rust-lang/crates.io-index"
-  },
-  "vsimd@0.8.0": {
-    "checksum": "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64",
-    "files": [
-      {
-        "kind": "license-text",
-        "name": "LICENSE",
-        "origin": "https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
-        "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
       }
     ],
     "source": "registry+https://github.com/rust-lang/crates.io-index"

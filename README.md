@@ -579,14 +579,16 @@ sample. Avoid posting private documents.
 
 ## Dependencies and provenance
 
-Toss uses libarchive/zlib/liblzma for archives, Windows imaging and Media
+Toss uses libarchive/zlib/liblzma, `unrarun` 0.2.1 (encrypted RAR) and pure-Rust
+WinZip AES (`aes`/`hmac`/`pbkdf2`/`sha1`) for archives, Windows imaging and Media
 Foundation APIs, and a narrowly configured FFmpeg HEVC fallback. Word terminal
-reading adapts **doxx 0.1.4** (MIT, Brandon Greenwell), with a small reader derived from **docx-rs 0.4.22** (MIT, bokuweb), and uses
-a reduced copy of **rwml 0.1.5** (MIT) for binary DOC. PDF rendering uses **Hayro 0.10.0**. Word-to-PDF
+reading adapts **doxx 0.1.4** (MIT, Brandon Greenwell), with a small reader derived from **docx-rs 0.4.22** (MIT, bokuweb), uses
+a reduced copy of **rwml 0.1.5** (MIT) for binary DOC, and draws terminal pictures
+with **toss-term-image** (derived from `ratatui-image` 12.0.0). PDF rendering uses **Hayro 0.10.0**. Word-to-PDF
 preview uses WorDF and its **docxide-pdf 0.19.0** backend. The internal
 **toss-sheet** viewer selectively adapts xleak 0.2.6 and uses the vendored
-Calamine 0.40.0. File type detection uses **KindProbe 0.2.1**, and WebP images
-use **image-webp 0.2.5**. Exact dependency versions are in `Cargo.lock`.
+Calamine 0.40.0. File type detection uses **KindProbe 0.2.1**, WebP images
+use **image-webp 0.2.5**, and portable TIFF decoding uses **tiff**. Exact dependency versions are in `Cargo.lock`.
 
 The doxx 0.1.4 crate archive SHA256 is
 `5eb8c750f34bb9a8756fea542618521e8cf0138681f50e9073abbd1a24f4ea6b`.

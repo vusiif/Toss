@@ -7,7 +7,7 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-use image::{DynamicImage, RgbaImage};
+use image::DynamicImage;
 use ratatui::{
     buffer::Buffer,
     layout::{Rect, Size},
@@ -55,9 +55,52 @@ impl StatefulKitty {
     }
 
     pub(crate) fn resize_encode(&mut self, img: &DynamicImage, size: Size) {
-        let rgba = img.to_rgba8();
         self.size = size;
-        self.transmit_str = Some(transmit_base64(&rgba, size, self.id, self.is_tmux));
+        let seq = match img {
+            DynamicImage::ImageRgb8(rgb) => transmit_base64(
+                rgb.as_raw(),
+                rgb.width(),
+                rgb.height(),
+                24,
+                size,
+                self.id,
+                self.is_tmux,
+            ),
+            DynamicImage::ImageRgba8(rgba) => transmit_base64(
+                rgba.as_raw(),
+                rgba.width(),
+                rgba.height(),
+                32,
+                size,
+                self.id,
+                self.is_tmux,
+            ),
+            other if !other.color().has_alpha() => {
+                let rgb = other.to_rgb8();
+                transmit_base64(
+                    rgb.as_raw(),
+                    rgb.width(),
+                    rgb.height(),
+                    24,
+                    size,
+                    self.id,
+                    self.is_tmux,
+                )
+            }
+            other => {
+                let rgba = other.to_rgba8();
+                transmit_base64(
+                    rgba.as_raw(),
+                    rgba.width(),
+                    rgba.height(),
+                    32,
+                    size,
+                    self.id,
+                    self.is_tmux,
+                )
+            }
+        };
+        self.transmit_str = Some(seq);
         self.transmitted = false;
     }
 
@@ -105,9 +148,15 @@ impl StatefulKitty {
     }
 }
 
-fn transmit_base64(img: &RgbaImage, size: Size, id: u32, is_tmux: bool) -> String {
-    let bytes = img.as_raw();
-    let (w, h) = (img.width(), img.height());
+fn transmit_base64(
+    bytes: &[u8],
+    w: u32,
+    h: u32,
+    format: u8,
+    size: Size,
+    id: u32,
+    is_tmux: bool,
+) -> String {
     let (start, escape, end) = Parser::tmux_start_escape_end(is_tmux);
 
     // Max chunk size is 4096 bytes of base64 encoded data.
@@ -126,7 +175,7 @@ fn transmit_base64(img: &RgbaImage, size: Size, id: u32, is_tmux: bool) -> Strin
         if i == 0 {
             write!(
                 data,
-                "i={id},a=T,U=1,f=32,t=d,s={w},v={h},c={},r={},",
+                "i={id},a=T,U=1,f={format},t=d,s={w},v={h},c={},r={},",
                 size.width, size.height
             )
             .unwrap();
@@ -449,7 +498,7 @@ fn diacritic(index: u16) -> char {
 
 #[cfg(test)]
 mod tests {
-    use image::{ImageBuffer, Rgba};
+    use image::{ImageBuffer, Rgb, Rgba, RgbaImage};
     use ratatui::widgets::StatefulWidget;
 
     use crate::{
@@ -489,11 +538,30 @@ mod tests {
     fn tmux_wraps_every_kitty_chunk() {
         // 32x32 RGBA = 4096 bytes -> 2 chunks (3072 + 1024).
         let img = RgbaImage::from_pixel(32, 32, Rgba([10, 20, 30, 255]));
-        let seq = transmit_base64(&img, Size::new(4, 2), 42, true);
+        let seq = transmit_base64(img.as_raw(), 32, 32, 32, Size::new(4, 2), 42, true);
         assert_eq!(seq.matches("\x1bPtmux;\x1b\x1b_Gq=2,").count(), 2);
+        assert!(seq.contains("f=32,"));
         assert!(seq.contains("m=1;"));
         assert!(seq.contains("m=0;"));
         assert_eq!(seq.matches("\x1b\x1b\\\x1b\\").count(), 2);
+    }
+
+    #[test]
+    fn opaque_rgb8_uses_f24_without_alpha_inflation() {
+        let img: DynamicImage = ImageBuffer::from_pixel(32, 32, Rgb([10u8, 20, 30])).into();
+        let mut picker = Picker::from_fontsize(FontSize::new(8, 16));
+        picker.set_protocol_type(ProtocolType::Kitty);
+        let mut proto = picker.new_resize_protocol(img);
+
+        let area = Rect::new(0, 0, 4, 2);
+        let mut buf = Buffer::empty(area);
+        StatefulImage::new().render(area, &mut buf, &mut proto);
+        let sym = buf.cell((0, 0)).unwrap().symbol();
+        assert!(sym.contains("f=24,"));
+        assert!(!sym.contains("f=32,"));
+        // 32x32 RGB = 3072 bytes -> fits in a single chunk (m=0 only).
+        assert_eq!(sym.matches("_Gq=2,").count(), 1);
+        assert!(sym.contains("m=0;"));
     }
 
     #[test]

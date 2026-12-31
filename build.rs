@@ -49,6 +49,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=TOSS_BASH");
     println!("cargo:rerun-if-env-changed=TOSS_NASM");
     println!("cargo:rerun-if-env-changed=CMAKE");
+    println!("cargo:rerun-if-env-changed=CC");
+    println!("cargo:rerun-if-env-changed=CFLAGS");
     println!("cargo:rerun-if-env-changed=CXX");
     println!("cargo:rerun-if-env-changed=CXXFLAGS");
 

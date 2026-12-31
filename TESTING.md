@@ -1,5 +1,18 @@
 # Toss 验收记录
 
+## 2026-12-31 第一批性能与依赖卫生收口
+
+基于 `ea50fcaf`，落实 2026-12-30 审查第一批零风险性能与依赖/文档卫生改动，未升级外部依赖版本。
+
+- **原生构建优化**（[build.rs](build.rs)、[archive.rs](build_support/archive.rs)、[fingerprint.rs](build_support/fingerprint.rs)、[windows.rs](build_support/ffmpeg/windows.rs)）：`ZLIB_OPTIONS` 与 `XZ_OPTIONS` 补 `-DCMAKE_BUILD_TYPE=Release`、`XZ_OPTIONS` 补 `-DXZ_NLS=OFF`，非 MSVC 平台补 `-DCMAKE_C_FLAGS_INIT=-ffunction-sections -fdata-sections`；修正 `CARGO_CFG_TARGET` 为 `TARGET`，纳入 `CC`/`CFLAGS` 监听与指纹。WSL `objdump -d` 复核新缓存 `liblzma.a`（`lzma_code`）与 `libz.a`（`inflate`）均已为寄存器优化代码（不再为 `-O0`）。
+- **归档解密热路径**（[crypto.rs](src/backend/archive/libarchive/crypto.rs)、[source.rs](src/backend/archive/libarchive/source.rs)、[encrypted_rar.rs](src/backend/archive/libarchive/encrypted_rar.rs)）：WinZip AES 密钥扩展移出块循环并补多块原地重叠回归测试；加密 RAR 读回调改用 `Source::read_at_raw` 从 `BufReader` 直接拷贝，消除整缓冲 `memset(0)` 与同偏移冗余 `seek`，补顺序/随机偏移原始读取单测。
+- **终端图像与阅读器探测**（[toss-term-image](third_party/toss-term-image/src/lib.rs)、[halfblocks.rs](third_party/toss-term-image/src/protocol/halfblocks.rs)、[kitty.rs](third_party/toss-term-image/src/protocol/kitty.rs)、[picker.rs](third_party/toss-term-image/src/picker.rs)、[doxx/ui.rs](third_party/doxx/src/ui.rs)）：Halfblocks 改为单次缩放并免拷贝读取 RGB/RGBA；Kitty 对不透明 RGB 改走 `f=24`（32×32 RGB 单块传输）；`shrink()` 改用 `as_chunks` 快速扫描透明通道；`tmux allow-passthrough` 进程级 `Once` 去重；`doxx` 无可显示图片文档跳过终端能力探测。
+- **依赖与文档卫生**：本仓 5 处清单的 `zip` 特性统一由 `deflate` 切至 `deflate-flate2-zlib-rs`（`epub,word,spreadsheet` 组合已验证无 `zopfli`），`doxx`/`toss-sheet` 子锁文件移除 `zopfli`，并写出外部仓任务书（`docs/zip-deflate-flate2/`）；清理 `scripts/release-licenses/index.json` 4 条陈旧项及 5 个孤立许可文件；同步 `THIRD_PARTY_NOTICES.md`、`third_party/UPSTREAM.md`、`README.md`、`RELEASING.md` 与 `TESTING.md`。
+- **双端全量验收**（Rust `1.101.0`）：
+  - Windows x64：全功能 **563 通过 / 0 失败 / 7 忽略**、最小构建 **188 通过 / 0 失败 / 4 忽略**、`doxx` **70**、`rwml` **288**、`toss-term-image` **24**、`toss-sheet` **117**；根仓及子包格式检查与全部 6 组严格 Clippy 通过；发布版 EXE `23,568,384` 字节。
+  - Linux WSL：全功能 **566 通过 / 0 失败 / 4 忽略**、`doxx` **72**、`toss-term-image` **24**；严格 Clippy 通过；发布版 `36,390,456` 字节（较 `ea50fcaf` 减少约 47 KiB）。
+  - `term-image-compare`：Kitty 728/728、iTerm2 728/728、Sixel 全部 0 差异；Halfblocks 因由二次缩放优化为单次缩放存在预期重采样差异。
+
 ## 2026-12-27 审查可选加固项修复（M4、M6、M11）
 
 基于 `d42b4359`，完成 2026-12-27 审查核实表中的全部 3 项可选修复（M4、M6、M11），未改动核实表标记不动项，未变更依赖。
@@ -63,6 +76,7 @@
 - WSLg 的已有问题：反复打开 256×256 的图片时，它的 Weston 会段错误，Toss 随之以退出码 1 结束。v0.1.6 打开同尺寸 PNG 也能复现，独立 Linux 桌面未测。
 - 发布版 EXE 为 23,548,416 字节，比 v0.1.6 大 83 KiB。Linux 为 36,434,720 字节，比 `b8a94e28` 的同类构建大约 495 KiB。
 - 限制：多页 TIFF 只显示第一页，不应用内嵌色彩配置（WIC 处理 CMYK 时除外）。Linux 不支持 CCITT Group 3 和 RLE。Windows 不支持未压缩的 YCbCr，CCITT RLE 会黑白颠倒。两端都不支持 LZMA 和 WebP 压缩的 TIFF。
+
 ## 2026-12-26 Linux 图片窗口键盘缩放
 
 Linux 图片窗口支持 `+` / `-` 缩放，规则与 Windows 相同：每次按键等于滚轮一格（12%），以窗口中心为锚点，范围 25%–400%。主键盘不论是否按 Shift 都有效，数字键盘也有效。PDF 和 Word 原图共用这个窗口。控制台的按键说明现在两个平台一致。

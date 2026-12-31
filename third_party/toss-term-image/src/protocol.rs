@@ -9,7 +9,7 @@ use ratatui::{
 };
 
 use self::{halfblocks::Halfblocks, iterm2::Iterm2, kitty::StatefulKitty, sixel::Sixel};
-use crate::{FontSize, fit_size, resize_fit};
+use crate::{FontSize, fit_size, resize_fit, resize_halfblocks};
 
 pub mod halfblocks;
 pub mod iterm2;
@@ -61,23 +61,35 @@ impl StatefulProtocol {
         }
 
         if self.encoded_size != Some(target) {
-            let Some(resized) = resize_fit(&self.image, self.font_size, target) else {
-                return;
-            };
             let ok = match &mut self.inner {
                 StatefulProtocolInner::Halfblocks(hb) => {
-                    hb.resize_encode(&resized, target);
+                    let Some(resized) = resize_halfblocks(&self.image, self.font_size, target)
+                    else {
+                        return;
+                    };
+                    hb.encode_grid(&resized, target);
                     true
                 }
                 StatefulProtocolInner::Sixel(sx) => {
+                    let Some(resized) = resize_fit(&self.image, self.font_size, target) else {
+                        return;
+                    };
                     sx.resize_encode(&resized, target);
                     true
                 }
                 StatefulProtocolInner::Kitty(kt) => {
+                    let Some(resized) = resize_fit(&self.image, self.font_size, target) else {
+                        return;
+                    };
                     kt.resize_encode(&resized, target);
                     true
                 }
-                StatefulProtocolInner::Iterm2(it) => it.resize_encode(&resized, target),
+                StatefulProtocolInner::Iterm2(it) => {
+                    let Some(resized) = resize_fit(&self.image, self.font_size, target) else {
+                        return;
+                    };
+                    it.resize_encode(&resized, target)
+                }
             };
             if ok {
                 self.encoded_size = Some(target);

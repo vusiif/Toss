@@ -49,27 +49,45 @@ unsafe extern "C" fn toss_zip_aes_encrypt(
     dst: *mut u8,
     src: *const u8,
 ) {
-    fn encrypt<C: KeyInit + BlockCipherEncrypt>(key: &[u8], block: &mut [u8; 16]) {
+    /// # Safety
+    ///
+    /// `src` must be readable and `dst` writable for `blocks * 16` bytes.
+    /// The two buffers may overlap.
+    unsafe fn encrypt_blocks<C: KeyInit + BlockCipherEncrypt>(
+        key: &[u8],
+        blocks: usize,
+        dst: *mut u8,
+        src: *const u8,
+    ) {
         let cipher = C::new_from_slice(key).expect("the caller matched the key length");
         let mut data = Array::default();
-        data.copy_from_slice(block);
-        cipher.encrypt_block(&mut data);
-        block.copy_from_slice(&data);
+        for offset in (0..blocks).map(|block| block * 16) {
+            // SAFETY: the offset leaves a whole block inside both buffers, and
+            // byte arrays have no alignment requirement.
+            let mut block = unsafe { src.add(offset).cast::<[u8; 16]>().read() };
+            data.copy_from_slice(&block);
+            cipher.encrypt_block(&mut data);
+            block.copy_from_slice(&data);
+            // SAFETY: as above, for the output buffer.
+            unsafe { dst.add(offset).cast::<[u8; 16]>().write(block) };
+        }
+    }
+
+    let blocks = length / 16;
+    if blocks == 0 {
+        return;
     }
 
     // SAFETY: guaranteed by the caller.
     let key = unsafe { bytes(key, key_length) };
-    for offset in (0..length / 16).map(|block| block * 16) {
-        // SAFETY: the offset leaves a whole block inside both buffers, and
-        // byte arrays have no alignment requirement.
-        let mut block = unsafe { src.add(offset).cast::<[u8; 16]>().read() };
+    // SAFETY: `blocks * 16 <= length`, and the caller guarantees both buffers
+    // cover `length` bytes.
+    unsafe {
         match key_length {
-            16 => encrypt::<Aes128>(key, &mut block),
-            24 => encrypt::<Aes192>(key, &mut block),
-            _ => encrypt::<Aes256>(key, &mut block),
+            16 => encrypt_blocks::<Aes128>(key, blocks, dst, src),
+            24 => encrypt_blocks::<Aes192>(key, blocks, dst, src),
+            _ => encrypt_blocks::<Aes256>(key, blocks, dst, src),
         }
-        // SAFETY: as above, for the output buffer.
-        unsafe { dst.add(offset).cast::<[u8; 16]>().write(block) };
     }
 }
 
@@ -184,6 +202,27 @@ mod tests {
             }
             assert_eq!(output.as_slice(), hex(expected), "AES-{}", length * 8);
         }
+    }
+
+    #[test]
+    fn aes_encrypts_multiple_blocks_in_place() {
+        let plain = hex("00112233445566778899aabbccddeeff");
+        let expected = hex("69c4e0d86a7b0430d8cdb78070b4c55a");
+        let key: Vec<u8> = (0..16).collect();
+        let mut buffer = [plain.as_slice(), plain.as_slice(), &[0xAA, 0x55]].concat();
+        // SAFETY: buffer covers all 34 bytes; the trailing partial block is untouched.
+        unsafe {
+            toss_zip_aes_encrypt(
+                key.as_ptr(),
+                key.len(),
+                buffer.len(),
+                buffer.as_mut_ptr(),
+                buffer.as_ptr(),
+            );
+        }
+        assert_eq!(&buffer[..16], expected.as_slice());
+        assert_eq!(&buffer[16..32], expected.as_slice());
+        assert_eq!(&buffer[32..], &[0xAA, 0x55]);
     }
 
     #[test]

@@ -22,4 +22,4 @@ encoding_rs = "0.8"
 # Selects the Deflate implementation zip uses.
 flate2 = "1.0"
 thiserror = "2.0"
-zip = { version = "9.0", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

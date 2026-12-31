@@ -11,6 +11,7 @@ use crate::{NATIVE_CACHE, run};
 /// Configure flags that decide what zlib becomes. The install prefix is not
 /// listed because it says *where* the result lands, not *what* it is.
 const ZLIB_OPTIONS: &[&str] = &[
+    "-DCMAKE_BUILD_TYPE=Release",
     "-DZLIB_BUILD_SHARED=OFF",
     "-DZLIB_BUILD_STATIC=ON",
     "-DZLIB_BUILD_TESTING=OFF",
@@ -18,7 +19,9 @@ const ZLIB_OPTIONS: &[&str] = &[
 
 /// Configure flags that decide what liblzma becomes.
 const XZ_OPTIONS: &[&str] = &[
+    "-DCMAKE_BUILD_TYPE=Release",
     "-DBUILD_SHARED_LIBS=OFF",
+    "-DXZ_NLS=OFF",
     "-DXZ_TOOL_XZ=OFF",
     "-DXZ_TOOL_XZDEC=OFF",
     "-DXZ_TOOL_LZMADEC=OFF",
@@ -134,9 +137,11 @@ fn native_fingerprint(manifest: &Path) -> String {
     // controls the CMake runtime below, even when sources are identical.
     state.feed(msvc_runtime().as_bytes());
     for name in [
-        "CARGO_CFG_TARGET",
+        "TARGET",
         "CARGO_CFG_TARGET_ARCH",
         "CARGO_CFG_TARGET_ENV",
+        "CC",
+        "CFLAGS",
     ] {
         state.feed(name.as_bytes());
         state.feed(env::var(name).unwrap_or_default().as_bytes());
@@ -426,7 +431,11 @@ pub(super) fn configure(cmake: &str, source: &Path, build: &Path, options: &[&st
         // archive linked into it must be PIC. Some distributions' compilers
         // (Ubuntu, Arch) default to it and others (EL8's gcc-toolset) do not;
         // the Linux release builder runs on the latter, so ask explicitly.
+        // Putting each C function and data object in its own section lets the
+        // linker discard unused codec and libarchive code without changing
+        // each project's Release optimization flags.
         command.arg("-DCMAKE_POSITION_INDEPENDENT_CODE=ON");
+        command.arg("-DCMAKE_C_FLAGS_INIT=-ffunction-sections -fdata-sections");
     }
     // CMake reads a bare backslash as an escape, so every path we hand it is
     // rewritten to forward slashes. On POSIX this is a no-op.

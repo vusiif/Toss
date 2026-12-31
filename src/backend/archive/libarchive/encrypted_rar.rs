@@ -8,7 +8,7 @@ mod raw;
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_void};
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
@@ -493,25 +493,11 @@ extern "C" fn read_input(
     if capacity == 0 {
         return 0;
     }
-    // SAFETY: the context is the input that belongs to the open archive, and
-    // the buffer is writable for its whole capacity. It may hold no values
-    // yet, so it is cleared before it becomes a slice.
-    let (input, buffer) = unsafe {
-        ptr::write_bytes(buffer.cast::<u8>(), 0, capacity);
-        (
-            &*context.cast::<Input>(),
-            std::slice::from_raw_parts_mut(buffer.cast::<u8>(), capacity),
-        )
-    };
+    // SAFETY: the context is the input that belongs to the open archive.
+    let input = unsafe { &*context.cast::<Input>() };
     let mut source = input.source.borrow_mut();
-    let outcome = source.seek(SeekFrom::Start(offset)).and_then(|_| {
-        loop {
-            match source.read(buffer) {
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                outcome => return outcome,
-            }
-        }
-    });
+    // SAFETY: `buffer` is writable for its whole capacity.
+    let outcome = unsafe { source.read_at_raw(offset, buffer.cast::<u8>(), capacity) };
     match outcome {
         Ok(count) => count as isize,
         Err(err) => {

@@ -1,6 +1,8 @@
 //! Unicode half-block fallback protocol (`▀`, `▄`, and ` `).
 
-use image::{DynamicImage, imageops::FilterType};
+use image::DynamicImage;
+#[cfg(test)]
+use image::imageops::FilterType;
 use ratatui::{
     buffer::{Buffer, Cell},
     layout::{Rect, Size},
@@ -48,15 +50,21 @@ fn luminance([r, g, b]: [u8; 3]) -> u32 {
 }
 
 impl Halfblocks {
+    #[cfg(test)]
     pub(crate) fn resize_encode(&mut self, img: &DynamicImage, size: Size) {
-        let Some(cells) = usize::from(size.width).checked_mul(usize::from(size.height)) else {
-            return;
-        };
         let img = img.resize_exact(
             u32::from(size.width),
             u32::from(size.height) * 2,
             FilterType::Triangle,
         );
+        self.encode_grid(&img, size);
+    }
+
+    /// Encodes an image already sized to `size.width x (size.height * 2)`.
+    pub(crate) fn encode_grid(&mut self, img: &DynamicImage, size: Size) {
+        let Some(cells) = usize::from(size.width).checked_mul(usize::from(size.height)) else {
+            return;
+        };
 
         let mut data = vec![
             HalfBlock {
@@ -68,16 +76,33 @@ impl Halfblocks {
         ];
 
         let width = usize::from(size.width);
-        for (y, row) in img.to_rgb8().rows().enumerate() {
-            let row_offset = width * (y / 2);
-            let is_upper = y % 2 == 0;
-            for (x, pixel) in row.enumerate() {
-                let slot = &mut data[row_offset + x];
-                if is_upper {
-                    slot.upper = pixel.0;
-                } else {
-                    slot.lower = pixel.0;
+        let fill_from_raw = |data: &mut [HalfBlock], raw: &[u8], stride: usize| {
+            let row_bytes = width * stride;
+            for (y, row) in raw
+                .chunks_exact(row_bytes)
+                .take(usize::from(size.height) * 2)
+                .enumerate()
+            {
+                let row_offset = width * (y / 2);
+                let is_upper = y % 2 == 0;
+                for (x, pixel) in row.chunks_exact(stride).enumerate() {
+                    let rgb = [pixel[0], pixel[1], pixel[2]];
+                    let slot = &mut data[row_offset + x];
+                    if is_upper {
+                        slot.upper = rgb;
+                    } else {
+                        slot.lower = rgb;
+                    }
                 }
+            }
+        };
+
+        match img {
+            DynamicImage::ImageRgb8(rgb) => fill_from_raw(&mut data, rgb.as_raw(), 3),
+            DynamicImage::ImageRgba8(rgba) => fill_from_raw(&mut data, rgba.as_raw(), 4),
+            other => {
+                let rgb = other.to_rgb8();
+                fill_from_raw(&mut data, rgb.as_raw(), 3);
             }
         }
         for hb in &mut data {

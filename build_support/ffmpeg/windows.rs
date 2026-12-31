@@ -223,11 +223,7 @@ fn ffmpeg_fingerprint(manifest: &Path, crt: &str) -> String {
 
     state.feed(env::consts::OS.as_bytes());
     state.feed(crt.as_bytes());
-    for name in [
-        "CARGO_CFG_TARGET",
-        "CARGO_CFG_TARGET_ARCH",
-        "CARGO_CFG_TARGET_ENV",
-    ] {
+    for name in ["TARGET", "CARGO_CFG_TARGET_ARCH", "CARGO_CFG_TARGET_ENV"] {
         state.feed(name.as_bytes());
         state.feed(env::var(name).unwrap_or_default().as_bytes());
     }

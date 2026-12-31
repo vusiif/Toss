@@ -146,15 +146,31 @@ impl App {
 
     /// Interactive path: retain encoded package images, decode only at a page
     /// boundary. `new` retains its eager behavior for library compatibility.
+    /// Skip terminal capability probing when the document has no displayable
+    /// images so plain-text documents do not wait on silent terminals.
     pub fn new_lazy(document: Document, options: &AppOptions) -> Self {
         let mut opts = options.clone();
         opts.images = false;
         let mut app = Self::new(document, &opts);
         if options.images {
             app.lazy_images = true;
-            app.image_picker = Some(crate::picker::detect());
+            if app.has_displayable_images() {
+                app.image_picker = Some(crate::picker::detect());
+            }
         }
         app
+    }
+
+    fn has_displayable_images(&self) -> bool {
+        self.document.elements.iter().any(|element| {
+            matches!(
+                element,
+                DocumentElement::Image {
+                    image_path: Some(_),
+                    ..
+                }
+            )
+        })
     }
 
     pub fn new_with_policy(
@@ -168,11 +184,11 @@ impl App {
     }
 
     pub fn init_image_support(&mut self) {
-        let picker = crate::picker::detect();
+        let picker = self.has_displayable_images().then(crate::picker::detect);
         // Process all images in the document stably keyed by element index
         for (idx, element) in self.document.elements.iter().enumerate() {
             if let DocumentElement::Image { image_path, .. } = element {
-                if let Some(path) = image_path {
+                if let (Some(path), Some(picker)) = (image_path, picker.as_ref()) {
                     match self.budget_tracker.load_and_decode_element(idx, path) {
                         Ok(dyn_img) => {
                             let protocol = picker.new_resize_protocol(dyn_img);
@@ -190,7 +206,7 @@ impl App {
             }
         }
 
-        self.image_picker = Some(picker);
+        self.image_picker = picker;
     }
 
     pub fn refresh_search(&mut self) {
@@ -1316,4 +1332,60 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
             Constraint::Percentage((100 - percent_x) / 2),
         ])
         .split(popup_layout[1])[1]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plain_document(elements: Vec<DocumentElement>) -> Document {
+        Document {
+            title: "test".into(),
+            metadata: DocumentMetadata {
+                file_path: "test.docx".into(),
+                file_size: 0,
+                word_count: 1,
+                page_count: 1,
+                created: None,
+                modified: None,
+                author: None,
+            },
+            elements,
+            image_options: ImageOptions::default(),
+            image_session: None,
+        }
+    }
+
+    #[test]
+    fn lazy_app_skips_picker_detection_without_displayable_images() {
+        let doc = plain_document(vec![
+            DocumentElement::Paragraph {
+                runs: vec![FormattedRun {
+                    text: "hello".into(),
+                    formatting: TextFormatting::default(),
+                }],
+            },
+            DocumentElement::Image {
+                description: "placeholder".into(),
+                width: None,
+                height: None,
+                relationship_id: None,
+                image_path: None,
+            },
+        ]);
+        let opts = AppOptions {
+            images: true,
+            ..Default::default()
+        };
+        let app = App::new_lazy(doc.clone(), &opts);
+        assert!(app.lazy_images);
+        assert!(app.image_picker.is_none());
+
+        let eager = App::new(doc, &opts);
+        assert!(eager.image_picker.is_none());
+        assert_eq!(
+            eager.image_placeholders.get(&1).map(String::as_str),
+            Some("image not extracted")
+        );
+    }
 }

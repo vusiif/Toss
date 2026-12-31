@@ -2,6 +2,7 @@
 
 use std::env;
 use std::process::{Command, Stdio};
+use std::sync::Once;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -137,12 +138,16 @@ fn run_command_with_timeout(mut command: Command, timeout: Duration) -> bool {
     }
 }
 
+static TMUX_PASSTHROUGH: Once = Once::new();
+
 fn detect_tmux_and_outer_protocol_from_env() -> (bool, Option<ProtocolType>) {
     let (is_tmux, proto) = detect_tmux_and_outer_protocol_with(|name| env::var(name).ok());
     if is_tmux {
-        let mut command = Command::new("tmux");
-        command.args(["set", "-p", "allow-passthrough", "on"]);
-        let _ = run_command_with_timeout(command, TMUX_TIMEOUT);
+        TMUX_PASSTHROUGH.call_once(|| {
+            let mut command = Command::new("tmux");
+            command.args(["set", "-p", "allow-passthrough", "on"]);
+            let _ = run_command_with_timeout(command, TMUX_TIMEOUT);
+        });
     }
     (is_tmux, proto)
 }

@@ -166,7 +166,7 @@ version = "1.0"
 
 [dependencies.zip]
 version = "9.1"
-features = ["deflate"]
+features = ["deflate-flate2-zlib-rs"]
 default-features = false
 
 [dev-dependencies.criterion]

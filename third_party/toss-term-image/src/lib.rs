@@ -168,14 +168,103 @@ pub(crate) fn resize_fit(
     Some(resized)
 }
 
+/// Resizes `image` once directly to half-block resolution (`cols x rows*2`)
+/// while preserving the aspect ratio and margin padding implied by `font_size`.
+pub(crate) fn resize_halfblocks(
+    image: &DynamicImage,
+    font_size: FontSize,
+    size: Size,
+) -> Option<DynamicImage> {
+    if image.width() == 0
+        || image.height() == 0
+        || font_size.width == 0
+        || font_size.height == 0
+        || size.width == 0
+        || size.height == 0
+    {
+        return None;
+    }
+
+    let pixel_w = u32::from(size.width).checked_mul(u32::from(font_size.width))?;
+    let pixel_h = u32::from(size.height).checked_mul(u32::from(font_size.height))?;
+    let hb_w = u32::from(size.width);
+    let hb_h = u32::from(size.height).checked_mul(2)?;
+    if pixel_w == 0 || pixel_h == 0 || u64::from(pixel_w) * u64::from(pixel_h) > MAX_ENCODE_PIXELS {
+        return None;
+    }
+
+    let (fit_w, fit_h) = fit_area_proportionally(image.width(), image.height(), pixel_w, pixel_h);
+    let inner_w = ((u64::from(fit_w) * u64::from(hb_w) + u64::from(pixel_w) / 2)
+        / u64::from(pixel_w))
+    .clamp(1, u64::from(hb_w)) as u32;
+    let inner_h = ((u64::from(fit_h) * u64::from(hb_h) + u64::from(pixel_h) / 2)
+        / u64::from(pixel_h))
+    .clamp(1, u64::from(hb_h)) as u32;
+
+    let mut resized = if inner_w == image.width() && inner_h == image.height() {
+        image.clone()
+    } else if inner_w >= image.width() && inner_h >= image.height() {
+        image.resize_exact(inner_w, inner_h, FilterType::Nearest)
+    } else {
+        shrink_exact(image, inner_w, inner_h)
+    };
+    if resized.width() != hb_w || resized.height() != hb_h {
+        let mut bg: DynamicImage = ImageBuffer::from_pixel(hb_w, hb_h, DEFAULT_BACKGROUND).into();
+        imageops::overlay(&mut bg, &resized, 0, 0);
+        resized = bg;
+    }
+    Some(resized)
+}
+
+fn has_translucent_pixel(image: &DynamicImage) -> bool {
+    if !image.color().has_alpha() {
+        return false;
+    }
+    match image {
+        DynamicImage::ImageRgba8(img) => {
+            img.as_raw().as_chunks::<4>().0.iter().any(|p| p[3] != 255)
+        }
+        DynamicImage::ImageLumaA8(img) => {
+            img.as_raw().as_chunks::<2>().0.iter().any(|p| p[1] != 255)
+        }
+        DynamicImage::ImageRgba16(img) => img
+            .as_raw()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] != u16::MAX),
+        DynamicImage::ImageLumaA16(img) => img
+            .as_raw()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|p| p[1] != u16::MAX),
+        DynamicImage::ImageRgba32F(img) => {
+            img.as_raw().as_chunks::<4>().0.iter().any(|p| p[3] < 1.0)
+        }
+        _ => image.pixels().any(|(_, _, pixel)| pixel[3] != 255),
+    }
+}
+
 /// Scales down by averaging, so thin lines and small text fade rather than
 /// drop out. Colours count by their opacity, or whatever hides in transparent
 /// pixels would show up along the edges.
 fn shrink(image: &DynamicImage, width: u32, height: u32) -> DynamicImage {
-    let translucent =
-        image.color().has_alpha() && image.pixels().any(|(_, _, pixel)| pixel[3] != 255);
-    if !translucent {
-        return image.resize(width, height, FilterType::Triangle);
+    shrink_with(image, |img| img.resize(width, height, FilterType::Triangle))
+}
+
+fn shrink_exact(image: &DynamicImage, width: u32, height: u32) -> DynamicImage {
+    shrink_with(image, |img| {
+        img.resize_exact(width, height, FilterType::Triangle)
+    })
+}
+
+fn shrink_with(
+    image: &DynamicImage,
+    scale: impl Fn(&DynamicImage) -> DynamicImage,
+) -> DynamicImage {
+    if !has_translucent_pixel(image) {
+        return scale(image);
     }
     let mut premultiplied = image.to_rgba8();
     for Rgba([r, g, b, a]) in premultiplied.pixels_mut() {
@@ -183,9 +272,7 @@ fn shrink(image: &DynamicImage, width: u32, height: u32) -> DynamicImage {
             *channel = ((u32::from(*channel) * u32::from(*a) + 127) / 255) as u8;
         }
     }
-    let mut resized = DynamicImage::from(premultiplied)
-        .resize(width, height, FilterType::Triangle)
-        .into_rgba8();
+    let mut resized = scale(&DynamicImage::from(premultiplied)).into_rgba8();
     for Rgba([r, g, b, a]) in resized.pixels_mut() {
         let alpha = u32::from(*a).max(1);
         for channel in [r, g, b] {

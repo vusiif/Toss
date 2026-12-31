@@ -307,8 +307,8 @@ required notices/source delivery, and the separate publication decision remain.
 ## Explicit non-goals of this slice
 
 * No publish/upload/install/push; no changes to Rust sources, `Cargo.toml`,
-  `Cargo.lock`, `build.rs`, vendored trees, CI, or README (README stays
-  untouched until after the first release).
+  `Cargo.lock`, `build.rs`, vendored trees, CI, or README during a
+  scripts-only packaging slice.
 * No archive resource caps (user-accepted for v0.1; deferred to v0.2).
 * `TESTING.md` checkboxes are neither required nor marked by this tooling;
   the Rust test suite is not re-run for unchanged sources (scripts-only

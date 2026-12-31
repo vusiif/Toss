@@ -136,6 +136,7 @@ HEVC-only minimal set stands until a real corpus need says otherwise:
 |---|---|---|---|
 | `sevenz-rust2` | Apache-2.0 | Seekable 7z creation on 64-bit targets behind the `archive` feature | YES |
 | `lzma-rust2` | Apache-2.0 | LZMA encoder used by `sevenz-rust2` | YES |
+| `aes` (0.9.4), `hmac` (0.13.0), `pbkdf2` (0.13.0), `sha1` (0.11.0) (+ `cbc`, `cipher`, `cmov`, `ctutils`, `hybrid-array`) | MIT OR Apache-2.0 | WinZip AES decryption callbacks invoked by libarchive behind the `archive` feature | YES |
 | `object` | Apache-2.0 OR MIT | Read-only PE headers and data structures behind the `inspect` feature | YES |
 | `memchr` | Unlicense OR MIT | Byte searching used by `object` and other crates | YES |
 | `windows` (+ its `windows-*` transitive crates) | MIT OR Apache-2.0 | Win32 bindings, behind the `image`/`media` features | YES |
@@ -154,12 +155,12 @@ When the optional `word` feature is enabled (`--features word` or `--features fu
 | Crate / Component | Version | Upstream License | Role | GPL-3.0-or-later compatible |
 |---|---|---|---|---|
 | `doxx` | 0.1.4 (adapted) | MIT | Terminal document viewer & document model (`third_party/doxx`) | YES |
-| `docx-rs` | 0.4.22 (derived) | MIT | Word OpenXML reader ([license](third_party/doxx/LICENSE-docx-rs)) | YES |
+| `docx-rs` (in-tree derived reader) | 0.4.22 (derived) | MIT | Word OpenXML reader embedded in `third_party/doxx/src/document/wordml.rs`, no longer a separate Cargo dependency ([license](third_party/doxx/LICENSE-docx-rs)) | YES |
 | `rwml` | 0.1.5 (reduced) | MIT | Legacy Word reader and DOCX writer ([origin](third_party/rwml/ORIGIN.md), [license](third_party/rwml/LICENSE)) | YES |
 | `cfb` | 0.17.0 | MIT | Compound file access for legacy Word documents | YES |
 | `ratatui` | 0.30.2 | MIT | Terminal UI framework for document viewer | YES |
 | `crossterm` | 0.29.0 | MIT | Terminal manipulation and event handling | YES |
-| `quick-xml` | 0.42.0 | MIT | XML parser for OOXML relationships and equations | YES |
+| `quick-xml` | 0.42.0 (plus build-time 0.41.0 via `wayland-scanner` on Linux) | MIT | XML parser for OOXML relationships, spreadsheets and equations | YES |
 | `image` | 0.25.10 | MIT OR Apache-2.0 | Pure-Rust image decoding (PNG, JPEG, WebP via `image-webp`) for document images | YES |
 | `toss-term-image` (derived from `ratatui-image` 12.0.0) | 0.1.0 (reduced) | MIT | Minimal terminal image widget and protocol encoder ([origin](third_party/toss-term-image/ORIGIN.md), [license](third_party/toss-term-image/LICENSE)) | YES |
 | `zip` | 9.10.1 | MIT | Bounded ZIP reader for docx packages | YES |

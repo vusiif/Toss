@@ -108,7 +108,8 @@ pub(super) fn c_toolchain_fingerprint() -> String {
 }
 
 fn cc_flag(flag: &str) -> Option<String> {
-    let output = Command::new("cc").arg(flag).output().ok()?;
+    let compiler = env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let output = Command::new(&compiler).arg(flag).output().ok()?;
     if !output.status.success() {
         return None;
     }
