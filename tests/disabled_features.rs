@@ -24,6 +24,7 @@ fn check_disabled(name: &str, commands: &[&[&str]]) {
         include_bytes!("corpus/archive/valid/simple.zip"),
     )
     .unwrap();
+    fs::write(root.join("note.log.gz"), [0x1f, 0x8b, 0x08, 0x00]).unwrap();
 
     for args in commands {
         let output = Command::new(env!("CARGO_BIN_EXE_toss"))
@@ -34,7 +35,7 @@ fn check_disabled(name: &str, commands: &[&[&str]]) {
         assert_eq!(output.status.code(), Some(3), "{args:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
         assert!(!output.stderr.is_empty(), "{args:?}: missing diagnostic");
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 4, "{args:?}");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 5, "{args:?}");
     }
 }
 
@@ -49,6 +50,9 @@ fn disabled_archive_refuses_automatic_and_explicit_actions() {
             &["test", "sample.zip"],
             &["extract", "sample.zip"],
             &["extract", "--max-total-bytes", "1", "sample.zip"],
+            &["note.log.gz"],
+            &["extract", "note.log.gz"],
+            &["test", "note.log.gz"],
             &["folder"],
             &["pack", "folder"],
         ],

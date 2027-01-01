@@ -19,6 +19,7 @@ may support fewer features.
 | Input | Default action |
 |---|---|
 | ZIP, 7z, RAR, TAR, TAR.GZ, TGZ, TAR.XZ, TXZ | Extract beside the archive into a new directory |
+| Standalone GZ, XZ | Decompress beside the input into a new file |
 | Directory | Create a 7z archive |
 | JPEG, PNG, BMP, GIF, WebP, TIFF, ICO | Open the image viewer |
 | MP4, MKV, WebM, AVI, MOV, MP3, FLAC, WAV | Attempt playback on the platform's media backend |
@@ -105,6 +106,7 @@ unknown verbs as paths and may automatically extract the following archive.
 .\toss.exe view server.log
 .\toss.exe play music.flac
 .\toss.exe info unknown.bin
+.\toss.exe info --json .\photo.png .\paper.pdf
 .\toss.exe info .\program.exe .\library.dll
 .\toss.exe info --verify-signature .\program.exe
 .\toss.exe info .\package.msi
@@ -121,7 +123,14 @@ explicit algorithm flag (`--sha256`, `--sha1`, `--crc32`) computes the selected
 digests in a single pass and prints labelled `<alg>:<hex>` values per file.
 
 With the `inspect` feature (included in `full`), `toss info` recognises Windows
-PE images by their headers on Windows and Linux. It reports PE32 or PE32+,
+PE images by their headers on Windows and Linux.
+
+For common formats, explicit `toss info` also reads bounded headers (without
+opening a viewer or decompressing archives) to add a compact summary such as
+image format and dimensions (plus ICO image count and TIFF page count), PDF
+version and page/encryption status, WAV/FLAC sample rate and channels, and
+archive container format (plus ZIP entry count). Pass `toss info --json <path> ...`
+to print one JSON object per input line with the metadata fields and `details`. It reports PE32 or PE32+,
 EXE or DLL, machine type, subsystem, embedded file version, product and
 company when available. `Imports` and `Delay imports` list ordinary and
 delay-loaded libraries separately (up to 128 names per table). Toss reads
@@ -237,6 +246,12 @@ the blocks, index and footer. XZ files must include a supported data check
 (CRC32, CRC64 or SHA-256). The XZ decoder has a 96 MiB memory limit, including
 its dictionary. This limit applies only to the decoder. XZ stream padding
 may contain up to 1 MiB of zeros in groups of four bytes.
+
+Standalone `.gz` and `.xz` files (such as `server.log.gz` or `dump.sql.xz`)
+decompress to a single file beside the input (`server.log`, `dump.sql`) under
+the same output-size caps, 96 MiB XZ memory limit, trailer checks and
+no-overwrite staging rules. Use `toss test server.log.gz` to verify a
+standalone compressed file without writing output.
 
 When passing multiple paths without an explicit command, Toss processes them in
 order and continues after an individual error. Per-file results and a final

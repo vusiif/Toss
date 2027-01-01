@@ -393,4 +393,27 @@ mod inspect {
         assert_eq!(field(&text, "Imports"), "invalid");
         assert_eq!(field(&text, "Certificate table"), "invalid");
     }
+
+    #[test]
+    fn pe_info_json_includes_structured_pe_details() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.dll");
+        fs::write(&path, image(X64, true, 2)).unwrap();
+
+        let output = Command::new(env!("CARGO_BIN_EXE_toss"))
+            .args(["info", "--json", "--verify-signature"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["detected_type"], "Windows PE");
+        assert_eq!(value["details"]["pe_format"], "PE32+");
+        assert_eq!(value["details"]["image_kind"], "DLL");
+        assert_eq!(value["details"]["machine"], "x86-64");
+        assert_eq!(value["details"]["subsystem"], "Windows GUI");
+        assert!(value["details"]["embedded_signature"].as_str().is_some());
+        assert!(value["details"]["catalog_signature"].as_str().is_some());
+    }
 }

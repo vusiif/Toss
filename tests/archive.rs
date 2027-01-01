@@ -19,6 +19,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "archive/compressed.rs"]
+mod compressed;
 #[path = "archive/tar.rs"]
 mod tar;
 

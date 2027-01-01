@@ -6,8 +6,9 @@ mod xz;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::rc::Rc;
 
 use flate2::bufread::GzDecoder;
@@ -125,6 +126,66 @@ impl Stream {
         }
         Ok(())
     }
+}
+
+/// Decompress a single standalone gzip or XZ file into `sink`, enforcing a
+/// hard uncompressed output cap and verifying the full stream trailer before
+/// returning.
+pub fn decode_single_file(
+    path: &Path,
+    mut sink: impl Write,
+    limit: u64,
+) -> Result<u64, ArchiveError> {
+    let file =
+        std::fs::File::open(path).map_err(|err| ArchiveError::BackendFailure(err.to_string()))?;
+    let mut input = BufReader::new(file);
+    let prefix = input
+        .fill_buf()
+        .map_err(|err| ArchiveError::BackendFailure(err.to_string()))?;
+    let mut decoder = if prefix.starts_with(&[0x1f, 0x8b]) {
+        Decoder::Gzip(GzDecoder::new(input))
+    } else if prefix.starts_with(b"\xfd7zXZ\0") {
+        Decoder::Xz(xz::Xz::new(input)?)
+    } else {
+        return Err(ArchiveError::CorruptArchive(
+            "not a valid gzip or XZ stream".into(),
+        ));
+    };
+
+    let mut buffer = vec![0_u8; 64 * 1024];
+    let mut written: u64 = 0;
+    loop {
+        let remaining = limit - written;
+        // Read one byte past the limit to distinguish exact EOF from excess.
+        let want = remaining.saturating_add(1).min(buffer.len() as u64) as usize;
+        let n = match &mut decoder {
+            Decoder::Gzip(d) => d.read(&mut buffer[..want]).map_err(gzip_error)?,
+            Decoder::Xz(d) => d.read(&mut buffer[..want])?,
+        };
+        if n == 0 {
+            break;
+        }
+        if n as u64 > remaining {
+            return Err(ArchiveError::BudgetExceeded(format!(
+                "decompressed file exceeds {limit} bytes"
+            )));
+        }
+        sink.write_all(&buffer[..n])
+            .map_err(|err| ArchiveError::BackendFailure(err.to_string()))?;
+        written += n as u64;
+    }
+
+    if let Decoder::Gzip(d) = &mut decoder
+        && !d.get_mut().fill_buf().map_err(gzip_error)?.is_empty()
+    {
+        return Err(ArchiveError::CorruptArchive(
+            "unexpected data after gzip member".into(),
+        ));
+    }
+
+    sink.flush()
+        .map_err(|err| ArchiveError::BackendFailure(err.to_string()))?;
+    Ok(written)
 }
 
 /// The reader retains the Rc through archive_read_free. The C side borrows

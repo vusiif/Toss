@@ -24,6 +24,7 @@ use crate::core::input::Input;
 pub enum Kind {
     Directory,
     Archive,
+    Compressed,
     #[cfg(feature = "content-detection")]
     CorruptArchive,
     Image,
@@ -46,6 +47,7 @@ impl Kind {
         match self {
             Self::Directory => Some("directory compression"),
             Self::Archive => Some("archive extraction"),
+            Self::Compressed => Some("file decompression"),
             #[cfg(feature = "content-detection")]
             Self::CorruptArchive => Some("archive extraction"),
             Self::Image => Some("image viewing"),
@@ -63,6 +65,7 @@ impl Kind {
         match self {
             Self::Directory => "directory",
             Self::Archive => "archive",
+            Self::Compressed => "compressed file",
             #[cfg(feature = "content-detection")]
             Self::CorruptArchive => "archive",
             Self::Image => "image",
@@ -339,9 +342,10 @@ fn kind_from_extension(path: &Path) -> Option<Kind> {
     let extension = path.extension()?.to_str()?;
 
     match extension.to_ascii_lowercase().as_str() {
-        // The reader checks TAR headers. A standalone .gz or .xz is not a TAR hint.
+        // Compound .tar.gz/.tar.xz stay archives; standalone .gz/.xz are single files.
         "zip" | "7z" | "rar" | "tar" | "tgz" | "txz" => Some(Kind::Archive),
         "gz" | "xz" if compressed_tar_stem(path).is_some() => Some(Kind::Archive),
+        "gz" | "xz" => Some(Kind::Compressed),
         // v0.1 images (§18.3)
         "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" | "tif" | "tiff" | "ico" => {
             Some(Kind::Image)
@@ -482,6 +486,8 @@ mod tests {
             ("a.TXZ", Kind::Archive),
             ("a.Tar.Xz", Kind::Archive),
             ("a.Tar.GZ", Kind::Archive),
+            ("server.log.gz", Kind::Compressed),
+            ("dump.sql.XZ", Kind::Compressed),
             ("a.jpg", Kind::Image),
             ("a.jpeg", Kind::Image),
             ("a.png", Kind::Image),

@@ -11,7 +11,7 @@
 //! the reader, because releasing is tied to the value leaving scope rather
 //! than to a code path (§31).
 
-mod compressed;
+pub(crate) mod compressed;
 
 use std::cell::RefCell;
 use std::io::{BufReader, Write};

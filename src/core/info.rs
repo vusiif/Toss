@@ -9,9 +9,11 @@
 //! modified time. The detected type is supplied by the caller, because
 //! classification belongs to `detection/` and must not be duplicated here.
 
-use std::fmt::{self, Display};
+use std::fmt::{self, Display, Write as _};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) use super::info_probe::probe_summary;
 
 /// What is known about one path, gathered without touching file contents.
 #[derive(Debug)]
@@ -41,6 +43,61 @@ impl Facts<'_> {
         .to_string()
     }
 
+    /// Render the base report followed by format-specific key/value details.
+    pub fn render_with_details(&self, detected: &str, details: &[(String, String)]) -> String {
+        let mut out = self.render(detected);
+        for (label, value) in details {
+            let _ = writeln!(out, "{label:<13}: {value}");
+        }
+        out
+    }
+
+    /// Render the metadata and details as a single-line JSON object.
+    pub fn render_json(&self, detected: &str, details: &[(String, String)]) -> String {
+        let name = self.path.file_name().map_or(self.path, Path::new);
+        let mut out = String::with_capacity(256);
+        out.push_str("{\"filename\":");
+        crate::core::json::push_str(&mut out, &name.to_string_lossy());
+        out.push_str(",\"path\":");
+        crate::core::json::push_str(&mut out, &self.path.to_string_lossy());
+        out.push_str(",\"size\":");
+        match (self.is_dir, self.size) {
+            (false, Some(bytes)) => {
+                let _ = write!(out, "{bytes}");
+            }
+            _ => out.push_str("null"),
+        }
+        out.push_str(",\"is_directory\":");
+        out.push_str(if self.is_dir { "true" } else { "false" });
+        out.push_str(",\"extension\":");
+        match self.path.extension() {
+            Some(ext) => crate::core::json::push_str(&mut out, &ext.to_string_lossy()),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"detected_type\":");
+        crate::core::json::push_str(&mut out, detected);
+        out.push_str(",\"modified_time\":");
+        match self.modified {
+            Some(time) => {
+                let formatted = format_time(Some(time)).to_string();
+                crate::core::json::push_str(&mut out, &formatted);
+            }
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"details\":{");
+        for (index, (label, value)) in details.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            let key = json_detail_key(label);
+            crate::core::json::push_str(&mut out, &key);
+            out.push(':');
+            crate::core::json::push_str(&mut out, value);
+        }
+        out.push_str("}}");
+        out
+    }
+
     fn size_line(&self) -> impl Display + '_ {
         fmt::from_fn(|f| match (self.is_dir, self.size) {
             (true, _) => f.write_str("(directory)"),
@@ -61,6 +118,31 @@ pub fn gather(path: &Path) -> Facts<'_> {
         is_dir: metadata.as_ref().is_some_and(|meta| meta.is_dir()),
         modified: metadata.as_ref().and_then(|meta| meta.modified().ok()),
     }
+}
+
+/// Parse `{label:<13}: {value}` lines produced by PE/MSI inspection into pairs.
+#[cfg(feature = "inspect")]
+pub(crate) fn parse_detail_lines(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            let key = key.trim();
+            let value = value.trim();
+            (!key.is_empty()).then(|| (key.to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+fn json_detail_key(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    for ch in label.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_owned()
 }
 
 fn field(f: &mut fmt::Formatter<'_>, label: &str, value: impl Display) -> fmt::Result {

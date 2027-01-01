@@ -1,5 +1,19 @@
 # Toss 验收记录
 
+## 2027-01-01 第四批 T0 应急功能收尾（独立 `.gz`/`.xz` 解压与 `toss info` 摘要 / `--json`）
+
+基于 `31d2a170`，完成 2026-12-30 审查 T0 剩余两项零新增依赖功能（T0-5、T0-6），未新增任何第三方 crate，未发版。
+
+- **T0-5 独立 `.gz` / `.xz` 单文件解压与校验**（[detection/mod.rs](src/detection/mod.rs)、[compressed.rs](src/backend/archive/libarchive/reader/compressed.rs)、[handlers/archive.rs](src/handlers/archive.rs)、[dispatch/mod.rs](src/dispatch/mod.rs)、[tests/archive/compressed.rs](tests/archive/compressed.rs)、[tests/disabled_features.rs](tests/disabled_features.rs)）：
+  - 新增 `Kind::Compressed`（仅匹配独立 `.gz`/`.xz`，保留 `.tar.gz`/`.tar.xz`/`.tgz`/`.txz` 的 `Kind::Archive` 路由及非 TAR 拒绝契约）；
+  - 复用 `GzDecoder` 与 96 MiB 内存上限 `Xz`，严格校验 `--max-file-bytes`/`--max-total-bytes`、CRC/footer、4 字节对齐零填充并拒绝尾随垃圾与拼接多流；同卷临时目录落盘后原子无覆盖发布；支持自动模式、`extract` 与 `test`，并拒绝 `--password-stdin`。
+- **T0-6 `toss info` 格式摘要与 `--json`**（[json.rs](src/core/json.rs)、[info_probe.rs](src/core/info_probe.rs)、[info.rs](src/core/info.rs)、[inspect.rs](src/backend/inspect.rs)、[cli/mod.rs](src/cli/mod.rs)、[tests/info.rs](tests/info.rs)、[tests/pe_info.rs](tests/pe_info.rs)）：
+  - 抽离零依赖 RFC 8259 转义供 `list --json` 与 `info --json` 共用；
+  - 显式 `toss info` 新增有界、只读、FIFO 安全、损坏静默降级的格式摘要（PNG/JPEG/GIF/BMP/WebP/ICO/TIFF 尺寸与页数/动图标记、PDF 版本/页数/加密状态、WAV/FLAC 音频头、ZIP EOCD 条目数与归档/压缩格式），并支持单行 NDJSON 输出（完整保留 PE/MSI 字段与 `--verify-signature` 兼容）。
+- **双端全量验收**（Rust `1.101.0`）：
+  - Windows x64：全功能 **584 通过 / 0 失败 / 7 忽略**、最小构建 **196 通过 / 0 失败 / 4 忽略**、`doxx` **70**、`rwml` **288**、`toss-term-image` **24**、`toss-sheet` **117**；`fmt --check` 及全特性/最小/单项特性（含 `archive`/`pdf`/`inspect`/`epub`/`word`/`word-pdf`）严格 Clippy 全部通过；发布版 EXE `23,673,344` 字节（较 `31d2a170` +59.5 KiB）。
+  - Linux WSL（`lin.sh`）：全功能 **587 通过 / 0 失败 / 4 忽略**、`doxx` **72**、`toss-term-image` **24**；严格 Clippy 通过；发布版 `36,492,096` 字节（较 `31d2a170` +43.0 KiB）。
+
 ## 2026-12-31 第三批 T0 应急功能拓展与 CLI 回归补强
 
 基于 `49c62c58`，落地 2026-12-30 审查第三批中的 4 项零新增依赖 T0 能力及图片 CLI 回归测试，未新增任何第三方 crate，未发版。

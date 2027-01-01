@@ -45,7 +45,15 @@ pub fn run(command: Command) -> Result<(), TossError> {
                 may_ask(&paths)
             };
             for input in resolve_inputs(&paths)? {
-                crate::handlers::archive::extract_with_options(input.path(), options, passwords)?;
+                if detection::classify(&input) == Kind::Compressed {
+                    crate::handlers::archive::decompress(input.path(), options)?;
+                } else {
+                    crate::handlers::archive::extract_with_options(
+                        input.path(),
+                        options,
+                        passwords,
+                    )?;
+                }
             }
             Ok(())
         }
@@ -72,6 +80,11 @@ pub fn run(command: Command) -> Result<(), TossError> {
             if verb == Verb::View && kind != Kind::Pdf {
                 return Err(TossError::invalid_arguments(
                     "`view --password-stdin` requires a PDF file",
+                ));
+            }
+            if verb == Verb::Test && kind == Kind::Compressed {
+                return Err(TossError::invalid_arguments(
+                    "--password-stdin is not supported for standalone .gz/.xz files",
                 ));
             }
             route(Some(verb), &input, || kind, PasswordSource::Stdin)
@@ -232,9 +245,24 @@ fn route(
     match verb {
         // `toss extract archive.7z` — the verb states the action outright
         // (§4.2), so it goes straight to the handler that performs it.
-        Some(Verb::Extract) => crate::handlers::archive::extract(input.path(), passwords),
+        Some(Verb::Extract) => {
+            if classify() == Kind::Compressed {
+                crate::handlers::archive::decompress(
+                    input.path(),
+                    crate::cli::ExtractOptions::default(),
+                )
+            } else {
+                crate::handlers::archive::extract(input.path(), passwords)
+            }
+        }
         Some(Verb::List) => crate::handlers::archive::list(input.path(), passwords),
-        Some(Verb::Test) => crate::handlers::archive::verify(input.path(), passwords),
+        Some(Verb::Test) => {
+            if classify() == Kind::Compressed {
+                crate::handlers::archive::verify_compressed(input.path())
+            } else {
+                crate::handlers::archive::verify(input.path(), passwords)
+            }
+        }
 
         // `toss pack folder/` — same, and the handler is the one that says
         // whether the input is something a directory packer can use (§4.2).
@@ -269,22 +297,47 @@ fn route(
 
         // Only explicit inspection opts into extra reads. Automatic mode
         // keeps its original routing and metadata fallback.
-        Some(Verb::Info { verify_signature }) => {
+        Some(Verb::Info {
+            verify_signature,
+            json,
+        }) => {
             let facts = info::gather(input.path());
             #[cfg(feature = "inspect")]
             if let Input::File(path) = input
-                && let Some(report) =
-                    crate::backend::inspect::report(path, &facts, verify_signature)
+                && let Some((detected, extra)) =
+                    crate::backend::inspect::probe(path, verify_signature)
             {
-                log::out(&report);
+                if json {
+                    let details = info::parse_detail_lines(&extra);
+                    log::out(&facts.render_json(detected, &details));
+                } else {
+                    let mut report = facts.render(detected);
+                    report.push_str(&extra);
+                    log::out(&report);
+                }
                 return Ok(());
             }
-            let mut report = facts.render(classify().label());
+            let detected = classify().label();
+            let mut details = if let Input::File(path) = input {
+                info::probe_summary(path, detected)
+            } else {
+                Vec::new()
+            };
             if verify_signature {
-                report.push_str("Embedded signature: not checked (no readable PE image)\n");
-                report.push_str("Catalog signature: not checked (no readable PE image)\n");
+                details.push((
+                    "Embedded signature".to_owned(),
+                    "not checked (no readable PE image)".to_owned(),
+                ));
+                details.push((
+                    "Catalog signature".to_owned(),
+                    "not checked (no readable PE image)".to_owned(),
+                ));
             }
-            log::out(&report);
+            if json {
+                log::out(&facts.render_json(detected, &details));
+            } else {
+                log::out(&facts.render_with_details(detected, &details));
+            }
             Ok(())
         }
 
@@ -294,6 +347,10 @@ fn route(
             // `toss archive.7z` — the classifier already decided what this
             // is (§6), and dispatch exists to hand that decision onward (§9).
             Kind::Archive => crate::handlers::archive::extract(input.path(), passwords),
+            Kind::Compressed => crate::handlers::archive::decompress(
+                input.path(),
+                crate::cli::ExtractOptions::default(),
+            ),
             #[cfg(feature = "content-detection")]
             Kind::CorruptArchive if cfg!(feature = "archive") => Err(TossError::CorruptInput {
                 path: input.path().to_path_buf(),
@@ -449,6 +506,7 @@ mod tests {
         let res = run(Command::Explicit {
             verb: Verb::Info {
                 verify_signature: false,
+                json: false,
             },
             args: vec![manifest("Cargo.toml")],
         });

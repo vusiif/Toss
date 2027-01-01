@@ -29,7 +29,7 @@ pub enum Verb {
     Pack,
     Play,
     View,
-    Info { verify_signature: bool },
+    Info { verify_signature: bool, json: bool },
     Hash,
 }
 
@@ -44,6 +44,7 @@ impl Verb {
         Verb::View,
         Verb::Info {
             verify_signature: false,
+            json: false,
         },
         Verb::Hash,
     ];
@@ -63,6 +64,7 @@ impl Verb {
             "view" => Some(Self::View),
             "info" => Some(Self::Info {
                 verify_signature: false,
+                json: false,
             }),
             "hash" => Some(Self::Hash),
             _ => None,
@@ -201,8 +203,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
         return parse_hash(&args[1..]);
     }
 
+    if args.first().is_some_and(|arg| arg == "info") {
+        return parse_info(&args[1..]);
+    }
+
     let allow_verb = args[0] != "--";
-    let mut verify_signature = false;
     let mut password_stdin = false;
     let mut positionals: Vec<OsString> = Vec::new();
     let mut options_ended = false;
@@ -219,18 +224,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
         if is_option(&arg) {
             if arg == "--help" || arg == "-h" {
                 return Ok(Command::Help);
-            }
-            if arg == "--verify-signature" && positionals.first().is_some_and(|v| v == "info") {
-                if !cfg!(feature = "inspect") {
-                    return Err(TossError::invalid_arguments(
-                        "--verify-signature requires the inspect feature",
-                    ));
-                }
-                if verify_signature {
-                    return Err(TossError::invalid_arguments("duplicate --verify-signature"));
-                }
-                verify_signature = true;
-                continue;
             }
             if arg == PASSWORD_STDIN
                 && positionals
@@ -291,15 +284,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, TossEr
         });
     }
 
-    let Some(mut verb) = Verb::from_os_str(leading) else {
+    let Some(verb) = Verb::from_os_str(leading) else {
         return Ok(Command::Automatic {
             paths: to_paths(&positionals),
         });
     };
 
-    if verify_signature {
-        verb = Verb::Info { verify_signature };
-    }
     let inputs = to_paths(&positionals[1..]);
     if inputs.is_empty() {
         return Err(TossError::invalid_arguments(format!(
@@ -372,6 +362,9 @@ Extraction options (after extract; sizes are decimal bytes):
 Listing options (after list):
   --json               write archive members as JSON
   --filter TEXT        only show members whose path contains TEXT
+
+Info options (after info):
+  --json               write file facts and format summary as JSON
 
 Hash options (after hash; default prints bare SHA-256):
   --sha256             include labelled sha256:<hex>
@@ -482,7 +475,8 @@ mod tests {
             parse_args(&["info", "--", flag]).unwrap(),
             Command::Explicit {
                 verb: Verb::Info {
-                    verify_signature: false
+                    verify_signature: false,
+                    json: false,
                 },
                 args: vec![PathBuf::from(flag)]
             }
@@ -493,7 +487,8 @@ mod tests {
                 parsed.unwrap(),
                 Command::Explicit {
                     verb: Verb::Info {
-                        verify_signature: true
+                        verify_signature: true,
+                        json: false,
                     },
                     args: vec!["a".into(), "-b".into()]
                 }
@@ -502,6 +497,45 @@ mod tests {
             assert!(parsed.is_err());
         }
         assert_eq!(usage().contains(flag), cfg!(feature = "inspect"));
+    }
+
+    #[test]
+    fn info_json_flag_is_scoped_to_info_and_rejects_duplicates() {
+        assert_eq!(
+            parse_args(&["info", "--json", "a.png", "b.pdf"]).unwrap(),
+            Command::Explicit {
+                verb: Verb::Info {
+                    verify_signature: false,
+                    json: true,
+                },
+                args: vec!["a.png".into(), "b.pdf".into()],
+            }
+        );
+        assert_eq!(
+            parse_args(&["info", "--", "--json"]).unwrap(),
+            Command::Explicit {
+                verb: Verb::Info {
+                    verify_signature: false,
+                    json: false,
+                },
+                args: vec!["--json".into()],
+            }
+        );
+        assert!(parse_args(&["info", "--json"]).is_err());
+        assert!(parse_args(&["info", "--json", "--json", "a.png"]).is_err());
+        assert!(parse_args(&["info", "--bogus", "a.png"]).is_err());
+        if cfg!(feature = "inspect") {
+            assert_eq!(
+                parse_args(&["info", "--json", "--verify-signature", "a.exe"]).unwrap(),
+                Command::Explicit {
+                    verb: Verb::Info {
+                        verify_signature: true,
+                        json: true,
+                    },
+                    args: vec!["a.exe".into()],
+                }
+            );
+        }
     }
 
     #[test]
@@ -845,6 +879,67 @@ fn parse_hash(args: &[OsString]) -> Result<Command, TossError> {
     } else {
         Ok(Command::Hash { paths, options })
     }
+}
+
+fn parse_info(args: &[OsString]) -> Result<Command, TossError> {
+    let mut verify_signature = false;
+    let mut json = false;
+    let mut paths = Vec::new();
+    let mut ended = false;
+    for arg in args {
+        if ended {
+            paths.push(PathBuf::from(arg));
+            continue;
+        }
+        if arg == "--" {
+            ended = true;
+            continue;
+        }
+        if arg == "--help" || arg == "-h" {
+            return Ok(Command::Help);
+        }
+        if !is_option(arg) {
+            paths.push(PathBuf::from(arg));
+            continue;
+        }
+        let name = arg.to_str().unwrap_or_default();
+        match name {
+            "--json" => {
+                if json {
+                    return Err(TossError::invalid_arguments("duplicate --json"));
+                }
+                json = true;
+            }
+            "--verify-signature" => {
+                if !cfg!(feature = "inspect") {
+                    return Err(TossError::invalid_arguments(
+                        "--verify-signature requires the inspect feature",
+                    ));
+                }
+                if verify_signature {
+                    return Err(TossError::invalid_arguments("duplicate --verify-signature"));
+                }
+                verify_signature = true;
+            }
+            _ => {
+                return Err(TossError::invalid_arguments(format!(
+                    "unknown option: {name}"
+                )));
+            }
+        }
+    }
+    if paths.is_empty() {
+        return Err(TossError::invalid_arguments(
+            "`info` needs at least one input",
+        ));
+    }
+    Ok(Command::Explicit {
+        verb: Verb::Info {
+            verify_signature,
+            json,
+        },
+        args: paths,
+    })
 }
 
 #[cfg(test)]

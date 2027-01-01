@@ -60,7 +60,8 @@ pub fn list_with_options(
         let mut out = BufWriter::new(std::io::stdout().lock());
         if options.json {
             write!(out, "{{\"archive\":").map_err(TossError::Io)?;
-            write_json_string(&mut out, &path.to_string_lossy()).map_err(TossError::Io)?;
+            crate::core::json::write_str(&mut out, &path.to_string_lossy())
+                .map_err(TossError::Io)?;
             write!(out, ",\"entries\":[").map_err(TossError::Io)?;
             let mut first = true;
             for entry in entries.into_iter().filter(matches) {
@@ -81,7 +82,7 @@ pub fn list_with_options(
                     None => write!(out, "null").map_err(TossError::Io)?,
                 }
                 write!(out, ",\"path\":").map_err(TossError::Io)?;
-                write_json_string(&mut out, &entry.path.to_string_lossy())
+                crate::core::json::write_str(&mut out, &entry.path.to_string_lossy())
                     .map_err(TossError::Io)?;
                 write!(out, "}}").map_err(TossError::Io)?;
             }
@@ -102,28 +103,6 @@ pub fn list_with_options(
         }
         out.flush().map_err(TossError::Io)
     }
-}
-
-#[cfg(feature = "archive")]
-fn write_json_string(out: &mut impl std::io::Write, value: &str) -> std::io::Result<()> {
-    out.write_all(b"\"")?;
-    for ch in value.chars() {
-        match ch {
-            '"' => out.write_all(b"\\\"")?,
-            '\\' => out.write_all(b"\\\\")?,
-            '\u{08}' => out.write_all(b"\\b")?,
-            '\u{0C}' => out.write_all(b"\\f")?,
-            '\n' => out.write_all(b"\\n")?,
-            '\r' => out.write_all(b"\\r")?,
-            '\t' => out.write_all(b"\\t")?,
-            c if (c as u32) < 0x20 => write!(out, "\\u{:04x}", c as u32)?,
-            c => {
-                let mut buf = [0_u8; 4];
-                out.write_all(c.encode_utf8(&mut buf).as_bytes())?;
-            }
-        }
-    }
-    out.write_all(b"\"")
 }
 
 /// Report success only after the final member and compression trailer.
@@ -161,6 +140,116 @@ pub fn verify(path: &Path, passwords: PasswordSource) -> Result<(), TossError> {
         })?;
         writeln!(std::io::stdout().lock(), "Tested {path:?}: {count} entries")
             .map_err(TossError::Io)
+    }
+}
+
+/// Verify a standalone `.gz` or `.xz` file by streaming it to a sink under the
+/// default output cap and checking the compression trailer.
+pub fn verify_compressed(path: &Path) -> Result<(), TossError> {
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = path;
+        Err(TossError::not_implemented("file decompression"))
+    }
+    #[cfg(feature = "archive")]
+    {
+        use std::io::Write;
+
+        if !crate::core::input::metadata(path)?.is_file() {
+            return Err(TossError::invalid_arguments(
+                "test requires a compressed file",
+            ));
+        }
+        let limits = archive::budget::ExtractionLimits::default();
+        let limit = limits.file_bytes.min(limits.total_bytes);
+        let bytes = archive::libarchive::reader::compressed::decode_single_file(
+            path,
+            std::io::sink(),
+            limit,
+        )
+        .map_err(|err| match err {
+            archive::ArchiveError::BudgetExceeded(context) => TossError::other(format!(
+                "decompression verification limit exceeded: {context}"
+            )),
+            other => super::translate(other, path),
+        })?;
+        writeln!(std::io::stdout().lock(), "Tested {path:?}: {bytes} bytes").map_err(TossError::Io)
+    }
+}
+
+/// Decompress a standalone `.gz` or `.xz` file beside itself without
+/// replacing an existing output file.
+pub fn decompress(path: &Path, options: crate::cli::ExtractOptions) -> Result<(), TossError> {
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = (path, options);
+        Err(TossError::not_implemented("file decompression"))
+    }
+    #[cfg(feature = "archive")]
+    {
+        use std::fs::File;
+        use std::io::BufWriter;
+
+        if options.password_stdin {
+            return Err(TossError::invalid_arguments(
+                "--password-stdin is not supported for standalone .gz/.xz files",
+            ));
+        }
+        if !crate::core::input::metadata(path)?.is_file() {
+            return Err(TossError::invalid_arguments(
+                "extract requires a compressed file",
+            ));
+        }
+        let destination = compressed_output_path(path);
+        let parent = super::canonical_parent(&destination)?;
+        let destination = parent.join(
+            destination
+                .file_name()
+                .ok_or_else(|| TossError::invalid_arguments("input has no output name"))?,
+        );
+        super::check_output_absent(&destination)?;
+
+        let stage = tempfile::Builder::new()
+            .prefix(".toss-decompress-")
+            .tempdir_in(&parent)
+            .map_err(|err| TossError::from_io(&parent, err))?;
+        let temporary = stage.path().join("output");
+        let limit = options.limits.file_bytes.min(options.limits.total_bytes);
+        let outcome = File::create(&temporary)
+            .map_err(|err| TossError::from_io(&temporary, err))
+            .and_then(|file| {
+                let mut writer = BufWriter::new(file);
+                let bytes = archive::libarchive::reader::compressed::decode_single_file(
+                    path,
+                    &mut writer,
+                    limit,
+                )
+                .map_err(|err| super::translate(err, path))?;
+                drop(writer);
+                super::publish_no_replace(&temporary, &destination)?;
+                Ok(bytes)
+            });
+
+        match outcome {
+            Ok(bytes) => {
+                log::out(&format!(
+                    "Decompressed {} bytes to {}",
+                    bytes,
+                    destination.display()
+                ));
+                Ok(())
+            }
+            Err(err) => {
+                let residual = stage.path().to_path_buf();
+                if let Err(cleanup) = stage.close() {
+                    return Err(TossError::other(format!(
+                        "{err}; could not remove this operation's temporary output {}: {cleanup}",
+                        residual.display()
+                    )));
+                }
+                Err(err)
+            }
+        }
     }
 }
 
@@ -366,11 +455,33 @@ fn output_root(archive: &Path) -> PathBuf {
     archive.with_file_name(fallback)
 }
 
+/// `server.log.gz` -> `server.log`, `dump.sql.xz` -> `dump.sql` beside the
+/// input file. Falls back to `<name>-decompressed` if stripping would yield
+/// `.`, `..`, or the input name itself.
+#[cfg_attr(not(feature = "archive"), allow(dead_code))]
+fn compressed_output_path(path: &Path) -> PathBuf {
+    let Some(file_name) = path.file_name() else {
+        return path.to_path_buf();
+    };
+
+    if let Some(stem) = path
+        .file_stem()
+        .filter(|stem| *stem != "." && *stem != "..")
+        && stem != file_name
+    {
+        return path.with_file_name(stem);
+    }
+
+    let mut fallback = file_name.to_os_string();
+    fallback.push("-decompressed");
+    path.with_file_name(fallback)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::output_root;
+    use super::{compressed_output_path, output_root};
 
     #[test]
     fn the_output_directory_sits_beside_the_archive_with_its_name() {
@@ -441,5 +552,25 @@ mod tests {
         let destination = output_root(Path::new("/tmp/.7z"));
 
         assert_ne!(destination, PathBuf::from("/tmp/.7z"));
+    }
+
+    #[test]
+    fn standalone_compressed_output_strips_outer_suffix_safely() {
+        let cases = [
+            ("/tmp/server.log.gz", "server.log"),
+            ("/tmp/dump.sql.XZ", "dump.sql"),
+            ("/tmp/README.gz", "README"),
+            ("/tmp/..gz", "..gz-decompressed"),
+            ("/tmp/...xz", "...xz-decompressed"),
+            ("/tmp/.gz", ".gz-decompressed"),
+        ];
+        for (input, expected) in cases {
+            let destination = compressed_output_path(Path::new(input));
+            assert_eq!(
+                destination.file_name().and_then(|name| name.to_str()),
+                Some(expected),
+                "wrong destination for {input}"
+            );
+        }
     }
 }
