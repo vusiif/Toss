@@ -122,15 +122,15 @@ and writes one lowercase SHA-256 digest per line, in input order. Passing any
 explicit algorithm flag (`--sha256`, `--sha1`, `--crc32`) computes the selected
 digests in a single pass and prints labelled `<alg>:<hex>` values per file.
 
-With the `inspect` feature (included in `full`), `toss info` recognises Windows
-PE images by their headers on Windows and Linux.
-
 For common formats, explicit `toss info` also reads bounded headers (without
 opening a viewer or decompressing archives) to add a compact summary such as
 image format and dimensions (plus ICO image count and TIFF page count), PDF
 version and page/encryption status, WAV/FLAC sample rate and channels, and
 archive container format (plus ZIP entry count). Pass `toss info --json <path> ...`
-to print one JSON object per input line with the metadata fields and `details`. It reports PE32 or PE32+,
+to print one JSON object per input line with the metadata fields and `details`.
+
+With the `inspect` feature (included in `full`), `toss info` recognises Windows
+PE images by their headers on Windows and Linux. It reports PE32 or PE32+,
 EXE or DLL, machine type, subsystem, embedded file version, product and
 company when available. `Imports` and `Delay imports` list ordinary and
 delay-loaded libraries separately (up to 128 names per table). Toss reads
