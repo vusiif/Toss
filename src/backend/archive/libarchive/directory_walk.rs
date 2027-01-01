@@ -27,14 +27,17 @@ fn visit(
 ) -> Result<(), ArchiveError> {
     let current = source.join(prefix);
     let read = directory
-        .entries()
+        .names()
         .map_err(|err| io_failure(&current, &err))?;
     let mut children = collect_entries(&current, read)?;
-    children.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    children.sort_unstable();
 
-    for (name, metadata) in children {
+    for name in children {
         let relative = prefix.join(&name);
         let path = source.join(&relative);
+        let metadata = directory
+            .member_metadata(&name)
+            .map_err(|err| io_failure(&path, &err))?;
         match metadata.kind {
             MemberKind::Directory => {
                 if depth == MAX_DEPTH {
@@ -109,4 +112,33 @@ fn a_tree_nested_too_deeply_is_refused_before_the_stack_runs_out() {
     drop(directory);
     let error = walk_tree(&root, scratch.path(), |_, _| Ok(())).unwrap_err();
     assert!(error.to_string().contains("nested"), "{error}");
+}
+
+/// Windows updates the size in a directory entry late for a file that is open,
+/// and not at all for one that was changed through another hard link.
+#[cfg(test)]
+#[test]
+fn sizes_come_from_the_files_and_not_from_the_directory() {
+    use std::io::Write;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    let other_name = scratch.path().join("other-name");
+    std::fs::write(&other_name, b"short").unwrap();
+    std::fs::hard_link(&other_name, source.join("linked")).unwrap();
+    std::fs::write(&other_name, [b'x'; 110]).unwrap();
+    let mut log = std::fs::File::create(source.join("open.log")).unwrap();
+    log.write_all(&[b'y'; 5000]).unwrap();
+
+    let root = ArchiveDir::open(&source).unwrap();
+    let mut sizes = Vec::new();
+    walk_tree(&root, &source, |relative, metadata| {
+        root.open_file(relative, metadata.len)
+            .map_err(|err| io_failure(relative, &err))?;
+        sizes.push(metadata.len);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(sizes, [110, 5000]);
 }

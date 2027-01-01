@@ -290,3 +290,112 @@ fn incremental_vertical_scrolling_preserves_order_and_line_contents() {
         format!("line-{:04}-payload", app.window.top)
     );
 }
+
+/// The rows a window shows when nothing is cached.
+fn fresh_rows(file: &NamedTempFile, app: &Reader) -> Vec<String> {
+    let mut log = Log::open(File::open(file.path()).unwrap(), UTF_8).unwrap();
+    let (top, left) = (app.window.top, app.window.left);
+    let mut window = Window::new(&log, &app.index, top, left, app.size);
+    let mut buffer = vec![0; BLOCK];
+    while !window.done() {
+        window.step(&mut log, &app.index, &mut buffer).unwrap();
+    }
+    window.rows
+}
+
+#[test]
+fn a_jump_back_longer_than_the_window_keeps_every_line() {
+    let text: String = (1..=500).map(|n| format!("line {n}\n")).collect();
+    let (_file, mut app) = open(text.as_bytes());
+    finish(&mut app);
+    for code in [PageDown, PageDown, PageDown, Home] {
+        press(&mut app, code);
+        finish(&mut app);
+    }
+    for top in 1..60 {
+        let expected: Vec<_> = (top..top + 6).map(|n| format!("line {n}")).collect();
+        assert_eq!(app.window.rows, expected);
+        press(&mut app, Down);
+        finish(&mut app);
+    }
+}
+
+#[test]
+fn scrolling_up_does_not_show_the_rest_of_a_long_last_line() {
+    // Longer than one block, so that its end is not decoded with its start.
+    let text = format!("{}{}", "short\n".repeat(20), "x".repeat(3 * BLOCK));
+    let (file, mut app) = open(text.as_bytes());
+    finish(&mut app);
+    for code in [PageDown, PageDown, PageDown, Up, Up] {
+        press(&mut app, code);
+        finish(&mut app);
+        assert_eq!(app.window.rows, fresh_rows(&file, &app), "{code:?}");
+    }
+}
+
+#[test]
+fn any_order_of_scrolling_shows_what_a_fresh_window_shows() {
+    let mut seed = 88_172_645_463_325_252_u64;
+    let mut random = move |limit: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % limit as u64) as usize
+    };
+    for case in 0..20 {
+        let mut text = String::new();
+        let lines = 1 + random(300);
+        for line in 1..=lines {
+            text.push_str(&format!("{line} "));
+            let longest = if random(12) == 0 { 4000 } else { 90 };
+            for _ in 0..random(longest) {
+                text.push(['a', '\u{597d}', ' ', '\t', 'z', '\u{e9}'][random(6)]);
+            }
+            if line < lines || random(2) == 0 {
+                text.push_str(if random(5) == 0 { "\r\n" } else { "\n" });
+            }
+        }
+        let (file, mut app) = open(text.as_bytes());
+        for step in 0..120 {
+            let choices = if random(4) == 0 { 12 } else { 8 };
+            let code = [
+                Down, Down, Down, Up, Up, Up, PageDown, PageUp, Left, Right, Home, End,
+            ][random(choices)];
+            press(&mut app, code);
+            if random(3) == 0 {
+                // The next key arrives before the window is complete.
+                app.step().unwrap();
+                continue;
+            }
+            finish(&mut app);
+            assert_eq!(
+                app.window.rows,
+                fresh_rows(&file, &app),
+                "case {case}, step {step}, {code:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_newlines_are_counted_as_line_ends() {
+    // Every value right after a newline, at every place in an 8-byte word.
+    for shift in 0..8 {
+        let mut bytes = vec![b'a'; shift];
+        for value in 0..=255 {
+            bytes.extend([b'\n', value, value, b'a', b'a']);
+        }
+        let (_file, mut app) = open(&bytes);
+        finish_index(&mut app);
+        let newlines = bytes.iter().filter(|&&byte| byte == b'\n').count();
+        assert_eq!(app.index.lines, newlines as u64 + 1, "shift {shift}");
+    }
+}
+
+/// The index reads bytes, so it can finish on data that is not valid text.
+fn finish_index(app: &mut Reader) {
+    let mut buffer = vec![0; BLOCK];
+    while !app.index.done() {
+        app.log.index_step(&mut app.index, &mut buffer).unwrap();
+    }
+}

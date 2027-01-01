@@ -310,13 +310,15 @@ impl Search {
 /// without adding a crate dependency or unsafe code.
 fn scan_lf_bytes(bytes: &[u8], mut on_lf_end: impl FnMut(usize)) {
     const LF_MASK: u64 = 0x0A0A_0A0A_0A0A_0A0A;
-    const LO: u64 = 0x0101_0101_0101_0101;
-    const HI: u64 = 0x8080_8080_8080_8080;
+    const LOW_BITS: u64 = 0x7F7F_7F7F_7F7F_7F7F;
 
     let (chunks, remainder) = bytes.as_chunks::<8>();
     for (chunk_idx, chunk) in chunks.iter().enumerate() {
         let word = u64::from_le_bytes(*chunk) ^ LF_MASK;
-        let mut hits = word.wrapping_sub(LO) & !word & HI;
+        // The top bit of every zero byte. No addition carries into the next
+        // byte, as the shorter `(word - LO) & !word & HI` does: that one also
+        // reports a 0x0B that follows a newline.
+        let mut hits = !(((word & LOW_BITS) + LOW_BITS) | word | LOW_BITS);
         let base = chunk_idx * 8;
         while hits != 0 {
             let lane = (hits.trailing_zeros() / 8) as usize;

@@ -187,34 +187,4 @@ mod tests {
         assert!(root.descend(Path::new("link/nested"), true).is_err());
         assert!(!other.join("nested").exists());
     }
-
-    #[test]
-    fn entries_match_member_metadata_for_files_and_subdirectories() {
-        let source = tempfile::tempdir().unwrap();
-        fs::write(source.path().join("alpha.txt"), b"hello world").unwrap();
-        fs::create_dir(source.path().join("subdir")).unwrap();
-        let root = ArchiveDir::open(source.path()).unwrap();
-
-        let mut entries = root
-            .entries()
-            .unwrap()
-            .collect::<io::Result<Vec<_>>>()
-            .unwrap();
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].0, OsStr::new("alpha.txt"));
-        assert!(entries[0].1.kind == MemberKind::File);
-        assert_eq!(entries[0].1.len, 11);
-        assert_eq!(entries[1].0, OsStr::new("subdir"));
-        assert!(entries[1].1.kind == MemberKind::Directory);
-
-        for (name, meta) in &entries {
-            let direct = root.member_metadata(name).unwrap();
-            assert!(meta.kind == direct.kind);
-            if meta.kind == MemberKind::File {
-                assert_eq!(meta.len, direct.len);
-            }
-            assert_eq!(meta.modified, direct.modified);
-        }
-    }
 }

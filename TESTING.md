@@ -1,5 +1,16 @@
 # Toss 验收记录
 
+## 2027-01-01 修复第二批优化带来的三处回退
+
+独立验收 `ff1d3e0b` 时发现，都由 `49c62c58` 引入，v0.1.6 没有。
+
+- **文本阅读器漏行**（[window.rs](src/backend/text_reader/window.rs)）：往回跳的行数超过窗口高度时，多出的行留在了可见行里，随后读到的内容接错位置。例如 24 行终端里 PgDn、PgDn、Home、PgDn、PgDn，行号 43 显示第 64 行。多出的行现在放进下方缓存。另修一处：整页翻到很长的最后一行再往上滚，该行没显示的部分会成为多余的一行。
+- **换行计数**（[scan.rs](src/backend/text_reader/scan.rs)）：换行后紧跟 `0x0B` 时会多算一行，改用不跨字节进位的判断。
+- **Windows 目录打包**（[windows.rs](src/platform/archive_fs/directory/windows.rs)、[directory_walk.rs](src/backend/archive/libarchive/directory_walk.rs)）：目录项里的文件大小会过时，含硬链接文件或正被写入的文件时报 `source changed`。撤回 `ArchiveDir::entries()`，恢复从打开的文件读取大小和时间。
+- **回归测试**：新增 5 项。4 项文本测试在旧代码上都失败；其中一项用 20 份随机文本、各 120 次按键，与不带缓存的窗口逐行比较。打包测试覆盖硬链接和打开中的文件，旧版失败由发布版程序重现。
+- **全套检查**（Rust `1.101.0`，`all.sh`）：Windows 全功能 **592 通过 / 0 失败 / 7 忽略**、最小构建 **200 / 0 / 4**、`doxx` **70**、`rwml` **288**、`toss-term-image` **24**、`toss-sheet` **117**，发布版 `23,004,672` 字节。Linux WSL 全功能 **595 / 0 / 4**、`doxx` **72**、`toss-term-image` **24**，发布版 `35,725,640` 字节。格式检查和严格 Clippy 通过。
+- 与 v0.1.6 对照 367 项输出，32 项不同，都是 `info` 新字段和 TIFF/ICO 支持。
+
 ## 2027-01-01 依赖去重与特性瘦身（`KindProbe` / `WorDF` / `doxx` / `rwml` / `flate2` / `toss-sheet`）
 
 基于 `160beab2`，完成仓内与外部自有仓（`KindProbe` `38140fb6`、`WorDF` `7f0e540f`）依赖去重与冗余特性清理，未引入任何新增 crate：

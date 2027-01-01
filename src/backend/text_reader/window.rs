@@ -118,17 +118,15 @@ impl Window {
         if delta > self.above.len() {
             return false;
         }
-        let mut new_rows = Vec::with_capacity(self.height);
-        let start = self.above.len() - delta;
-        for row in self.above.drain(start..) {
-            new_rows.push(row);
+        if delta + self.rows.len() < self.height && self.tail_truncated {
+            // More rows would be read, but `stream` stopped inside a line.
+            return false;
         }
-        let keep_from_rows = self
-            .height
-            .saturating_sub(new_rows.len())
-            .min(self.rows.len());
-        new_rows.extend(self.rows.drain(..keep_from_rows));
-        for row in self.rows.drain(..).rev() {
+        let start = self.above.len() - delta;
+        let mut rows: Vec<String> = self.above.drain(start..).collect();
+        rows.append(&mut self.rows);
+        // A jump can be longer than the window is high.
+        for row in rows.drain(self.height.min(rows.len())..).rev() {
             self.below.push_front(row);
         }
         while self.below.len() > SCROLL_CACHE_ROWS {
@@ -136,7 +134,7 @@ impl Window {
             // Trimming `below` detaches it from `stream`.
             self.tail_truncated = true;
         }
-        self.rows = new_rows;
+        self.rows = rows;
         self.top = top;
         self.complete = self.rows.len();
         true
