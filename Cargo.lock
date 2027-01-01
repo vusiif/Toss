@@ -129,12 +129,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917"
 dependencies = [
  "clipboard-win",
- "image",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
@@ -838,7 +835,7 @@ dependencies = [
 [[package]]
 name = "docxide-pdf"
 version = "0.19.0"
-source = "git+https://github.com/vusiif/WorDF.git?rev=64bc518559e8467c074d518df4df047fd79ce962#64bc518559e8467c074d518df4df047fd79ce962"
+source = "git+https://github.com/vusiif/WorDF.git?rev=7f0e540f121cf14d886685698e371badc451751e#7f0e540f121cf14d886685698e371badc451751e"
 dependencies = [
  "image",
  "log",
@@ -872,7 +869,7 @@ dependencies = [
  "regex",
  "rustix 1.1.7",
  "tempfile",
- "thiserror 1.0.69",
+ "thiserror 2.0.24",
  "toss-term-image",
  "unicode-segmentation",
  "unicode-width",
@@ -1047,15 +1044,6 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
-
-[[package]]
-name = "font-types"
-version = "0.11.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b38ad915f6dadd993ced50848a8291a543bd41ca62bc10740d5e64e2ab4cfd7"
-dependencies = [
- "bytemuck",
-]
 
 [[package]]
 name = "font-types"
@@ -1555,7 +1543,7 @@ dependencies = [
 [[package]]
 name = "kindprobe"
 version = "0.2.1"
-source = "git+https://github.com/vusiif/KindProbe.git?rev=9ee799558f1f95fb25b299bd57b3257e40418a62#9ee799558f1f95fb25b299bd57b3257e40418a62"
+source = "git+https://github.com/vusiif/KindProbe.git?rev=38140fb6612f02352ee693ff077d7921ef7a2862#38140fb6612f02352ee693ff077d7921ef7a2862"
 dependencies = [
  "cfb",
  "flate2",
@@ -2765,23 +2753,13 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "read-fonts"
-version = "0.39.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4ed38b89c2c77ff968c524145ad65fb010f38af5c7a224b53b81d47ac2daa81"
-dependencies = [
- "bytemuck",
- "font-types 0.11.3",
-]
-
-[[package]]
-name = "read-fonts"
 version = "0.46.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330"
 dependencies = [
  "bytemuck",
  "foldhash",
- "font-types 0.12.7",
+ "font-types",
  "once_cell",
  "smallvec",
  "yoke",
@@ -2795,7 +2773,7 @@ checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
 dependencies = [
  "bytemuck",
  "foldhash",
- "font-types 0.12.7",
+ "font-types",
  "once_cell",
  "smallvec",
  "yoke",
@@ -2919,7 +2897,6 @@ version = "0.1.5"
 dependencies = [
  "cfb",
  "encoding_rs",
- "flate2",
  "thiserror 2.0.24",
  "zip",
 ]
@@ -3118,16 +3095,6 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "skrifa"
-version = "0.42.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c34617370ae968efb7161bb2beb517d9084659aae19e24b89e3db25b46e4564"
-dependencies = [
- "bytemuck",
- "read-fonts 0.39.2",
-]
-
-[[package]]
-name = "skrifa"
 version = "0.49.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7459fb60888ad9a5f367dd293fa2fb9df142cb451aa6bfd6cd66a7d6a9b739d"
@@ -3293,10 +3260,7 @@ version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38803281d1c23166c5ebcb455439a5d2afe711cc909cf88af72448c297756ad6"
 dependencies = [
- "kurbo",
  "rustc-hash",
- "skrifa 0.42.1",
- "write-fonts",
 ]
 
 [[package]]
@@ -4400,26 +4364,13 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 [[package]]
 name = "wordf"
 version = "1.1.0"
-source = "git+https://github.com/vusiif/WorDF.git?rev=64bc518559e8467c074d518df4df047fd79ce962#64bc518559e8467c074d518df4df047fd79ce962"
+source = "git+https://github.com/vusiif/WorDF.git?rev=7f0e540f121cf14d886685698e371badc451751e#7f0e540f121cf14d886685698e371badc451751e"
 dependencies = [
  "cfb",
  "docxide-pdf",
  "imagesize",
  "rwml",
  "zip",
-]
-
-[[package]]
-name = "write-fonts"
-version = "0.48.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb731d4c4d93eacc69a1ad2f270f905788a98e4a3438267bcafbe08d3431c8d8"
-dependencies = [
- "font-types 0.11.3",
- "indexmap",
- "kurbo",
- "log",
- "read-fonts 0.39.2",
 ]
 
 [[package]]
@@ -4580,7 +4531,6 @@ dependencies = [
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
- "zopfli",
 ]
 
 [[package]]
@@ -4594,18 +4544,6 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zopfli"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
-dependencies = [
- "bumpalo",
- "crc32fast",
- "log",
- "simd-adler32",
-]
 
 [[package]]
 name = "zune-core"

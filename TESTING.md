@@ -1,5 +1,21 @@
 # Toss 验收记录
 
+## 2027-01-01 依赖去重与特性瘦身（`KindProbe` / `WorDF` / `doxx` / `rwml` / `flate2` / `toss-sheet`）
+
+基于 `160beab2`，完成仓内与外部自有仓（`KindProbe` `38140fb6`、`WorDF` `7f0e540f`）依赖去重与冗余特性清理，未引入任何新增 crate：
+
+- **接回 `KindProbe`（`38140fb6`）与 `WorDF`（`7f0e540f`）**（[Cargo.toml](Cargo.toml)、[Cargo.lock](Cargo.lock)）：
+  - 全仓 `zip 9.10.1` 彻底告别 `deflate`（`zopfli`），`Cargo.lock` 净移除 **`zopfli 0.8.4`**，活跃树中 `bumpalo` 清零；
+  - `WorDF` 的 `docxide-pdf` 关闭 `subsetter` 未使用的默认特性 `variable-fonts`，`Cargo.lock` 净移除旧版 **`font-types 0.11.3`**、**`read-fonts 0.39.2`**、**`skrifa 0.42.1`** 与 **`write-fonts 0.48.1`**，全仓字体栈与 `hayro-font` 合并为单版本；
+  - `KindProbe` 将 `flate2` 从 `rust_backend` 切换至 `zlib-rs`。
+- **仓内子包清理**：
+  - [third_party/doxx/Cargo.toml](third_party/doxx/Cargo.toml)：`thiserror` 升至 `2.0`，Windows 全特性构建 `thiserror 1.0` 清零（Windows 活跃同名多版本组由 11 组降至 5 组：`getrandom`、`miniz_oxide`、`syn`、`windows-link`、`windows-sys`）；
+  - [Cargo.toml](Cargo.toml) 与 [third_party/rwml/Cargo.toml](third_party/rwml/Cargo.toml)：根仓 `flate2` 改为 `default-features = false, features = ["zlib-rs"]` 并移除 `rwml` 冗余 `flate2`（`--no-default-features --features archive,hash,spreadsheet` 验证已无任何 `miniz_oxide`；`rwml/Cargo.lock` 减 25 行）；
+  - [third_party/toss-sheet/Cargo.toml](third_party/toss-sheet/Cargo.toml)：`arboard` 关闭 `default-features = false` 剥离无用 `image-data`（`toss-sheet/Cargo.lock` 减 185 行）。
+- **双端全量验收**（Rust `1.101.0`，`all.sh`）：
+  - Windows x64：全功能 **584 通过 / 0 失败 / 7 忽略**、最小构建 **196 通过 / 0 失败 / 4 忽略**、`doxx` **70**、`rwml` **288**、`toss-term-image` **24**、`toss-sheet` **117**；`fmt --check` 与全部 6 组严格 Clippy 通过；发布版 EXE **`23,005,696` 字节**（较 `160beab2` **`-652.0 KiB`**，较已发布的 v0.1.6 `23,257,088` B 还净减 `245.5 KiB`）。
+  - Linux WSL：全功能 **587 通过 / 0 失败 / 4 忽略**、`doxx` **72**、`toss-term-image` **24**；严格 Clippy 通过；发布版 **`35,728,328` 字节**（较 `160beab2` **`-745.9 KiB`**）。
+
 ## 2027-01-01 第四批 T0 应急功能收尾（独立 `.gz`/`.xz` 解压与 `toss info` 摘要 / `--json`）
 
 基于 `31d2a170`，完成 2026-12-30 审查 T0 剩余两项零新增依赖功能（T0-5、T0-6），未新增任何第三方 crate，未发版。
