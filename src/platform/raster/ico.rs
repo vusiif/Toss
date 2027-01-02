@@ -5,7 +5,6 @@
 //! portable codec prefers colour depth to size. So the largest is cut out
 //! here and the platform decodes only that.
 
-use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -19,7 +18,7 @@ const ENTRY: usize = 16;
 /// either a PNG file or an icon holding nothing else. `None` leaves a file
 /// that is not an icon, and any error opening it, to the platform's decoder.
 pub(crate) fn largest(path: &Path) -> Result<Option<Vec<u8>>, TossError> {
-    let Ok(file) = File::open(path) else {
+    let Ok(file) = crate::core::input::open_file(path) else {
         return Ok(None);
     };
     let mut file = BufReader::new(file);

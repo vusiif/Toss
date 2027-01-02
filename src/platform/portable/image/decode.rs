@@ -5,7 +5,6 @@
 //! and the same exit codes for the same causes (4 missing, 5 refused,
 //! 6 not decodable as the format it claimed to be).
 
-use std::fs::File;
 use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::Path;
 
@@ -29,7 +28,7 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, TossError> {
     if let Some(picture) = ico::largest(path)? {
         return decode_from(path, Cursor::new(picture));
     }
-    let file = File::open(path).map_err(|err| TossError::from_io(path, err))?;
+    let file = crate::core::input::open_file(path).map_err(|err| TossError::from_io(path, err))?;
     decode_from(path, BufReader::new(file))
 }
 
@@ -44,7 +43,7 @@ pub(crate) fn open(path: &Path) -> Result<(Decoded, Option<usize>), TossError> {
     if let Some(picture) = ico::largest(path)? {
         return Ok((decode_from(path, Cursor::new(picture))?, None));
     }
-    let file = File::open(path).map_err(|err| TossError::from_io(path, err))?;
+    let file = crate::core::input::open_file(path).map_err(|err| TossError::from_io(path, err))?;
     Ok((decode_from(path, BufReader::new(file))?, None))
 }
 

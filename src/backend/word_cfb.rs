@@ -25,8 +25,9 @@ pub(crate) fn validate(path: &Path, bytes: &[u8]) -> Result<(), TossError> {
         path: path.to_path_buf(),
         context,
     };
+    let too_large = |what| TossError::other(format!("{}: {what}", path.display()));
     if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(corrupt("legacy DOC file exceeds 64 MiB input limit".into()));
+        return Err(too_large("legacy DOC file exceeds 64 MiB input limit"));
     }
     let compound = cfb::CompoundFile::open(Cursor::new(bytes))
         .map_err(|err| corrupt(format!("invalid legacy DOC container: {err}")))?;
@@ -40,7 +41,7 @@ pub(crate) fn validate(path: &Path, bytes: &[u8]) -> Result<(), TossError> {
     for (index, entry) in compound.walk().enumerate() {
         total = total.saturating_add(entry.len());
         if index >= MAX_ENTRIES || total > MAX_FILE_BYTES {
-            return Err(corrupt("legacy DOC stream budget exceeded".into()));
+            return Err(too_large("legacy DOC stream budget exceeded"));
         }
     }
     Ok(())

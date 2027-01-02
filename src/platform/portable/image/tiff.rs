@@ -65,7 +65,7 @@ pub(super) fn decode_page(path: &Path, page: usize) -> Result<Decoded, TossError
 }
 
 fn open_decoder(path: &Path, page: usize) -> Result<Option<(Decoder<Source>, bool)>, TossError> {
-    let Ok(file) = File::open(path) else {
+    let Ok(file) = crate::core::input::open_file(path) else {
         return Ok(None);
     };
     let mut file = Source::new(file);

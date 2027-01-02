@@ -145,7 +145,7 @@ fn rejects_excessive_expanded_chapter_data() {
         false,
     );
     let result = run(&path, false);
-    assert_eq!(result.status.code(), Some(6), "{result:?}");
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("size budget"));
 }
@@ -157,7 +157,7 @@ fn rejects_too_many_rendered_blocks() {
     let markup = format!("</p>{}<p>", "<p>x</p>".repeat(65_536));
     book(&path, "3.0", "OPS/package.opf", &markup, false);
     let result = run(&path, false);
-    assert_eq!(result.status.code(), Some(6), "{result:?}");
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("block budget"));
 }

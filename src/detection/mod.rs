@@ -117,7 +117,7 @@ pub(crate) fn is_sibling_image(path: &Path) -> bool {
     {
         return false;
     }
-    File::open(path)
+    crate::core::input::open_file(path)
         .and_then(|mut file| sniff(path, &mut file))
         .is_ok_and(|kind| kind == Kind::Image)
 }
@@ -210,13 +210,13 @@ pub(crate) fn classify_regular_file(path: &Path) -> Kind {
         if let Some(kind) = kind_from_extension(path) {
             return kind;
         }
-        File::open(path)
+        crate::core::input::open_file(path)
             .and_then(|mut file| sniff(path, &mut file))
             .unwrap_or(Kind::Unknown)
     }
     #[cfg(feature = "content-detection")]
     {
-        let Ok(mut file) = File::open(path) else {
+        let Ok(mut file) = crate::core::input::open_file(path) else {
             return kind_from_extension(path).unwrap_or(Kind::Unknown);
         };
         if !file.metadata().is_ok_and(|meta| meta.is_file()) {

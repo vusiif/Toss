@@ -97,7 +97,7 @@ zune-jpeg.opt-level = 3
 [features]
 default = []
 
-archive = ["dep:tempfile", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys", "dep:flate2", "dep:libc", "dep:aes", "dep:hmac", "dep:pbkdf2", "dep:sha1"]
+archive = ["dep:tempfile", "dep:rustix", "dep:sevenz-rust2", "dep:windows-sys", "dep:flate2", "dep:aes", "dep:hmac", "dep:pbkdf2", "dep:sha1"]
 # Enables the image viewer. On Windows that is WIC + GDI through the
 # `windows` dependency; everywhere else it is the portable viewer — bundled
 # codecs and a winit/softbuffer window — whose dependencies are gated to
@@ -134,7 +134,6 @@ media = [
     "dep:winit",
     "dep:softbuffer",
     "dep:ratatui",
-    "dep:libc",
 ]
 inspect = [
     "dep:object",
@@ -145,16 +144,16 @@ inspect = [
     "windows-sys/Win32_Security_Cryptography_Catalog",
     "windows-sys/Win32_System_LibraryLoader",
 ]
-hash = ["dep:sha2", "dep:sha1", "dep:flate2", "dep:libc"]
-file-parts = ["hash", "dep:libc", "dep:rustix", "dep:serde", "dep:serde_json", "dep:tempfile"]
+hash = ["dep:sha2", "dep:sha1", "dep:flate2"]
+file-parts = ["hash", "dep:rustix", "dep:serde", "dep:serde_json", "dep:tempfile"]
 content-detection = ["dep:kindprobe"]
 text-reader = ["dep:encoding_rs", "dep:ratatui", "dep:unicode-width", "dep:rustix", "dep:windows-sys"]
 spreadsheet = ["dep:toss-sheet", "quick-xml?/encoding"]
 # Enables Word document viewing via vendored doxx (WORD_VIEWER.md §3, §4.C).
-word = ["dep:doxx", "dep:rwml", "dep:cfb", "dep:libc"]
-epub = ["dep:doxx", "dep:libc", "dep:percent-encoding", "dep:quick-xml", "dep:serde", "dep:tempfile", "dep:zip"]
+word = ["dep:doxx", "dep:rwml", "dep:cfb"]
+epub = ["dep:doxx", "dep:percent-encoding", "dep:quick-xml", "dep:serde", "dep:tempfile", "dep:zip"]
 # PDF pages share the native raster viewer; no external PDF application needed.
-pdf = ["dep:hayro", "dep:libc", "image"]
+pdf = ["dep:hayro", "image"]
 # Full-document DOC/DOCX conversion, sharing the existing PDF window.
 word-pdf = ["word", "pdf", "dep:wordf", "dep:zip"]
 
@@ -244,7 +243,7 @@ windows = { version = "0.101", optional = true, features = [
 wordf = { git = "https://github.com/vusiif/WorDF.git", rev = "7f0e540f121cf14d886685698e371badc451751e", default-features = false, features = ["toss-preview"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = { version = "0.2", optional = true }
+libc = "0.2"
 rustix = { version = "1.1", features = ["fs"], optional = true }
 
 # The portable image viewer (platform/portable/image). Every system library

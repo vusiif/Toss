@@ -136,20 +136,20 @@ struct Converter {
 
 #[derive(Debug)]
 enum ConversionError {
-    Policy(String),
+    Limit(String),
     Storage(doxx::document::DocumentError),
 }
 
 impl From<&str> for ConversionError {
     fn from(message: &str) -> Self {
-        Self::Policy(message.into())
+        Self::Limit(message.into())
     }
 }
 
 impl ConversionError {
     fn into_toss(self, path: &Path) -> TossError {
         match self {
-            Self::Policy(message) => corrupt(path, message),
+            Self::Limit(message) => TossError::other(format!("{}: {message}", path.display())),
             Self::Storage(error) => {
                 TossError::other(format!("cannot store embedded Word image: {error}"))
             }

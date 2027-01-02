@@ -15,8 +15,25 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_CELLS: u64 = 4_000_000;
 const MAX_TEXT: usize = 1024 * 1024;
 
+/// Open a regular file for reading. The path may have become a FIFO since it
+/// was checked, and opening one would wait for a writer, so never block.
+pub(crate) fn open_regular(path: &Path) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 pub fn snapshot(path: &Path) -> Result<Arc<[u8]>> {
-    let file = File::open(path)?;
+    let file = open_regular(path)?;
     let len = file.metadata()?.len();
     if len > MAX_INPUT {
         bail!("workbook input exceeds prototype 64 MiB admission limit");

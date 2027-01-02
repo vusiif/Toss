@@ -24,7 +24,7 @@ pub(crate) fn probe_summary(path: &Path, detected: &str) -> Vec<(String, String)
     if !path.is_file() {
         return Vec::new();
     }
-    let Ok(mut file) = File::open(path) else {
+    let Ok(mut file) = crate::core::input::open_file(path) else {
         return Vec::new();
     };
     let Ok(meta) = file.metadata() else {

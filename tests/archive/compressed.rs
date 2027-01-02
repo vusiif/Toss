@@ -132,7 +132,7 @@ fn standalone_compressed_enforces_output_byte_caps_without_residue() {
 }
 
 #[test]
-fn standalone_gzip_rejects_corrupt_truncated_trailing_and_concatenated_streams() {
+fn standalone_gzip_rejects_corrupt_truncated_and_trailing_data() {
     let scratch = Scratch::new("gz-invalid");
     let path = scratch.path().join("bad.log.gz");
     let valid = gzip(b"hello world");
@@ -148,7 +148,16 @@ fn standalone_gzip_rejects_corrupt_truncated_trailing_and_concatenated_streams()
         ("bad length", bad_size),
         ("truncated", valid[..end - 1].to_vec()),
         ("trailing garbage", [valid.as_slice(), b"junk"].concat()),
-        ("second member", valid.repeat(2)),
+        ("one trailing byte", [valid.as_slice(), b"\x1f"].concat()),
+        (
+            "truncated second member",
+            [valid.as_slice(), &valid[..end - 1]].concat(),
+        ),
+        ("bad second member", {
+            let mut bytes = valid.repeat(2);
+            bytes[2 * end - 8] ^= 1;
+            bytes
+        }),
     ] {
         std::fs::write(&path, bytes).unwrap();
         for verb in ["test", "extract"] {
@@ -186,7 +195,15 @@ fn standalone_xz_rejects_corrupt_unchecked_and_oversized_dictionary_streams() {
         ("truncated", SIMPLE_XZ[..end - 1].to_vec()),
         ("trailing garbage", [SIMPLE_XZ, b"junk"].concat()),
         ("unaligned padding", [SIMPLE_XZ, &[0, 0]].concat()),
-        ("second XZ stream", SIMPLE_XZ.repeat(2)),
+        (
+            "unaligned padding between streams",
+            [SIMPLE_XZ, &[0, 0], SIMPLE_XZ].concat(),
+        ),
+        (
+            "truncated second stream",
+            [SIMPLE_XZ, &SIMPLE_XZ[..end - 1]].concat(),
+        ),
+        ("bad second stream", [SIMPLE_XZ, &flip(25)].concat()),
     ] {
         std::fs::write(&path, bytes).unwrap();
         for verb in ["test", "extract"] {
@@ -234,6 +251,55 @@ fn standalone_xz_rejects_corrupt_unchecked_and_oversized_dictionary_streams() {
     let res = toss(&[&dict]);
     assert!(!res.status.success());
     assert!(stderr(&res).contains("memory"), "{}", stderr(&res));
+}
+
+/// `cat a.gz b.gz` and `cat a.xz b.xz` are valid files of both formats.
+#[test]
+fn standalone_files_joined_from_several_streams_decompress_whole() {
+    let empty = gzip(b"");
+    let cases = [
+        (
+            "joined.log.gz",
+            [gzip(b"first\n"), empty, gzip(b"second\n")].concat(),
+            b"first\nsecond\n".to_vec(),
+        ),
+        ("joined.bin.xz", SIMPLE_XZ.repeat(2), SIMPLE_TAR.repeat(2)),
+        (
+            "padded.bin.xz",
+            [SIMPLE_XZ, &[0; 4], SIMPLE_XZ, &[0; 8]].concat(),
+            SIMPLE_TAR.repeat(2),
+        ),
+    ];
+    for (name, bytes, expected) in cases {
+        let scratch = Scratch::new("joined");
+        let path = scratch.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+
+        let checked = toss(&[Path::new("test"), &path]);
+        assert!(checked.status.success(), "{name}: {}", stderr(&checked));
+
+        // The cap covers all the streams together, not each one.
+        let cap = (expected.len() - 1).to_string();
+        let refused = toss(&[
+            Path::new("extract"),
+            Path::new("--max-file-bytes"),
+            Path::new(&cap),
+            &path,
+        ]);
+        assert_eq!(refused.status.code(), Some(1), "{}", stderr(&refused));
+        assert!(stderr(&refused).contains("limit exceeded"));
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+
+        let output = toss(&[&path]);
+        assert!(output.status.success(), "{name}: {}", stderr(&output));
+        // Scripts and people read this path, so no `\\\\?\\` form on Windows.
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(r"\\?\"));
+        assert_eq!(
+            std::fs::read(path.with_extension("")).unwrap(),
+            expected,
+            "{name}"
+        );
+    }
 }
 
 #[test]

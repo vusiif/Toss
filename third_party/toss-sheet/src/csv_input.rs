@@ -99,7 +99,7 @@ pub fn read_with_encoding(path: &Path, delimiter: u8, requested: Option<&str>) -
     if matches!(delimiter, 0 | b'\n' | b'\r' | b'"') {
         bail!("invalid CSV delimiter");
     }
-    let mut file = File::open(path).context("cannot open CSV")?;
+    let mut file = crate::admission::open_regular(path).context("cannot open CSV")?;
     if file.metadata()?.len() > MAX_BYTES {
         bail!("CSV input exceeds the 64 MiB limit");
     }

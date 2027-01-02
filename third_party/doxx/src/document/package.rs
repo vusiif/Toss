@@ -107,6 +107,23 @@ enum MediaRetention {
     None,
 }
 
+/// Open a regular file for reading. The path may have become a FIFO since it
+/// was checked, and opening one would wait for a writer, so never block.
+fn open_regular(path: &Path) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 impl DocxPackage {
     /// Open and validate a DOCX package from disk under strict resource limits
     pub fn open(path: &Path) -> Result<Self, PackageError> {
@@ -115,7 +132,7 @@ impl DocxPackage {
 
     /// Open and validate a DOCX package from disk with custom resource limits
     pub fn open_with_limits(path: &Path, limits: &PackageLimits) -> Result<Self, PackageError> {
-        let file = File::open(path)?;
+        let file = open_regular(path)?;
         let file_len = file.metadata()?.len();
 
         // Check minimal zip file size
@@ -141,7 +158,7 @@ impl DocxPackage {
         images: bool,
         limits: &PackageLimits,
     ) -> Result<Self, PackageError> {
-        let file = File::open(path)?;
+        let file = open_regular(path)?;
         if file.metadata()?.len() < 22 {
             return Err(PackageError::ZipError(
                 "File too small to be a valid ZIP archive".into(),

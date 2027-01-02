@@ -1,4 +1,4 @@
-//! Single-stream XZ decoding with the liblzma already linked for 7z.
+//! XZ decoding with the liblzma already linked for 7z.
 //! The native libarchive XZ filter does not set a usable memory limit.
 
 use std::ffi::{c_int, c_void};
@@ -12,6 +12,7 @@ use super::ArchiveError;
 const MEMORY_LIMIT: u64 = 96 * 1024 * 1024;
 const TELL_NO_CHECK: u32 = 0x01;
 const TELL_UNSUPPORTED_CHECK: u32 = 0x02;
+const CONCATENATED: u32 = 0x08;
 const RUN: c_int = 0;
 const FINISH: c_int = 3;
 const OK: c_int = 0;
@@ -56,17 +57,17 @@ pub(super) struct Xz {
 }
 
 impl Xz {
-    pub(super) fn new(input: BufReader<File>) -> Result<Self, ArchiveError> {
+    /// With `concatenated`, liblzma goes on to any further streams and checks
+    /// the padding between them. Otherwise a second stream is refused.
+    pub(super) fn new(input: BufReader<File>, concatenated: bool) -> Result<Self, ArchiveError> {
         let mut stream = Stream::default();
+        let mut flags = TELL_NO_CHECK | TELL_UNSUPPORTED_CHECK;
+        if concatenated {
+            flags |= CONCATENATED;
+        }
         // SAFETY: initialized as LZMA_STREAM_INIT. The single-threaded
         // decoder checks each block's memory usage before allocating it.
-        let code = unsafe {
-            lzma_stream_decoder(
-                &mut stream,
-                MEMORY_LIMIT,
-                TELL_NO_CHECK | TELL_UNSUPPORTED_CHECK,
-            )
-        };
+        let code = unsafe { lzma_stream_decoder(&mut stream, MEMORY_LIMIT, flags) };
         if code != OK {
             return Err(ArchiveError::BackendFailure(format!(
                 "XZ decoder initialization failed ({code})"

@@ -97,17 +97,26 @@ pub fn load(path: &Path, image_dir: Option<&Path>) -> Result<Document, TossError
         )));
     }
     let file = crate::core::input::open_file(path).map_err(|err| TossError::from_io(path, err))?;
-    read_book(path, file, metadata.len(), image_dir).map_err(|err| {
+    // The path may have been replaced since the check above.
+    let len = file
+        .metadata()
+        .map_err(|err| TossError::from_io(path, err))?
+        .len();
+    read_book(path, file, len, image_dir).map_err(|err| {
         let path = path.to_path_buf();
         match err {
             BookError::Encrypted(context) => TossError::Encrypted { path, context },
+            BookError::Limit(context) => TossError::other(format!("{}: {context}", path.display())),
             BookError::Invalid(context) => TossError::CorruptInput { path, context },
         }
     })
 }
 
+#[derive(Debug)]
 enum BookError {
     Encrypted(String),
+    /// Larger than Toss accepts, which says nothing about damage.
+    Limit(String),
     Invalid(String),
 }
 
@@ -196,12 +205,20 @@ fn read_book(
         remaining -= bytes.len() as u64;
         let available_blocks = BLOCK_COUNT
             .checked_sub(elements.len() + 1)
-            .ok_or("EPUB exceeds its content block budget")?;
+            .ok_or_else(|| BookError::Limit("EPUB exceeds its content block budget".into()))?;
         let chapter = xhtml::read(&bytes, available_blocks, |source| {
             let member = resolve_member(&name, source)?;
             images.stage(&mut zip, member)
         })
-        .map_err(|err| format!("invalid EPUB chapter {name}: {err}"))?;
+        .map_err(|err| match err {
+            BookError::Invalid(context) => {
+                BookError::Invalid(format!("invalid EPUB chapter {name}: {context}"))
+            }
+            BookError::Limit(context) => {
+                BookError::Limit(format!("EPUB chapter {name}: {context}"))
+            }
+            other => other,
+        })?;
         chapters += 1;
         let title = chapter
             .title
@@ -316,10 +333,16 @@ fn read_part(zip: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<Vec<u
             _ => BookError::Invalid(context),
         }
     })?;
-    if !entry.is_file() || entry.encrypted() || entry.size() > limit {
-        return Err(
-            format!("EPUB entry {name} is not a readable file within its size budget").into(),
-        );
+    if !entry.is_file() || entry.encrypted() {
+        return Err(format!("EPUB entry {name} is not a readable file").into());
+    }
+    let too_large = || {
+        BookError::Limit(format!(
+            "EPUB entry {name} exceeds its expanded size budget"
+        ))
+    };
+    if entry.size() > limit {
+        return Err(too_large());
     }
     let mut bytes = Vec::new();
     entry
@@ -327,7 +350,7 @@ fn read_part(zip: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<Vec<u
         .read_to_end(&mut bytes)
         .map_err(|err| format!("cannot read EPUB entry {name}: {err}"))?;
     if bytes.len() as u64 > limit {
-        return Err(format!("EPUB entry {name} exceeds its expanded size budget").into());
+        return Err(too_large());
     }
     Ok(bytes)
 }

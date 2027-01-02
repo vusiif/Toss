@@ -251,7 +251,9 @@ Standalone `.gz` and `.xz` files (such as `server.log.gz` or `dump.sql.xz`)
 decompress to a single file beside the input (`server.log`, `dump.sql`) under
 the same output-size caps, 96 MiB XZ memory limit, trailer checks and
 no-overwrite staging rules. Use `toss test server.log.gz` to verify a
-standalone compressed file without writing output.
+standalone compressed file without writing output. A file made by joining
+several `.gz` or `.xz` files decompresses to their joined contents, and the
+output-size caps cover all of them together.
 
 When passing multiple paths without an explicit command, Toss processes them in
 order and continues after an individual error. Per-file results and a final

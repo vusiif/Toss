@@ -10,6 +10,34 @@ use std::path::{Path, PathBuf};
 
 use crate::core::exit_code::ExitCode;
 
+/// `path` as a person would type it: without the `\\?\` prefix that
+/// `canonicalize` adds on Windows. For messages only. The prefixed form is
+/// what opens long names, so file operations keep it.
+pub(crate) fn shown(path: &Path) -> std::borrow::Cow<'_, Path> {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+
+        let mut parts = path.components();
+        if let Some(Component::Prefix(prefix)) = parts.next() {
+            let mut plain = match prefix.kind() {
+                Prefix::VerbatimDisk(letter) => format!("{}:", char::from(letter)).into(),
+                Prefix::VerbatimUNC(server, share) => {
+                    let mut root = std::ffi::OsString::from(r"\\");
+                    root.push(server);
+                    root.push(r"\");
+                    root.push(share);
+                    root
+                }
+                _ => return path.into(),
+            };
+            plain.push(parts.as_path());
+            return PathBuf::from(plain).into();
+        }
+    }
+    path.into()
+}
+
 /// A failure Toss reports instead of panicking.
 #[derive(Debug)]
 pub enum TossError {
@@ -119,33 +147,37 @@ impl fmt::Display for TossError {
         // on bytes that are not valid Unicode (§22).
         match self {
             Self::InvalidArguments(message) => write!(f, "invalid arguments: {message}"),
-            Self::InputNotFound(path) => write!(f, "input not found: {}", path.display()),
-            Self::PermissionDenied(path) => write!(f, "permission denied: {}", path.display()),
+            Self::InputNotFound(path) => write!(f, "input not found: {}", shown(path).display()),
+            Self::PermissionDenied(path) => {
+                write!(f, "permission denied: {}", shown(path).display())
+            }
             Self::UnsupportedFormat(path) => {
-                write!(f, "unsupported format: {}", path.display())
+                write!(f, "unsupported format: {}", shown(path).display())
             }
             Self::NotImplemented(what) => write!(f, "not implemented yet: {what}"),
             Self::CorruptInput { path, context } => {
                 write!(
                     f,
                     "input is corrupted or incomplete: {} ({context})",
-                    path.display()
+                    shown(path).display()
                 )
             }
             Self::Encrypted { path, context } => {
                 write!(
                     f,
                     "cannot open protected file: {} ({context})",
-                    path.display()
+                    shown(path).display()
                 )
             }
             Self::PasswordRequired(path) => write!(
                 f,
                 "password required: {} (open it alone in a terminal, or use --password-stdin)",
-                path.display()
+                shown(path).display()
             ),
-            Self::WrongPassword(path) => write!(f, "wrong password: {}", path.display()),
-            Self::OutputConflict(path) => write!(f, "output already exists: {}", path.display()),
+            Self::WrongPassword(path) => write!(f, "wrong password: {}", shown(path).display()),
+            Self::OutputConflict(path) => {
+                write!(f, "output already exists: {}", shown(path).display())
+            }
             Self::Io(err) => write!(f, "{err}"),
             // The caller writes a whole sentence; adding a prefix here would
             // double up on the wording it chose (§23).
@@ -179,6 +211,27 @@ mod tests {
 
     use super::TossError;
     use crate::core::exit_code::ExitCode;
+
+    #[test]
+    #[cfg(windows)]
+    fn shown_paths_drop_only_the_prefix_canonicalize_adds() {
+        for (path, expected) in [
+            (r"\\?\C:\a\b.txt", r"C:\a\b.txt"),
+            (r"\\?\C:\", r"C:\"),
+            (r"\\?\UNC\server\share\a", r"\\server\share\a"),
+            (r"\\?\Volume{1}\a", r"\\?\Volume{1}\a"),
+            (r"C:\a", r"C:\a"),
+            (r"a\b", r"a\b"),
+        ] {
+            assert_eq!(
+                super::shown(std::path::Path::new(path)).as_os_str(),
+                expected,
+                "{path}"
+            );
+        }
+        let error = TossError::OutputConflict(PathBuf::from(r"\\?\C:\out"));
+        assert_eq!(error.to_string(), r"output already exists: C:\out");
+    }
 
     #[test]
     fn every_variant_maps_to_the_tabled_exit_code() {

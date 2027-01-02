@@ -153,7 +153,7 @@ impl Decoder {
     pub(super) fn open(path: &Path) -> Result<Self, TossError> {
         // Availability first, with the OS's own verdict: a missing or
         // locked file is not a statement about its contents.
-        std::fs::File::open(path).map_err(|err| TossError::from_io(path, err))?;
+        crate::core::input::open_file(path).map_err(|err| TossError::from_io(path, err))?;
 
         static INIT: Once = Once::new();
         // SAFETY: installs FFmpeg's log callback exactly once, before any

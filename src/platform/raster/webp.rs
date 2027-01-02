@@ -62,7 +62,7 @@ pub(crate) fn decode(path: &Path) -> Result<Option<Decoded>, TossError> {
 
 /// The file rewound to its start, if it begins like a WebP.
 fn open(path: &Path) -> Option<File> {
-    let mut file = File::open(path).ok()?;
+    let mut file = crate::core::input::open_file(path).ok()?;
     let mut header = [0; 12];
     file.read_exact(&mut header).ok()?;
     file.rewind().ok()?;

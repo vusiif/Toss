@@ -36,13 +36,6 @@ pub fn metadata(path: &Path) -> Result<fs::Metadata, TossError> {
 /// Callers check the path first so they can phrase the refusal, but the path
 /// can be replaced before it is opened. Opening a FIFO would then wait for a
 /// writer forever, so never block here, and check what was really opened.
-#[cfg(any(
-    feature = "archive",
-    feature = "epub",
-    feature = "hash",
-    feature = "pdf",
-    feature = "word"
-))]
 pub fn open_file(path: &Path) -> std::io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
@@ -130,12 +123,39 @@ mod tests {
         let path = root.path().join("pipe");
         let made = std::process::Command::new("mkfifo").arg(&path).status();
         assert!(made.unwrap().success());
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || sender.send(super::open_file(&path).map(drop)));
-        let opened = receiver
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("the open must not block");
-        assert_eq!(opened.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        // Each of these runs after an earlier check, so each must cope with a
+        // path that became a FIFO in between.
+        type Refuses = fn(&Path) -> bool;
+        let openers: &[(&str, Refuses)] = &[
+            ("open_file", |path| {
+                super::open_file(path).unwrap_err().kind() == std::io::ErrorKind::InvalidInput
+            }),
+            ("detection", |path| {
+                crate::detection::classify_regular_file(path) == crate::detection::Kind::Unknown
+            }),
+            #[cfg(feature = "archive")]
+            ("gzip and XZ", |path| {
+                use crate::backend::archive::libarchive::reader::compressed;
+                compressed::decode_single_file(path, std::io::sink(), 1).is_err()
+            }),
+            #[cfg(feature = "word")]
+            ("DOCX", |path| {
+                doxx::document::package::DocxPackage::open(path).is_err()
+            }),
+            #[cfg(feature = "spreadsheet")]
+            ("spreadsheet", |path| {
+                toss_sheet::admission::snapshot(path).is_err()
+            }),
+        ];
+        for &(name, refuses) in openers {
+            let path = path.clone();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || sender.send(refuses(&path)));
+            let refused = receiver
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("{name} must not block"));
+            assert!(refused, "{name}");
+        }
     }
 
     #[test]

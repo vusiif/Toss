@@ -8,6 +8,8 @@ use doxx::document::FormattedRun;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
+use super::BookError;
+
 pub(super) struct Chapter {
     pub title: Option<String>,
     pub elements: Vec<DocumentElement>,
@@ -17,7 +19,7 @@ pub(super) fn read(
     bytes: &[u8],
     block_limit: usize,
     mut image: impl FnMut(&str) -> Option<PathBuf>,
-) -> Result<Chapter, String> {
+) -> Result<Chapter, BookError> {
     let mut reader = Reader::from_reader(bytes);
     let mut depth: usize = 0;
     let mut body = None;
@@ -33,7 +35,9 @@ pub(super) fn read(
             Event::Start(tag) => {
                 depth += 1;
                 if depth > 256 {
-                    return Err("XHTML nesting exceeds the supported depth".into());
+                    return Err(BookError::Limit(
+                        "XHTML nesting exceeds the supported depth".into(),
+                    ));
                 }
                 if skip.is_some() {
                     continue;
@@ -111,7 +115,9 @@ pub(super) fn read(
             _ => {}
         }
         if elements.len() > block_limit {
-            return Err("EPUB exceeds its content block budget".into());
+            return Err(BookError::Limit(
+                "EPUB exceeds its content block budget".into(),
+            ));
         }
     }
     if !saw_body || depth != 0 {

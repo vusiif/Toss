@@ -1,5 +1,16 @@
 # Toss 验收记录
 
+## 2027-01-02 v0.1.7 之后的小修补
+
+基于 `13a362eb`，未新增第三方 crate。
+
+- **拼接的 `.gz` / `.xz`**（[compressed.rs](src/backend/archive/libarchive/reader/compressed.rs)）：单独的 `.gz`、`.xz` 可以由多段拼接而成，与 `zcat`、`xzcat` 一致。大小上限按合计算，每一段都校验。压缩 TAR 仍只接受一段。
+- **显示的路径**（[error.rs](src/core/error.rs)）：解压提示和报错不再带 Windows 的 `\\?\` 前缀，实际读写仍用原路径。
+- **打开文件**（[input.rs](src/core/input.rs)）：类型识别、`info`、图片、单独的压缩文件、DOCX 和表格改为不阻塞打开，并核对打开的确是普通文件。普通压缩包由 libarchive、Linux 音视频由 FFmpeg 按路径打开，这两处仍会先检查再打开。`libc` 因此成为 Unix 上的固定依赖。
+- **超限的退出码**：DOC、DOCX、EPUB 超过 Toss 的上限时由 6（文件损坏）改为 1，与压缩包和 PDF 一致。
+- **依赖公告**（`cargo audit`，2027-01-02）：根锁文件没有漏洞，只有 `ttf-parser` 停止维护的提示。`doxx` 和 `toss-sheet` 自带锁文件里的 `serde_json`、`rustix`、`serde` 已更新，它们只在单独测试子包时使用。
+- **全套检查**（Rust `1.101.0`，`all.sh`）：Windows 全功能 **595 通过 / 0 失败 / 7 忽略**、最小构建 **201 / 0 / 4**、`doxx` **70**、`rwml` **288**、`toss-term-image` **24**、`toss-sheet` **117**，发布版 `23,011,840` 字节。Linux WSL 全功能 **597 / 0 / 4**、`doxx` **72**、`toss-term-image` **24**，发布版 `35,731,440` 字节。格式检查和严格 Clippy 通过。
+
 ## 2027-01-01 修复第二批优化带来的三处回退
 
 独立验收 `ff1d3e0b` 时发现，都由 `49c62c58` 引入，v0.1.6 没有。

@@ -235,7 +235,7 @@ pub fn decompress(path: &Path, options: crate::cli::ExtractOptions) -> Result<()
                 log::out(&format!(
                     "Decompressed {} bytes to {}",
                     bytes,
-                    destination.display()
+                    crate::core::error::shown(&destination).display()
                 ));
                 Ok(())
             }
@@ -244,7 +244,7 @@ pub fn decompress(path: &Path, options: crate::cli::ExtractOptions) -> Result<()
                 if let Err(cleanup) = stage.close() {
                     return Err(TossError::other(format!(
                         "{err}; could not remove this operation's temporary output {}: {cleanup}",
-                        residual.display()
+                        crate::core::error::shown(&residual).display()
                     )));
                 }
                 Err(err)
@@ -336,7 +336,7 @@ fn extract_once(
             log::out(&format!(
                 "Extracted {} entries to {}",
                 result.entries,
-                destination.display()
+                crate::core::error::shown(&destination).display()
             ));
             if result.skipped > 0 {
                 log::out(&format!(
@@ -351,7 +351,7 @@ fn extract_once(
             if let Err(cleanup) = stage.close() {
                 return Err(TossError::other(format!(
                     "{err}; could not remove this operation's temporary output {}: {cleanup}",
-                    residual.display()
+                    crate::core::error::shown(&residual).display()
                 )));
             }
             Err(err)

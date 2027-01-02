@@ -132,10 +132,11 @@ fn translate_doxx_error(err: doxx::document::DocumentError, path: &Path) -> Toss
                 path: path.to_path_buf(),
                 context: format!("duplicate main document part '{entry}'"),
             },
-            PackageError::BudgetExceeded(msg) => TossError::CorruptInput {
-                path: path.to_path_buf(),
-                context: format!("resource budget exceeded: {msg}"),
-            },
+            // Too large for Toss says nothing about damage.
+            PackageError::BudgetExceeded(msg) => TossError::other(format!(
+                "{}: resource budget exceeded: {msg}",
+                path.display()
+            )),
             PackageError::IoError(io_err) => match io_err.kind() {
                 std::io::ErrorKind::NotFound => TossError::InputNotFound(path.to_path_buf()),
                 std::io::ErrorKind::PermissionDenied => {
@@ -158,4 +159,30 @@ fn translate_doxx_error(err: doxx::document::DocumentError, path: &Path) -> Toss
         path: path.to_path_buf(),
         context: err.to_string(),
     }
+}
+
+#[cfg(all(test, feature = "word"))]
+#[test]
+fn documents_over_a_limit_are_not_reported_as_damaged() {
+    use crate::core::exit_code::ExitCode;
+    use doxx::document::package::PackageError;
+
+    let path = Path::new("big.docx");
+    let error = PackageError::BudgetExceeded("too many entries".into());
+    let error = translate_doxx_error(error.into(), path);
+    assert_eq!(error.exit_code(), ExitCode::Failure);
+    assert!(error.to_string().contains("budget exceeded"));
+
+    let error = PackageError::MissingMainDocument;
+    let error = translate_doxx_error(error.into(), path);
+    assert_eq!(error.exit_code(), ExitCode::CorruptInput);
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("big.doc");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(crate::backend::word_cfb::MAX_FILE_BYTES + 1)
+        .unwrap();
+    let error = view(&path, true).unwrap_err();
+    assert_eq!(error.exit_code(), ExitCode::Failure);
+    assert!(error.to_string().contains("64 MiB"));
 }
