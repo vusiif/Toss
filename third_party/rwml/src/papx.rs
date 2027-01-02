@@ -1076,7 +1076,7 @@ fn apply_paragraph_style_to_modeled_properties(pap: &mut Pap, istd: u16) {
     pap.istd = istd;
     pap.ilfo = 0;
     pap.ilvl = 0;
-    pap.outlvl = (1..=9).contains(&istd).then_some((istd - 1) as u8);
+    pap.outlvl = (1..=9).contains(&istd).then(|| (istd - 1) as u8);
     pap.layout = ParagraphLayoutOverrides::default();
     pap.indent = ParagraphIndentOverrides::default();
     pap.spacing = ParagraphSpacingOverrides::default();
@@ -1497,6 +1497,15 @@ mod tests {
             leader,
         }
     }
+    #[test]
+    fn the_normal_style_has_no_outline_level() {
+        let mut pap = Pap::default();
+        apply_paragraph_style_to_modeled_properties(&mut pap, 0);
+        assert_eq!(pap.outlvl, None);
+        apply_paragraph_style_to_modeled_properties(&mut pap, 9);
+        assert_eq!(pap.outlvl, Some(8));
+    }
+
     #[test]
     fn legacy_tab_descriptors_map_all_supported_alignments_and_leaders() {
         let grpprl = legacy_tab_sprm(

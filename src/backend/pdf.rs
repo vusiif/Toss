@@ -1,12 +1,17 @@
 //! Hayro page rasterization. No window, temporary image files or external tools.
 //!
-//! Bounds cover input bytes and output pixels, not Hayro's internal allocations
-//! or execution time. A fresh render cache per page avoids retained font/scene
-//! caches growing with every visited page.
+//! Bounds here cover input bytes and output pixels, not Hayro's internal
+//! allocations or execution time. `process` bounds those by running this code
+//! in a child; everything outside this module uses its `Document`. A fresh
+//! render cache per page avoids retained font/scene caches growing with every
+//! visited page.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
+mod process;
+
+use std::path::Path;
 use std::sync::Arc;
+
+pub use process::{ARGUMENT, Document, worker};
 
 use crate::core::error::TossError;
 use crate::core::password::Password;
@@ -20,14 +25,11 @@ const MAX_DIMENSION: u32 = 8192;
 const MAX_PIXELS: u64 = 16_777_216;
 const PAGE_SCALE: f32 = 2.0; // 144 dpi; window zoom scales this raster.
 
-// Linux currently exercises the rasterizer in tests but has no window backend.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub struct Document {
+/// A PDF open in this process.
+struct Raster {
     pdf: Pdf,
-    path: PathBuf,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug)]
 pub struct PageImage {
     pub width: u32,
@@ -36,37 +38,7 @@ pub struct PageImage {
     pub pixels: Vec<u8>,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-impl Document {
-    pub fn open(path: &Path, password: Option<&Password>) -> Result<Self, TossError> {
-        let file =
-            crate::core::input::open_file(path).map_err(|err| TossError::from_io(path, err))?;
-        if file
-            .metadata()
-            .map_err(|err| TossError::from_io(path, err))?
-            .len()
-            > MAX_INPUT_BYTES
-        {
-            return Err(TossError::other("PDF exceeds the 128 MiB input limit"));
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_INPUT_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|err| TossError::from_io(path, err))?;
-        if bytes.len() as u64 > MAX_INPUT_BYTES {
-            return Err(TossError::other("PDF exceeds the 128 MiB input limit"));
-        }
-        Self::load(bytes.into(), path, password)
-    }
-
-    #[cfg(any(test, feature = "word-pdf"))]
-    pub(crate) fn from_bytes(
-        bytes: impl Into<Arc<Vec<u8>>>,
-        path: &Path,
-    ) -> Result<Self, TossError> {
-        Self::load(bytes.into(), path, None)
-    }
-
+impl Raster {
     fn load(
         bytes: Arc<Vec<u8>>,
         path: &Path,
@@ -99,20 +71,14 @@ impl Document {
                 context: "PDF has no readable pages".into(),
             });
         }
-        Ok(Self {
-            pdf,
-            path: path.to_path_buf(),
-        })
+        Ok(Self { pdf })
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-    pub fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.pdf.pages().len()
     }
 
-    pub fn render(&self, index: usize) -> Result<PageImage, TossError> {
+    fn render(&self, index: usize) -> Result<PageImage, TossError> {
         let page = self
             .pdf
             .pages()
@@ -181,7 +147,7 @@ fn raster_dimensions(width: f32, height: f32) -> Result<(u32, u32), TossError> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::fixtures::{Page, document};
     use super::*;
 
@@ -197,26 +163,8 @@ pub(crate) mod tests {
         assert_eq!(pixels, [30, 20, 10, 255, 6, 5, 4, 128]);
     }
 
-    pub(crate) fn sample(pages: &[Page<'_>]) -> Document {
-        Document::from_bytes(document(pages), Path::new("synthetic.pdf")).unwrap()
-    }
-
-    #[test]
-    fn repeated_previews_share_the_original_pdf_bytes() {
-        let bytes = Arc::new(document(&[Page {
-            width: 40,
-            height: 20,
-            options: "",
-            content: "1 0 0 rg 0 0 40 20 re f",
-        }]));
-        let path = Path::new("synthetic.pdf");
-        for _ in 0..2 {
-            let preview = Document::from_bytes(Arc::clone(&bytes), path).unwrap();
-            assert!(Arc::strong_count(&bytes) > 1);
-            assert_eq!(&preview.render(0).unwrap().pixels[..4], &[0, 0, 255, 255]);
-            drop(preview);
-            assert_eq!(Arc::strong_count(&bytes), 1);
-        }
+    fn sample(pages: &[Page<'_>]) -> Raster {
+        Raster::load(document(pages).into(), Path::new("synthetic.pdf"), None).unwrap()
     }
 
     #[test]
@@ -254,21 +202,22 @@ pub(crate) mod tests {
             ("aes-256.pdf", &["pässwörd 密码", "owner"]),
         ] {
             let path = corpus.join(name);
+            let open = |password: Option<&Password>| {
+                let bytes = std::fs::read(&path).unwrap();
+                Raster::load(bytes.into(), &path, password)
+            };
             for text in accepted {
-                let page = Document::open(&path, Some(&password(text)))
+                let page = open(Some(&password(text)))
                     .unwrap_or_else(|err| panic!("{name}: {err}"))
                     .render(0)
                     .unwrap();
                 assert_eq!((page.width, page.height), (80, 40));
                 assert_eq!(&page.pixels[..4], &[0, 0, 255, 255], "{name}");
             }
-            assert!(matches!(
-                Document::open(&path, None),
-                Err(TossError::PasswordRequired(_))
-            ));
+            assert!(matches!(open(None), Err(TossError::PasswordRequired(_))));
             for wrong in ["", "nope"] {
                 assert!(matches!(
-                    Document::open(&path, Some(&password(wrong))),
+                    open(Some(&password(wrong))),
                     Err(TossError::WrongPassword(_))
                 ));
             }
@@ -352,10 +301,10 @@ pub(crate) mod tests {
     #[test]
     fn malformed_empty_and_resource_boundaries_are_explicit() {
         assert!(matches!(
-            Document::from_bytes(b"garbage".to_vec(), Path::new("bad.pdf")),
+            Raster::load(b"garbage".to_vec().into(), Path::new("bad.pdf"), None),
             Err(TossError::CorruptInput { .. })
         ));
-        assert!(Document::from_bytes(document(&[]), Path::new("empty.pdf")).is_err());
+        assert!(Raster::load(document(&[]).into(), Path::new("empty.pdf"), None).is_err());
         assert_eq!(raster_dimensions(2048.0, 2048.0).unwrap(), (4096, 4096));
         for (w, h) in [
             (f32::NAN, 1.0),

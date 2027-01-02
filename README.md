@@ -470,6 +470,10 @@ PDF pages use a fixed 144 dpi raster. Window zoom enlarges that raster, rather
 than rendering new detail at every zoom level. Complex pages can take time to
 render. Toss asks for the password of a protected PDF.
 
+Pages are drawn by a second Toss process that may use up to 2 GiB of memory and
+60 seconds for a page. A damaged or hostile page that needs more is reported as
+an error, and the other pages stay readable.
+
 ## Media controls
 
 For video, Space pauses/resumes, Left / Right seek by five seconds, Up / Down

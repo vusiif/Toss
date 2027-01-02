@@ -12,6 +12,8 @@
 //! Phases 6 through 8 fill this module.
 
 pub mod image;
+#[cfg(feature = "pdf")]
+pub(crate) mod limits;
 pub mod media;
 pub mod pdf;
 pub mod portable;

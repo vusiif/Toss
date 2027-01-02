@@ -31,6 +31,13 @@ fn main() -> std::process::ExitCode {
 /// for the human and an exit code for the script; nothing here panics on
 /// input the user chose (§23, §24).
 fn run() -> Result<(), TossError> {
+    #[cfg(feature = "pdf")]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new(backend::pdf::ARGUMENT)) {
+            return backend::pdf::worker(args);
+        }
+    }
     #[cfg(all(any(windows, target_os = "linux"), feature = "word-pdf"))]
     {
         let mut args = std::env::args_os().skip(1);
